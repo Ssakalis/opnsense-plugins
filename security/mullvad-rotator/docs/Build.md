@@ -20,7 +20,11 @@ already supplies configd, PHP/Phalcon, Python, the flock utility and
 The plugin requires no additional daemon, pip installation or legacy
 `os-wireguard` package. Use the same architecture for builder and lab firewall.
 
-## Create the package
+## Download a lab package
+
+For CE 26.7 amd64, [download and verify the single .pkg](../../../ci/README.md#manual-download) from a successful GitHub Actions run. The temporary artifact expires after seven days. The hosted builder uses FreeBSD 15.1 and the pinned plugins framework below. It checks the archive without executing OPNsense hooks. Keep the independent installation and network tests below.
+
+## Create the package locally
 
 Use a disposable OPNsense 26.7 build VM with Git and the native tools.
 Run the build as root so that the package files have the correct ownership.
@@ -53,7 +57,7 @@ skips package registration. For a full distribution build see
 ## Exercise the lifecycle in an isolated VM
 
 Take a VM snapshot and an encrypted configuration backup. Keep console
-access independent of the test tunnel. Transfer the locally built package
+access independent of the test tunnel. Transfer the downloaded or locally built package
 to the VM, compare its digest with the builder output and inspect its contents.
 Local packages are unsigned. Confirm their provenance before installing.
 
