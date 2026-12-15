@@ -4,6 +4,11 @@ namespace OPNsense\MullvadRotator\Api;
 
 class SettingsController extends BridgeController
 {
+    public function notifytestAction()
+    {
+        return $this->dispatchRequest('notifytest');
+    }
+
     public function saveAction()
     {
         return $this->dispatchRequest('save');

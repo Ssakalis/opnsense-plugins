@@ -1,5 +1,6 @@
 """Fixed configd entry points, synchronous read API and bounded worker jobs."""
 import hashlib
+import ipaddress
 import json
 import os
 import pwd
@@ -13,7 +14,9 @@ import uuid
 from pathlib import Path
 
 import catalog
+import dashboard
 import health
+import notifications
 import profiles
 import routing
 import selection
@@ -21,7 +24,7 @@ from engine import Engine, fields, notify
 from probes import Probes
 from storage import Deadline, Store, native, identifier, error_code, require, REV
 
-PUBLIC = {'activate', 'pause', 'resume', 'remove', 'release', 'baseline', 'clear', 'record',
+PUBLIC = {'activate', 'pause', 'resume', 'remove', 'release', 'baseline', 'clear', 'record', 'notifytest',
           'rotate', 'manual', 'restore', 'check', 'measure', 'refresh', 'audit', 'preview'}
 TIMEOUT = 540
 
@@ -30,7 +33,7 @@ def pick(row, keys):
     return {k: row[k] for k in keys.split() if k in row}
 
 
-def public_inventory(inv):
+def public_inventory(inv, relays=()):
     result = pick(inv, 'timezone version supported enabled ha skip_rules nat_mode')
     for section, keys in {
         'servers': 'uuid name instance interface enabled disableroutes peers carp present current tunneladdress',
@@ -40,6 +43,17 @@ def public_inventory(inv):
         'gateways': 'uuid name interface family gateway enabled monitor monitor_disabled monitor_noroute default far online',
     }.items():
         result[section] = [pick(row, keys) for row in inv[section]]
+    # Match the public relay tuple locally. A browser can compare the digest
+    # without receiving an arbitrary WireGuard public key or sending a file.
+    for raw, client in zip(inv['clients'], result['clients']):
+        try:
+            entry, exit_host = selection.identify(relays, raw)
+            address = str(ipaddress.ip_address(raw['serveraddress']))
+            signature = f"{address}|{int(raw['serverport'])}|{raw['pubkey']}"
+            client['mullvad'] = dict(entry=entry, exit=exit_host,
+                                     digest=hashlib.sha256(signature.encode('ascii')).hexdigest())
+        except (ValueError, KeyError, TypeError):
+            continue
     return result
 
 
@@ -96,6 +110,8 @@ class Service:
                 p = eng.p
                 status = pick(eng.state, 'last_run last_success error critical released blocked')
                 row['state'] = status
+                status['notifications'] = notifications.status(eng)
+                status['notifications_only'] = profiles.notifications_only(row)
                 status.update(pick(eng.live, 'last_check confirmed_exit watchdog preview audit'))
                 status.update(managed=bool(eng.state.get('managed')), pending=row['active'] != row['draft'])
                 if self.store.path(eng.journal, False).exists():
@@ -122,7 +138,8 @@ class Service:
                 status['current_allowed'] = selection.managed_allowed(relays, values, p)
             except ValueError as exc:
                 row.setdefault('state', {}).setdefault('issues', []).append(error_code(exc))
-        return dict(ok=True, profiles=rows, inventory=public_inventory(inv),
+        return dict(ok=True, profiles=rows, inventory=public_inventory(inv, relays),
+                    notify_available=notifications.available(),
                     defaults=profiles.DEFAULTS, catalog=meta, now=self.now())
 
     def save(self, data):
@@ -148,6 +165,8 @@ class Service:
         require(isinstance(args, dict), 'invalid_request')
         if action == 'index':
             return self.index()
+        if action == 'dashboard':
+            return dashboard.dashboard(self)
         if action == 'save':
             return self.save(args.get('profile'))
         if action == 'catalog':
@@ -207,6 +226,36 @@ class Service:
         self.store.write('refresh', {}, True)
         return pick(data, 'version fetched rejected')
 
+    def run_profile(self, eng, action, args):
+        if action in ('summary', 'notifytest'):
+            require(eng.row['rev'] == args.get('rev'), 'revision_changed')
+            require(not self.store.path(eng.journal, False).exists(), 'recovery_required')
+            if action == 'notifytest':
+                return notifications.dispatch(eng, 'notify_test')
+            zone = self.native('inventory')['timezone']
+            if notifications.due(eng, zone):
+                notifications.dispatch(eng, 'summary', zone=zone)
+            return {}
+        failure = ''
+        alerts_only = action == 'activate' and profiles.notifications_only(eng.row)
+        try:
+            if action == 'recover':
+                eng.recover()
+                return {}
+            return eng.run(action, args)
+        except Exception as exc:
+            failure = error_code(exc)
+            raise
+        finally:
+            # Only a completed operation can trigger delivery. No global
+            # config or publication lock is held and delivery cannot roll back
+            # a verified peer or turn its job into a failure.
+            if action not in ('preview', 'measure', 'record', 'audit'):
+                try:
+                    notifications.dispatch(eng, 'notifyapply' if alerts_only else action, error=failure)
+                except Exception:
+                    notify(eng.key, 'notification_failed')
+
     def worker(self, job):
         info = self.job(job)
         require(info['status'] == 'queued', 'job_state')
@@ -224,11 +273,7 @@ class Service:
             else:
                 with self.store.lock(identifier(args['id'])):
                     eng = self.engine(self.row(args['id']), update)
-                    if action == 'recover':
-                        eng.recover()
-                        result = {}
-                    else:
-                        result = eng.run(action, args)
+                    result = self.run_profile(eng, action, args)
             if action in ('scheduled', 'watchdog', 'recover'):
                 self.store.write('alert-' + args['id'], None, True)
             info.update(status='done', progress=100, result=result)
@@ -284,6 +329,8 @@ class Service:
                         self.store.write('calendar', meta)
                     if health.due(p, eng.state.get('day'), self.now(), zone):
                         self.enqueue('scheduled', args)
+                    elif notifications.due(eng, zone):
+                        self.enqueue('summary', args)
                     elif p['watchdog']:
                         delay = eng.live.get('watchdog', {}).get('next_check', 0) - self.now()
                         if delay <= 0 or delay > p['interval'] * 60:

@@ -7,6 +7,7 @@ window.mvStart = async function () {
         catalog: t('Servers and countries', 'Server und Länder'),
         rotation: 'Rotation',
         watchdog: 'Watchdog',
+        notifications: t('Notifications','Benachrichtigungen'),
         routing: t('Routing and kill switch', 'Routing und Kill Switch'),
         history: t('History and diagnostics', 'Verlauf und Diagnose')
     };
@@ -97,7 +98,7 @@ window.mvStart = async function () {
             get('work').textContent = '';
         }
     }
-    const settings = new Set(['activate','pause','resume','remove','release','baseline','clear','record']);
+    const settings = new Set(['activate','pause','resume','remove','release','baseline','clear','record','notifytest']);
     async function job(action, extra = {}) {
         if (dirty || (!status && action !== 'refresh')) throw new Error(saveHint);
         return exclusive(async () => {
@@ -113,6 +114,10 @@ window.mvStart = async function () {
                 get('work').textContent = id + ' · ' + explain(info.status) + ' · ' + (info.progress ?? 0) + '%';
                 if (info.status === 'done') {
                     const result = info.result || {};
+                    if (action === 'notifytest' && result.failed?.length) {
+                        notify(explain('notify_failed') + ' · ' + result.failed.join(', '), true);
+                        return result;
+                    }
                     if ((action === 'record' || action === 'audit') && status && result.fingerprint) {
                         status.state.audit = result;
                         renderOverview();
@@ -341,6 +346,8 @@ window.mvStart = async function () {
         }
         const actions = get('profile_actions');
         actions.replaceChildren(footer());
+        actions.append(window.mvMullvad({inventory, catalog, status, draft, now:data.now, change,
+            redraw:() => { renderProfile(); renderCatalog(); renderOverview(); renderRotation(); }}));
         if (!status) return;
         const admin = tools();
         if (status.active && !state().released) {
@@ -501,17 +508,18 @@ window.mvStart = async function () {
         if (preview.ranked?.length) panel.append(table(
             [...(two ? ['Entry','Exit'] : [relay]), t('Score','Wertung'), two ? 'WAN · Entry' : 'WAN','Tunnel',t('Estimate','Schätzung'),
                 t('Loss','Verlust'),'Jitter',t('Age','Alter'),t('History (days)','Historie (Tage)'),
-                ...(two ? [t('Provider penalty','Betreiberaufschlag')] : [])],
+                ...(two ? [t('Provider penalty','Betreiberaufschlag')] : []),t('Preference penalty','Präferenzaufschlag')],
             preview.ranked.map(r => [r.entry,...(two ? [r.exit] : []),number(r.score) + (r.explore ? t(' · explore',' · erkunden') : ''),
                 number(r.entry_ms),number(r.e2e_ms),number(r.estimate_ms),number(r.loss,' %'),number(r.jitter),age(r.time),
-                r.history_days,...(two ? [number(r.provider_penalty)] : [])])));
+                r.history_days,...(two ? [number(r.provider_penalty)] : []),number(r.preference_penalty)])));
         const activate = button(t('Apply rules and switch now','Regeln mit sofortigem Wechsel anwenden'),
             () => run('activate',{},mode(status.draft) + '\n' + warnIP), 'primary');
         const outdated = (preview.version && preview.version !== data.catalog.version) || (preview.rev && preview.rev !== status.rev);
         if (outdated) panel.append(note(explain('preview_required'),'warning'));
         activate.disabled = !preview.ranked?.length || !s.audit?.verified || !!s.audit.errors || !!reasons.length ||
             !!outdated || !!s.critical || data.catalog.error === 'catalog_stale';
-        if (!status.active || s.pending) panel.append(tools(activate,button(t('Check routing','Routing prüfen'),() => show('routing'))),
+        if (s.notifications_only) panel.append(notificationButton());
+        else if (!status.active || s.pending) panel.append(tools(activate,button(t('Check routing','Routing prüfen'),() => show('routing'))),
             el('p',t('Requires current preview, rule audit and documented manual review. A failed check after the switch leaves this draft unapplied.',
                 'Erfordert aktuelle Vorschau, Regelprüfung und dokumentierte manuelle Verifikation. Schlägt die Prüfung nach dem Wechsel fehl, bleibt der Entwurf unangewendet.')));
         if (!status.active || status.paused || s.released) return;
@@ -565,6 +573,63 @@ window.mvStart = async function () {
                 [...history.checks].reverse().map(c => [localDate(c.time),explain(c.status),explain(c.reason),
                     number(c.ms),number(c.loss, ' %'),explain(c.exit_status)]), true));
     }
+    function notificationButton() {
+        return button(t('Apply notifications without changing the tunnel','Benachrichtigungen ohne Tunnelwechsel übernehmen'),
+            () => run('activate',{},t('Apply the saved notification settings?','Gespeicherte Meldungseinstellungen übernehmen?')), 'primary');
+    }
+    function renderNotifications() {
+        const panel = get('notifications');
+        const activeChannels = status?.active?.notify_channels || [];
+        const ready = data.notify_available || [];
+        const channels = {native:t('OPNsense status bell','OPNsense-Statusglocke'),
+            ntfy:'ntfy', gotify:'Gotify', webhook:'HTTPS Webhook'};
+        const events = {problem:t('Problem','Störung'), recovery:t('Recovery','Erholung'),
+            rotation:t('Confirmed rotation','Bestätigte Rotation')};
+        const periods = [['off',t('Off','Aus')],['daily',t('Daily','Täglich')],['weekly',t('Weekly','Wöchentlich')]];
+        const labels = keys => (keys || []).map(k => channels[k] || k).join(', ') || '—';
+        const form = el('div',null,'mv-columns');
+        const group = (key,title,items) => {
+            const box = el('fieldset',null,'mv-control');
+            box.id = 'mv_' + key;
+            box.append(el('legend',title));
+            for (const [value,name] of Object.entries(items)) {
+                const label = el('label'), check = el('input');
+                check.type = 'checkbox';
+                check.id = 'mv_' + key + '_' + value;
+                check.checked = (draft[key] || []).includes(value);
+                check.onchange = () => change(key, Object.keys(items).filter(k => get(key + '_' + k).checked));
+                label.append(check, ' ' + name);
+                if (key === 'notify_channels' && !ready.includes(value)) {
+                    label.append(el('small',t('Not configured on this firewall','Auf dieser Firewall nicht eingerichtet')));
+                    check.disabled = !check.checked;
+                }
+                box.append(el('div',null,'checkbox'));
+                box.lastChild.append(label);
+            }
+            return box;
+        };
+        form.append(group('notify_channels', t('Channels','Kanäle'), channels),
+            group('notify_events',t('Events','Ereignisse'),events),
+            field('notify_summary',t('Summary','Zusammenfassung'),periods,false,
+                t('From 08:00 local time','Ab 08:00 Uhr Ortszeit') + ' · ' + zone));
+        panel.replaceChildren(el('h3', t('Optional notifications','Optionale Benachrichtigungen')),
+            el('p',t('No channels selected means no notifications. Save and activate the draft before sending. Local system logging remains enabled.',
+                'Ohne ausgewählten Kanal erfolgt keine Benachrichtigung. Zum Senden den Entwurf speichern und aktivieren. Das lokale Systemprotokoll bleibt aktiv.')),
+            form, footer(),
+            note(t('External channels send operational data to administrator-configured HTTPS services. Keep destinations and tokens only in the root-owned file /conf/mullvadrotator/notifications.json (0600).',
+                'Externe Kanäle senden Betriebsdaten an eingerichtete HTTPS-Dienste. Ziele und Tokens nur in /conf/mullvadrotator/notifications.json hinterlegen (Eigentümer root, Modus 0600).')));
+        if (!status?.active) return;
+        if (state().notifications_only) panel.append(notificationButton());
+        panel.append(el('h4',t('Active channels','Aktive Kanäle') + ' · ' + labels(activeChannels)));
+        if (activeChannels.length) {
+            panel.append(tools(button(t('Send test notification','Testbenachrichtigung senden'), () =>
+                run('notifytest', {}, t('Send a test to these active channels?', 'Test an diese aktiven Kanäle senden?') +
+                    '\n' + labels(activeChannels)))));
+        }
+        const last = state().notifications;
+        if (last?.time) panel.append(table([zone,t('Event','Ereignis'),t('Delivered','Zugestellt'),t('Failed','Fehlgeschlagen')],
+            [[localDate(last.time), events[last.event] || explain(last.event), labels(last.delivered), labels(last.failed)]]));
+    }
     function renderHistory() {
         const panel = get('history');
         panel.replaceChildren(el('h3',t('Local history','Lokaler Verlauf')),
@@ -616,6 +681,7 @@ window.mvStart = async function () {
         renderCatalog();
         renderRotation();
         renderWatchdog();
+        renderNotifications();
         renderHistory();
         show(current);
         const route = get('routing');
@@ -629,8 +695,11 @@ window.mvStart = async function () {
         if (dirty) {event.preventDefault(); event.returnValue = '';}
     });
     try {
-        await reload();
+        const query = new URLSearchParams(window.location.search);
+        const section = query.get('section');
+        if (Object.hasOwn(sections, section)) current = section;
         notify('');
+        await reload(query.get('profile') ?? undefined);
     } catch (e) {
         notify(e.message, true);
     }

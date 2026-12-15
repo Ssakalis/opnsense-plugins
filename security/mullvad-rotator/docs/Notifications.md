@@ -1,0 +1,99 @@
+# Benachrichtigungen
+
+[English quick start](#english-quick-start) · [Watchdog](Health.md) · [API](API.md)
+
+## Im Profil einschalten
+
+1. Unter **VPN → Mullvad Rotator → Benachrichtigungen** das Profil und die gewünschten Kanäle auswählen. Neue und aktualisierte Profile ohne Einstellungen haben keine aktiven Kanäle. Das lokale Systemprotokoll bleibt für betriebliche Fehler und Zustandswechsel aktiv.
+2. **Störung**, **Erholung** und bei Bedarf **Bestätigte Rotation** auswählen. Die optionale Zusammenfassung arbeitet unabhängig von diesen drei Ereignissen. Die Statusglocke von OPNsense benötigt keine externe Verbindung.
+3. Entwurf speichern. Bei einem bereits aktivierten Profil und ausschließlich geänderten Meldungseinstellungen **Benachrichtigungen ohne Tunnelwechsel übernehmen** wählen. Dabei bleiben Peer, Pausenstatus und Zeitplan erhalten. Für die Ersteinrichtung oder weitere Änderungen am Profil zuerst Routing prüfen und die Vorschau ansehen. Die Aktivierung kann auch einen Serverwechsel auslösen. Dabei kann die öffentliche IP wechseln und bestehende Verbindungen können abbrechen. Die bisherige Richtlinie bleibt bis zur erfolgreichen Aktivierung gültig.
+4. Über **Testbenachrichtigung senden** die angezeigten aktiven Kanäle bestätigen. Die Schaltfläche verwendet immer die aktiven Einstellungen. Ein manueller Test ist auch während einer Pause mit Konfigurationsrecht möglich. Er löst keinen Tunnelwechsel aus. Zwischen zwei Tests liegen mindestens 60 Sekunden.
+5. Die Zeile mit Zeitpunkt, Ereignis, zugestellten und fehlgeschlagenen Kanälen prüfen. Ein HTTPS-Erfolg belegt die Annahme durch den Dienst. Die Anzeige auf einem Endgerät ist separat zu kontrollieren.
+
+| Anlass | Auslöser |
+| --- | --- |
+| Störung | Abschließender negativer, eingeschränkter oder unklarer Watchdog-Befund oder ein fehlgeschlagener Wechsel. Der Grund kennzeichnet auch fehlende Nachweise und abgelehnte Vorgänge. Ein Hinweis beweist keinen Tunnelausfall. |
+| Erholung | Gesunder Watchdog-Befund oder bestätigter Wechsel nach einer offenen Störung. Auch eine erfolgreiche Reparatur innerhalb eines Zyklus wird gemeldet. Die gegebenenfalls angezeigte Zeit läuft ab der ersten Meldung. Die tatsächliche Ausfalldauer kann abweichen. |
+| Bestätigte Rotation | Erfolgreich geprüfter Serverwechsel. Eine gleichzeitige Erholung hat Vorrang. |
+| Zusammenfassung | Täglich oder montags ab 08:00 Uhr lokaler Firewallzeit. Ausgewertet wird das letzte abgeschlossene Intervall seit 08:00 Uhr des Vortags oder des vorherigen Montags. Die Zahlen enthalten bestätigte Wechsel, bestätigte Reparaturen und Fehlereinträge im verfügbaren, begrenzten Verlauf. Mehrere Einträge können auf denselben Vorfall zurückgehen. |
+
+Vorschau, Messung, manuelle Routingprüfung und **Nur prüfen** versenden keine Nachrichten. Pausierte Profile erzeugen keine automatischen Benachrichtigungen. Wiederholte identische Probleme werden bis zum Zustandswechsel unterdrückt. Eine andere Ursache kann erneut gemeldet werden. Zeitumstellung, Neustart und eine zurückgesetzte Uhr erzeugen keine Serie nachgeholter Zusammenfassungen. Ein vorrangiger Rotationsauftrag kann die Zusammenfassung verschieben.
+
+## OPNsense-Statusglocke
+
+Die Klasse `OPNsense\System\Status\MullvadRotatorStatus` verwendet die native [Statussammlung](https://github.com/opnsense/core/blob/532c909592b6baa3dc690ca6c2f8fcdbdf91862b/src/opnsense/mvc/app/library/OPNsense/System/SystemStatus.php). Die [Core-API](https://github.com/opnsense/core/blob/532c909592b6baa3dc690ca6c2f8fcdbdf91862b/src/opnsense/mvc/app/controllers/OPNsense/Core/Api/SystemController.php) prüft den Zugriff auf `/ui/mullvadrotator/index`. Der Hinweis führt zur Plugin-Seite. Die Glocke fasst mehrere Profile zu einem Hinweis zusammen. Offene Probleme haben Vorrang. Sonstige Hinweise verfallen nach 24 Stunden. Die Anzeige enthält keine frei konfigurierbaren Namen oder Inhalte externer Antworten. Die Details pro Profil stehen in der Plugin-Ansicht.
+
+## Externe Kanäle bereitstellen
+
+**Optional.** Für rein lokale Benachrichtigungen diesen Abschnitt überspringen. Externe Kanäle senden HTTPS-Anfragen von der Firewall über deren bestehende Route, auch bei einer VPN-Störung. Der Betreiber des Zielsystems kann die WAN-IP, den Zeitpunkt, ein achtstelliges Profilkürzel und den Betriebszustand sehen. Nur vertrauenswürdige, zugangsgeschützte Dienste und bei ntfy ein vor fremden Lesern geschütztes Thema verwenden.
+
+Die Ziele sind administrativ vorgegeben. Die Weboberfläche bietet ausschließlich Kanalnamen an. Alle aktivierten Profile verwenden je Kanal dieselbe lokale Zieleinstellung. Am unabhängigen Managementzugang als root zunächst prüfen, ob `/conf/mullvadrotator` bereits das vom Plugin angelegte Verzeichnis mit Modus 0700 und Eigentümer root ist. Für eine neue Datei die folgenden Schritte verwenden. Eine bestehende Datei direkt mit einem geeigneten lokalen Editor bearbeiten und ihre Rechte erneut prüfen.
+
+```sh
+umask 077
+cd /conf/mullvadrotator || exit 1
+ls -ld .
+test ! -e notifications.json && install -o root -g wheel -m 0600 /dev/null notifications.json
+vi notifications.json
+stat -f '%Su %Lp %N' notifications.json
+```
+
+Der Sollwert ist `root 600 notifications.json`. Keine Links, keine Zugriffsrechte für andere Konten. Maximal 8192 Byte UTF-8. Nicht benötigte Kanäle aus dem JSON-Objekt entfernen. Die folgenden Platzhalter sind absichtlich ungültig. Hostname, öffentliche IP-Adresse, Pfad und ein eigenes Sendetoken vollständig ersetzen. Token nie als Kommandozeilenargument oder in einem Ticket ablegen.
+
+```json
+{
+  "ntfy": {
+    "host": "notify.example.org",
+    "address": "PUBLIC_IP",
+    "path": "/private-topic",
+    "token": "REPLACE_WITH_PUBLISH_TOKEN"
+  },
+  "gotify": {
+    "host": "push.example.org",
+    "address": "PUBLIC_IP",
+    "path": "/message",
+    "token": "REPLACE_WITH_APP_TOKEN"
+  },
+  "webhook": {
+    "host": "hooks.example.org",
+    "address": "PUBLIC_IP",
+    "path": "/hooks/vpn",
+    "token": "REPLACE_WITH_BEARER_TOKEN"
+  }
+}
+```
+
+- `host` ist der kleingeschriebene DNS-Name ohne Schema und Port. Er dient der TLS-Zertifikatsprüfung, SNI und dem HTTP-Host-Header. Der Client verwendet den Systemvertrauensspeicher.
+- `address` ist die vom Administrator geprüfte öffentliche IPv4- oder IPv6-Adresse dieses Dienstes. Der Client wählt direkt diese Adresse auf TCP 443 an. Es gibt keine DNS-Auflösung, Weiterleitung, Proxyübernahme, Verbindung zu privaten Adressen oder Rückstufung auf HTTP. Bei einem IP-Wechsel des Anbieters die Adresse erneut prüfen und lokal aktualisieren.
+- `path` besteht aus bis zu acht Segmenten von je 1 bis 128 ASCII-Buchstaben, Ziffern oder den Zeichen `_`, `~` und `-`. Für Gotify muss der Pfad auf `/message` enden. Abfrageparameter und eingebettete Zugangsdaten sind unzulässig.
+- `token` enthält 1 bis 512 ASCII-Buchstaben, Ziffern oder die Zeichen `_ . ~ + / = -` ohne Leerzeichen. Berechtigung auf das Senden begrenzen und Tokens bei Verlust widerrufen.
+- [ntfy](https://docs.ntfy.sh/publish/) erhält einen Text-POST mit Bearer-Token, Titel und Priorität. [Gotify](https://gotify.net/docs/pushmsg) erhält JSON mit `title`, `priority` und `message`. Das App-Token steht im Header `X-Gotify-Key`. Ein generischer Webhook erhält einen JSON-POST mit Bearer-Token.
+
+Beispiel für einen Webhook mit synthetischen Daten.
+
+```json
+{
+  "profile": "12ab34cd",
+  "time": 1800000000,
+  "event": "problem",
+  "reason": "tunnel_unresponsive",
+  "message": "Attention required (tunnel_unresponsive)"
+}
+```
+
+Die Ereignisse heißen `problem`, `recovery`, `rotation`, `summary` und `test`. Bei Erholung kann `incident_seconds` hinzukommen. Zusammenfassungen enthalten `start`, `end`, `changes`, `repairs` und `errors`. Zeitstempel sind Unix-Sekunden. Es werden keine Profilnamen, Relay-Adressen, Firewall-Zugangsdaten, Nutzerziele, Schlüssel oder VPN-Konfigurationen übermittelt.
+
+## Betrieb und Fehlerbehebung
+
+- **Auf dieser Firewall nicht eingerichtet** erscheint, wenn das Ziel fehlt, die Datei unlesbar ist oder die Prüfung der Werte fehlschlägt. Nach der Korrektur die Seite neu laden. Die Anzeige bestätigt nur die lokale Konfiguration.
+- Das Senden erfolgt nach dem Auftrag in einem separaten Prozess mit höchstens drei parallelen Verbindungen und vier Sekunden Gesamtbudget. Bei Ausfall des Dienstes, falschem Zertifikat, Redirect, HTTP-Fehler oder Zeitüberschreitung bleiben die Peer-Einstellungen unverändert. Eine automatische Wiederholung ist nicht vorgesehen. Bei einem Prozessabbruch oder Timeout kann die Zustellung unklar sein.
+- Das Systemprotokoll meldet fehlerhafte Kanäle ohne Antworttext, Adresse oder Token. Bei Bedarf nach der Korrektur manuell testen. Die lokale Datei `/conf/mullvadrotator/notifications.json` enthält Geheimnisse im Klartext und bleibt bei Paketentfernung erhalten. Sicherungen schützen und die Datei bei endgültiger Stilllegung der externen Anbindung gesondert entfernen.
+- `/conf/mullvadrotator/notified-<Profil-UUID>.json` enthält nur Zustandsmarker, Zeitgrenzen und den letzten Zustellbefund. Die Glocke nutzt `/var/run/mullvadrotator/bell-<Profil-UUID>.json`. Ein identischer, weiterhin offener Befund stellt nach Verlust des flüchtigen Speichers die Warnanzeige wieder her. Löschen des Verlaufs, Rückgabe und Entfernen des Profils löschen dessen Meldedaten. Beim Abschalten aller Kanäle werden diese ebenfalls nach Aktivierung entfernt.
+
+## English quick start
+
+Notifications are opt-in per profile. Select **VPN → Mullvad Rotator → Notifications**, choose **OPNsense status bell** for local alerts, then select events and an optional daily or Monday digest from 08:00 firewall time. Save the draft. For an existing profile with only notification changes, use **Apply notifications without changing the tunnel**. This preserves the pause state. For initial setup or other changes, review routing, preview and verify activation. Activation may change the public IP. **Send test notification** requires configuration rights, uses the active channels and permits one test every 60 seconds, even while paused. Check the per-channel result. Automatic alerts stop while paused.
+
+To add ntfy, Gotify or a JSON webhook, use the example above. Only root can provision the shared destination file `/conf/mullvadrotator/notifications.json` with mode 0600. Replace the deliberately invalid address with a verified public IP of the specified TLS hostname. Keep send-only tokens private. The sender connects directly on HTTPS port 443, checks the certificate and never follows redirects. Update the pinned IP manually if the service changes. External requests follow the firewall's existing route and can reveal the WAN address, profile ID prefix, time and operational status. Rotate keys and remove the secret file separately when decommissioning.
+
+Offline tests use temporary directories, native status classes when available, fake HTTP responses and an isolated job worker. Run `python3 -B tests/test_notifications.py -v` in the plugin directory. Use [the test environment](Tests.md) to include the Core status check. Delivery to real services and status rendering in an installed appliance require separate verification.

@@ -1,5 +1,6 @@
 """Inject faults between native operations, preserving only durable state on restart."""
 import copy
+import hashlib
 import json
 import random
 import shutil
@@ -14,6 +15,7 @@ from test_selection import row, A, B, C, D
 import catalog
 import health
 import profiles
+import notifications
 import selection
 from engine import Engine
 from main import Service
@@ -162,6 +164,94 @@ class Transaction(unittest.TestCase):
         self.service.save(dict(stored['draft'], rev=stored['rev'], name='Neu'))
         self.assertTrue(self.eng().row['draft']['multihop'])
         self.assertTrue(self.eng().row['active']['multihop'])
+
+    def test_existing_profiles_keep_optional_settings_and_old_clients_preserve_them(self):
+        stored = self.lab.rows[self.key]
+        for key in profiles.OPTIONAL:
+            del stored['draft'][key]
+        self.assertEqual(self.eng().p['notify_channels'], [])
+        self.assertFalse(self.eng().p['ram_only'])
+        self.assertTrue(self.edit(prefer_owned=True, notify_channels=['native'])['ok'])
+        stored = self.lab.rows[self.key]
+        payload = {k: v for k,v in stored['draft'].items() if k not in profiles.OPTIONAL}
+        self.service.save(dict(payload, rev=stored['rev']))
+        self.assertTrue(self.eng().p['prefer_owned'])
+        self.assertEqual(self.eng().p['notify_channels'], ['native'])
+        self.assertFalse(self.lab.actions)
+
+    def test_public_import_match_exposes_only_known_relay_digest(self):
+        client = self.service.index()['inventory']['clients'][0]
+        signature = f"{BASE['serveraddress']}|51820|{BASE['pubkey']}"
+        self.assertEqual(client, dict(uuid=PEER, mullvad=dict(entry=A, exit=A,
+            digest=hashlib.sha256(signature.encode()).hexdigest())))
+        self.lab.values['pubkey'] = 'unknown'
+        self.assertEqual(self.service.index()['inventory']['clients'], [dict(uuid=PEER)])
+
+    def test_apply_notifications_without_touching_peer_schedule_or_pause(self):
+        self.activate()
+        self.act('pause')
+        before = self.lab.actions.copy()
+        state = self.eng().state.copy()
+        self.edit(notify_channels=['native'], notify_events=['rotation'])
+        self.assertTrue(self.service.index()['profiles'][0]['state']['notifications_only'])
+        eng = self.eng()
+        self.assertEqual(self.service.run_profile(eng, 'activate', dict(rev=eng.row['rev'])),
+                         dict(decision='notifications_applied'))
+        self.assertEqual(before, self.lab.actions)
+        self.assertEqual(self.eng().state, state)
+        self.assertTrue(self.eng().row['paused'])
+        self.assertEqual(self.eng().row['active']['notify_channels'], ['native'])
+        self.assertEqual(notifications.status(self.eng()), {})
+        self.edit(multihop=False, notify_channels=[])
+        self.assertFalse(profiles.notifications_only(self.eng().row))
+        with self.assertRaisesRegex(ValueError, 'preview_required'):
+            self.act('activate')
+        self.assertEqual(before, self.lab.actions)
+
+    def test_notifytest_routes_to_active_bell_no_rotation_and_rate_limit(self):
+        self.edit(notify_channels=['native'])
+        def send():
+            args = dict(id=self.key, rev=self.eng().row['rev'])
+            job = self.service.request('notifytest', args)['job']
+            self.service.worker(job)
+            return self.service.job(job)
+        self.assertEqual(send()['error'], 'notify_disabled')
+        self.activate()
+        self.edit(notify_channels=['webhook'])
+        before = self.lab.actions.copy()
+        self.assertEqual(send()['result']['delivered'], ['native'])
+        self.lab.now += 5
+        self.assertEqual(send()['error'], 'notify_cooldown')
+        self.assertEqual(self.lab.actions, before)
+
+    def test_summary_private_job_idempotent_after_restart(self):
+        self.edit(notify_channels=['native'], notify_summary='daily', schedule=False)
+        self.activate()
+        with self.assertRaisesRegex(ValueError, 'invalid_action'):
+            self.service.request('summary', {})
+        self.lab.now = 1782648000  # 12:00 UTC
+        self.service.tick()
+        jobs = [job for job in self.jobs if self.service.job(job)['action'] == 'summary']
+        self.assertEqual(len(jobs),1)
+        self.service.worker(jobs[0])
+        self.assertEqual(notifications.status(self.eng())['event'], 'summary')
+        self.restart()
+        self.jobs.clear()
+        self.service.tick()
+        self.assertFalse(self.jobs)
+
+    def test_delivery_failure_cannot_undo_a_confirmed_connection(self):
+        self.edit(notify_channels=['native'])
+        self.activate()
+        old = self.lab.values
+        with patch.object(notifications, 'dispatch', side_effect=OSError), patch('main.notify') as alert:
+            args = dict(id=self.key, rev=self.eng().row['rev'])
+            job = self.service.request('rotate', args)['job']
+            self.service.worker(job)
+            alert.assert_called_once_with(self.key, 'notification_failed')
+        self.assertEqual(self.service.job(job)['status'], 'done')
+        self.assertNotEqual(old, self.lab.values)
+        self.assertEqual(self.lab.values, self.eng().state['managed'])
 
     def test_single_manual_job_scheduled_rotation_and_restore(self):
         self.edit(multihop=False, entry_countries=['DE'], exit_countries=[], different_providers=True)

@@ -1,6 +1,6 @@
 # Build and test os-mullvad-rotator
 
-Version 0.2.0 is a development build. Its target is **OPNsense Community 26.7**.
+Version 0.3.0 is a development build. Its target is **OPNsense Community 26.7**.
 The [release notes](https://github.com/opnsense/changelog/blob/master/community/26.7/26.7)
 and [build settings](https://github.com/opnsense/tools/blob/master/config/26.7/build.conf)
 specify FreeBSD 15.1, PHP 8.5 and Python 3.13. Check the actual patch levels
@@ -33,7 +33,7 @@ git clone --branch stable/26.7 --single-branch https://github.com/opnsense/plugi
 git -C /usr/plugins-rotator checkout --detach 79dbe8caaa0445850861a360923566638a10ec7f
 python3 -B tests/test_package.py -v
 sh tools/build.sh /usr/plugins-rotator
-pkg info -l -F work/pkg/os-mullvad-rotator-0.2.0.pkg
+pkg info -l -F work/pkg/os-mullvad-rotator-0.3.0.pkg
 ```
 
 The helper stages a copy under the framework's `security` directory,
@@ -58,9 +58,9 @@ to the VM, compare its digest with the builder output and inspect its contents.
 Local packages are unsigned. Confirm their provenance before installing.
 
 ```sh
-sha256 ./os-mullvad-rotator-0.2.0.pkg
-pkg info -l -F ./os-mullvad-rotator-0.2.0.pkg
-pkg add ./os-mullvad-rotator-0.2.0.pkg
+sha256 ./os-mullvad-rotator-0.3.0.pkg
+pkg info -l -F ./os-mullvad-rotator-0.3.0.pkg
+pkg add ./os-mullvad-rotator-0.3.0.pkg
 pkg info -l os-mullvad-rotator
 configctl configd actions | grep mullvadrotator
 ```
@@ -77,9 +77,9 @@ configctl configd actions | grep mullvadrotator
    twice and verify no rotation or WireGuard reload. On a configured system
    this command can perform real work. The startup hook invokes
    `configctl mullvadrotator recover` before the core starts cron.
-4. To test an upgrade, start from a separate 0.1.0 snapshot. Pause all
+4. To test an upgrade, start from a separate 0.1.0 or 0.2.0 snapshot. Pause all
    profiles, confirm there is no pending recovery and install the reviewed
-   package with `pkg add -f ./os-mullvad-rotator-0.2.0.pkg`. Verify that
+   package with `pkg add -f ./os-mullvad-rotator-0.3.0.pkg`. Verify that
    legacy drafts and active policies without the `multihop` field still use
    multihop. A new draft should default to single-hop on UDP 51820.
    Compare the live peer with its pre-upgrade values and check that one
@@ -109,3 +109,6 @@ To revert the entire test environment, restore the pre-test snapshot,
 including both configuration and recovery data.
 
 See [upstream review notes](Upstream.md) before proposing a contribution.
+
+
+For optional native updates, follow the [signed repository guide](../../../distribution/README.md) and [automation instructions](../../../ci/README.md). Before switching channels, check the installed version, compare the pinned public key out of band and verify the lab feed using the native client.

@@ -8,7 +8,15 @@ Diese Sammlung enthält unabhängige Plugins für OPNsense. Jedes Plugin hat ein
 
 | Plugin | Funktion | Ziel und Stand |
 | --- | --- | --- |
-| [os-mullvad-rotator](security/mullvad-rotator/README.md) | Serverwechsel für bestehende Mullvad-WireGuard-Tunnel, Zeitplan, Watchdog und ein Assistent für selektives Routing | OPNsense CE 26.7 · [0.2.0](security/mullvad-rotator/CHANGELOG.md) · **Laborversion** |
+| [os-mullvad-rotator](security/mullvad-rotator/README.md) | Serverwechsel für bestehende Mullvad-WireGuard-Tunnel, Zeitplan, Watchdog und ein Assistent für selektives Routing | OPNsense CE 26.7 · [0.3.0](security/mullvad-rotator/CHANGELOG.md) · **Laborversion** |
+
+### Neu in 0.3.0
+
+- [Dashboard-Widget](security/mullvad-rotator/docs/Widget.md) mit Profilwahl, Messverlauf und Bedienung nach Berechtigung
+- [Benachrichtigungen](security/mullvad-rotator/docs/Notifications.md) über OPNsense, ntfy, Gotify oder HTTPS-Webhook, auf Wunsch mit Zusammenfassungen
+- [Mullvad-Optionen](security/mullvad-rotator/docs/Mullvad.md) für DNS-Filter und lokalen Konfigurationsabgleich sowie [Serverpräferenzen](security/mullvad-rotator/docs/Selection.md)
+
+Alle Ergänzungen sind freiwillig. Die [Paketkanäle](distribution/README.md) und die [Dokumentationsseite](ci/README.md) lassen sich getrennt betreiben. Der Quellstand enthält keine produktiven Signierschlüssel oder aktivierten Veröffentlichungen.
 
 ### Mullvad Rotator ausprobieren
 
@@ -24,11 +32,17 @@ This collection hosts independent community plugins for OPNsense. Each category 
 
 | Plugin | Purpose | Target and status |
 | --- | --- | --- |
-| [os-mullvad-rotator](security/mullvad-rotator/README.en.md) | Rotate an existing Mullvad WireGuard peer, schedule checks and review selective routing | OPNsense CE 26.7 · [0.2.0](security/mullvad-rotator/CHANGELOG.md) · **Lab build** |
+| [os-mullvad-rotator](security/mullvad-rotator/README.en.md) | Rotate an existing Mullvad WireGuard peer, schedule checks and review selective routing | OPNsense CE 26.7 · [0.3.0](security/mullvad-rotator/CHANGELOG.md) · **Lab build** |
 
 New profiles use a single server. Enable **VPN → Mullvad Rotator → Profiles → Multihop** for separate entry and exit servers. Existing 0.1.0 profiles retain multihop. Preview and verify each mode change before enabling automation. Configure routing and leak protection separately in OPNsense. Native installation and real client failure tests are pending.
 
+### Optional features and distribution
+
+The [widget](security/mullvad-rotator/docs/Widget.md) reports observed samples, with separate evidence for client failure tests. [Notifications](security/mullvad-rotator/docs/Notifications.md) are disabled by default. [Mullvad helpers](security/mullvad-rotator/docs/Mullvad.md) work locally. The [signed package repositories](distribution/README.md), [workflow setup](ci/README.md) and [CE compatibility checks](ci/Compatibility.md) are available for private lab use. Build the documentation offline with `python3 site/build.py site-build`. Publication requires operator setup.
+
 ### Get the source and run offline checks
+
+If you have the source archive, extract it, open `security/mullvad-rotator` and run `sh tools/check.sh`. A clone follows the public default branch, which may have an earlier version. Check `PLUGIN_VERSION` in the Makefile before building.
 
 ```sh
 git clone https://github.com/Ssakalis/opnsense-plugins.git

@@ -24,5 +24,10 @@ class LiveContract(unittest.TestCase):
             stats = selection.summary(rows, dict(entry_mode='exclude', exit_mode='exclude',
                                                  entry_countries=[], exit_countries=[]))
             self.assertGreater(stats['pairs'], 0)
+            ram = sum(r['stboot'] is True for r in rows)
+            ram_stats = selection.summary(rows, dict(multihop=False, ram_only=True,
+                                                     entry_mode='exclude', entry_countries=[]))
+            self.assertEqual(ram_stats['pairs'], sum(r['active'] and r['stboot'] is True
+                                                      and bool(r['ipv4_addr_in']) for r in rows))
             print('WG', len(rows), 'active', sum(r['active'] for r in rows),
-                  'countries', len(stats['countries']), 'catalog hash', data['version'])
+                  'countries', len(stats['countries']), 'stboot', ram, 'catalog hash', data['version'])

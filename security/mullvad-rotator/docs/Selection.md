@@ -69,6 +69,45 @@ bereits eine beanstandete Zeile den Abruf scheitern. Ein fehlender Cache,
 ein zukünftiger Zeitstempel oder ein Alter über 72 Stunden sperrt die Auswahl.
 Der laufende Tunnel kann währenddessen weiter bestehen.
 
+## Optionale Mullvad-Filter und Präferenzen
+
+Alle fünf Einstellungen sind in neuen und übernommenen Profilen standardmäßig
+ausgeschaltet oder leer. Sie gelten im Single-Hop für den Server und im
+Multihop für beide Rollen. Eine Änderung im Entwurf hat erst nach Vorschau,
+Aktivierung und erfolgreicher Verbindungsprüfung Einfluss auf die Automatik.
+
+| Profilfeld | Auswirkung |
+| --- | --- |
+| `ram_only` | Lässt nur Relays mit dem booleschen Katalogwert `stboot=true` zu. |
+| `excluded_providers` | Sperrt die gewählten Betreiber auch bei manueller Auswahl, Reparatur und Wiederherstellung. Ein unbekannter Betreiber ist bei befüllter Liste ebenfalls gesperrt. Der Vergleich ignoriert Großschreibung und äußere Leerzeichen. |
+| `prefer_owned` | Bevorzugt Hardware im Eigentum von Mullvad. Unbekanntes Eigentum und gemietete Hardware kosten jeweils sechs Punkte zusätzlich. Für eine verbindliche Einschränkung den bestehenden Eigentumsfilter der Rolle verwenden. |
+| `preferred_cities` | Bevorzugt die gewählten Stadtcodes. Vier Punkte zusätzlich pro Server außerhalb der Liste. |
+| `preferred_hosts` | Bevorzugt konkrete Hostnamen. Vier Punkte zusätzlich pro Server außerhalb der Liste. |
+
+Mullvad beschreibt [stboot und den Betrieb aus RAM](https://mullvad.net/en/blog/expanding-diskless-infrastructure-to-more-locations-system-transparency-stboot)
+und [die abgeschlossene Umstellung](https://mullvad.net/en/blog/we-have-successfully-completed-our-migration-to-ram-only-vpn-infrastructure).
+Der Filter stützt sich auf die Anbieterangabe. Er kann die Hardware weder
+unabhängig überprüfen noch eine Aussage über Protokollierung treffen. Falls
+der bisherige Cache keinen `stboot`-Wert enthält, zuerst den Katalog
+aktualisieren. Bei aktivem Filter bleiben unbekannte Werte gesperrt
+(`ram_unconfirmed`). Liefert der Katalog ausschließlich `true`, ändern sich
+die Trefferzahlen durch diese Option nicht.
+
+Der Katalog veröffentlicht keine eindeutige Rechenzentrumskennung. Wer die
+Zuordnung einzelner Server zu einem bevorzugten Rechenzentrum kennt, kann
+deren Hostnamen in `preferred_hosts` auswählen. Zwei Server derselben Stadt
+beim selben Betreiber können in unterschiedlichen Gebäuden stehen. Neue
+Relays erhalten die Host-Präferenz erst mit expliziter Auswahl. Die
+Stadt-Präferenz gilt dagegen auch für neue Server mit ausgewähltem Stadtcode.
+Temporär fehlende Listeneinträge bleiben gespeichert und erscheinen unter
+`orphans`.
+
+Die drei Präferenzen verändern nur die Reihenfolge innerhalb der
+zulässigen Historienstufe. Ein Verbot hat immer Vorrang. Bleiben wegen
+`excluded_provider`, `provider_unknown` oder `ram_unconfirmed` keine
+geeigneten Ziele übrig, unterbleibt der Wechsel. Bei Bedarf die betroffenen
+Filter im Entwurf anpassen, speichern und das Ergebnis erneut prüfen.
+
 ## Länderregeln und Prioritäten
 
 1. **Rolle**. Bei „Nur ausgewählte“ muss der Ländercode in der Liste stehen.
@@ -147,7 +186,7 @@ des Paares ein.
 
 ```text
 Wertung = B + 2 × Verlust + 0,5 × Jitter + Betreiberaufschlag
-            + 0,25 × max(0, B − Zielwert)
+            + Präferenzaufschlag + 0,25 × max(0, B − Zielwert)
 ```
 
 Der Verlust geht in Prozentpunkten ein, der Jitter als Median der absoluten
@@ -158,9 +197,17 @@ Bei Multihop kostet ein gleicher oder unbekannter Provider fünf Punkte.
 Bei Single-Hop beträgt der Betreiberaufschlag null. Ein Zielwert
 von 50 ms ist voreingestellt. Ein gesunder langsamer Tunnel bleibt bestehen.
 
+Der Präferenzaufschlag (`preference_penalty` in der Vorschau) ist die Summe
+der optionalen Punkte eines Servers. Bei Multihop gilt der Mittelwert der
+beiden Summen. Der Aufschlag reicht von null bis 14 und verändert weder
+die gemessene RTT noch die Schätzung. Leere Listen und ausgeschaltete
+Präferenzen kosten null Punkte.
+
 **Rechenbeispiel mit fiktiven Werten.** Bei 60 ms gemessener Tunnel-RTT,
 zwei Prozent Verlust, vier ms Jitter, zwei verschiedenen Providern und
-Zielwert 50 ergibt sich 60 + 4 + 2 + 0 + 2,5 = 68,5. Bei 85 ms Entry-RTT
+Zielwert 50 ergibt sich ohne Präferenzen 60 + 4 + 2 + 0 + 0 + 2,5 = 68,5.
+Mit bevorzugter eigener Hardware und genau einem gemieteten Relay kommen
+(0 + 6) / 2 = 3 Punkte hinzu. Die Wertung steigt auf 71,5. Bei 85 ms Entry-RTT
 und 40 ms Standortwert lautet die reine Schätzung 67 ms und die Basis
 einschließlich Unsicherheit 77 ms.
 
@@ -192,10 +239,11 @@ MULLVAD_ONLINE=1 python3 -m unittest discover -s tests -p test_selection_live.py
 
 Die aktuellen Offline-Ergebnisse stehen im [Testbericht](Tests.md).
 Am 15. Dezember 2026 laut Testsystem wurde der öffentliche Katalog mit
-CPython 3.12.14 unter Linux geprüft.
+CPython 3.13.5 unter Linux geprüft.
 Der Abruf ergab 564 WireGuard-Relays, 512 davon aktiv, in 50 Ländern.
+Bei allen 564 Relays war `stboot=true` angegeben.
 Keine Zeile wurde beanstandet. Der normalisierte SHA-256-Wert lautete
-`b7b6a58c6eee082e9c017f14d762a35aaafed61c620f9c02f1769598a594ecc7`.
+`2e54b3d28ec1596f36f1c1c2f924c82071bb086e06ccb9a03ecdab19009ec8dd`.
 Zahlen und Hash können sich mit dem Katalog ändern. Der Test belegt den
 API-Vertrag zum Abrufzeitpunkt. Für die Funktionsprüfung eines konkreten
 Tunnels ist ein eigener Labortest erforderlich.

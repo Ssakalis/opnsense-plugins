@@ -1,4 +1,80 @@
 core-stable-26.7
+OPNsense CE ABI 26.7
+OK  Widget metadata, ACL and dashboard route markers
+OK  scripts/wireguard/wg-service-control.php
+OK  mvc/app/models/OPNsense/Wireguard/Client.xml
+OK  mvc/app/models/OPNsense/Wireguard/Server.xml
+OK  mvc/app/models/OPNsense/Wireguard/General.xml
+OK  mvc/app/models/OPNsense/Wireguard/FieldTypes/ServerField.php
+OK  mvc/app/models/OPNsense/Wireguard/FieldTypes/ClientField.php
+OK  service/conf/actions.d/actions_wireguard.conf
+OK  service/templates/OPNsense/Wireguard/+TARGETS
+OK  service/templates/OPNsense/Wireguard/wireguard-server.conf
+OK  www/js/widgets/BaseWidget.js
+OK  www/js/opnsense_widgets.js
+OK  mvc/app/controllers/OPNsense/Core/DashboardController.php
+OK  mvc/app/controllers/OPNsense/Core/Api/DashboardController.php
+OK  mvc/app/controllers/OPNsense/Base/ApiControllerBase.php
+OK  mvc/app/controllers/OPNsense/Base/ControllerRoot.php
+OK  mvc/app/models/OPNsense/Core/ACL.php
+OK  mvc/app/library/OPNsense/Core/Backend.php
+OK  mvc/app/library/OPNsense/Core/Type.php
+9 native and 9 dashboard/API signatures match. Runtime tests still required.
+test_core_checkout (test_compatibility.Contracts.test_core_checkout) ... ok
+test_malformed_contract_never_accepted_partially (test_compatibility.Contracts.test_malformed_contract_never_accepted_partially) ... ok
+test_plugin_dashboard_contract_and_multiple_reviewed_native_hashes (test_compatibility.Contracts.test_plugin_dashboard_contract_and_multiple_reviewed_native_hashes) ... ok
+test_unexpected_core_abi_edition_or_name_blocked (test_compatibility.Contracts.test_unexpected_core_abi_edition_or_name_blocked) ... ok
+test_unknown_hash_missing_or_symlink_never_updates_contract (test_compatibility.Contracts.test_unknown_hash_missing_or_symlink_never_updates_contract) ... ok
+test_widget_without_required_endpoint_blocked (test_compatibility.Contracts.test_widget_without_required_endpoint_blocked) ... ok
+test_empty_and_malformed_discovery_are_errors (test_compatibility.Discovery.test_empty_and_malformed_discovery_are_errors) ... ok
+test_github_actions_output_only_tag_or_empty_on_error (test_compatibility.Discovery.test_github_actions_output_only_tag_or_empty_on_error) ... ok
+test_numeric_order_community_only (test_compatibility.Discovery.test_numeric_order_community_only) ... ok
+test_artifact_round_trip (test_transport.Transfer.test_artifact_round_trip) ... ok
+test_builder_detaches_exact_bundle_without_remote (test_transport.Transfer.test_builder_detaches_exact_bundle_without_remote) ... ok
+test_forced_ssh_command_separates_keys_and_channels (test_transport.Transfer.test_forced_ssh_command_separates_keys_and_channels) ... ok
+test_invalid_tar_links_paths_duplicates_and_symlinks (test_transport.Transfer.test_invalid_tar_links_paths_duplicates_and_symlinks) ... ok
+test_native_client_pins_key_and_sends_only_release_data (test_transport.Transfer.test_native_client_pins_key_and_sends_only_release_data) ... ok
+test_origin_requires_separate_trust_and_uses_fixed_root (test_transport.Transfer.test_origin_requires_separate_trust_and_uses_fixed_root) ... ok
+test_signing_host_pins_program_and_rejects_changed_build_manifest (test_transport.Transfer.test_signing_host_pins_program_and_rejects_changed_build_manifest) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 0.113s
+
+OK
+test_client_switch_is_explicit_and_disable_is_idempotent (test_distribution.Distribution.test_client_switch_is_explicit_and_disable_is_idempotent) ... ok
+test_failed_publication_preserves_previous_and_newer_switch_is_atomic (test_distribution.Distribution.test_failed_publication_preserves_previous_and_newer_switch_is_atomic) ... ok
+test_invalid_fingerprint_failed_fetch_and_foreign_config (test_distribution.Distribution.test_invalid_fingerprint_failed_fetch_and_foreign_config) ... ok
+test_real_pkg_catalogue_key_and_client (test_distribution.Distribution.test_real_pkg_catalogue_key_and_client)
+Use actual pkg for this host's ABI. No installs, no remote repositories. ... ok
+test_rejects_channel_or_commit_mixup (test_distribution.Distribution.test_rejects_channel_or_commit_mixup) ... ok
+test_rejects_exposed_private_key (test_distribution.Distribution.test_rejects_exposed_private_key) ... ok
+test_rejects_missing_extra_and_linked_files (test_distribution.Distribution.test_rejects_missing_extra_and_linked_files) ... ok
+test_signed_inventory_rejects_modified_file_manifest_or_signature (test_distribution.Distribution.test_signed_inventory_rejects_modified_file_manifest_or_signature) ... ok
+test_unsigned_requires_pinned_digest (test_distribution.Distribution.test_unsigned_requires_pinned_digest) ... ok
+test_url_policy (test_distribution.Distribution.test_url_policy) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 2.032s
+
+OK
+test_links_assets_languages_and_search_index (test_build.Documentation.test_links_assets_languages_and_search_index) ... ok
+test_repeatable_no_overwrite_no_symlinks (test_build.Documentation.test_repeatable_no_overwrite_no_symlinks) ... ok
+test_untrusted_markup_is_text (test_build.Documentation.test_untrusted_markup_is_text) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.118s
+
+OK
+✔ Local de search ranks sections, escapes text and supports the keyboard
+✔ Local en search ranks sections, escapes text and supports the keyboard
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 487.939889
 Python and XML syntax OK
 No syntax errors detected in src/opnsense/scripts/MullvadRotator/adapter.php
 No syntax errors detected in src/opnsense/scripts/MullvadRotator/profiles.php
@@ -7,6 +83,7 @@ No syntax errors detected in src/opnsense/scripts/MullvadRotator/model.php
 No syntax errors detected in src/opnsense/scripts/MullvadRotator/native.php
 No syntax errors detected in src/opnsense/mvc/app/models/OPNsense/MullvadRotator/Rotator.php
 No syntax errors detected in src/opnsense/mvc/app/models/OPNsense/MullvadRotator/Migrations/M1_0_0.php
+No syntax errors detected in src/opnsense/mvc/app/library/OPNsense/System/Status/MullvadRotatorStatus.php
 No syntax errors detected in src/opnsense/mvc/app/controllers/OPNsense/MullvadRotator/Api/StatusController.php
 No syntax errors detected in src/opnsense/mvc/app/controllers/OPNsense/MullvadRotator/Api/BridgeController.php
 No syntax errors detected in src/opnsense/mvc/app/controllers/OPNsense/MullvadRotator/Api/ServiceController.php
@@ -29,14 +106,24 @@ test_no_private_peer_or_bad_key (test_adapter.TestAdapter.test_no_private_peer_o
 test_no_unsafe_routes_or_gateways (test_adapter.TestAdapter.test_no_unsafe_routes_or_gateways) ... ok
 test_shared_even_if_disabled (test_adapter.TestAdapter.test_shared_even_if_disabled) ... ok
 test_wg7_rename_and_recreate (test_adapter.TestAdapter.test_wg7_rename_and_recreate) ... ok
+test_dashboard_blocks_pending_draft_and_runtime_conflicts (test_dashboard.DashboardTests.test_dashboard_blocks_pending_draft_and_runtime_conflicts) ... ok
+test_dashboard_chart_bounds_and_unknowns (test_dashboard.DashboardTests.test_dashboard_chart_bounds_and_unknowns) ... ok
+test_dashboard_expiry_and_failed_evidence (test_dashboard.DashboardTests.test_dashboard_expiry_and_failed_evidence) ... ok
+test_dashboard_is_passive_and_minimal (test_dashboard.DashboardTests.test_dashboard_is_passive_and_minimal) ... ok
+test_dashboard_no_automation_after_critical_record_or_pause (test_dashboard.DashboardTests.test_dashboard_no_automation_after_critical_record_or_pause) ... ok
+test_mismatch_overrides_older_confirmation (test_dashboard.DashboardTests.test_mismatch_overrides_older_confirmation) ... ok
+test_native_widget_metadata_only_needs_status_permission (test_dashboard.DashboardTests.test_native_widget_metadata_only_needs_status_permission) ... ok
 test_activation_rotation_previous_and_release (test_engine.Transaction.test_activation_rotation_previous_and_release) ... ok
+test_apply_notifications_without_touching_peer_schedule_or_pause (test_engine.Transaction.test_apply_notifications_without_touching_peer_schedule_or_pause) ... ok
 test_bad_journal (test_engine.Transaction.test_bad_journal) ... ok
 test_baseline_explicit (test_engine.Transaction.test_baseline_explicit) ... ok
 test_block_illegal_manual_and_old_baseline (test_engine.Transaction.test_block_illegal_manual_and_old_baseline) ... ok
 test_clean_job_output_and_queued_timeout (test_engine.Transaction.test_clean_job_output_and_queued_timeout) ... ok
 test_committed_while_policy_changed_or_cache_expired (test_engine.Transaction.test_committed_while_policy_changed_or_cache_expired) ... ok
 test_default_single_and_lazy_upgrade_of_both_legacy_snapshots (test_engine.Transaction.test_default_single_and_lazy_upgrade_of_both_legacy_snapshots) ... ok
+test_delivery_failure_cannot_undo_a_confirmed_connection (test_engine.Transaction.test_delivery_failure_cannot_undo_a_confirmed_connection) ... ok
 test_endpoint_only_mode_switch_keeps_session_and_rechecks_exit (test_engine.Transaction.test_endpoint_only_mode_switch_keeps_session_and_rechecks_exit) ... ok
+test_existing_profiles_keep_optional_settings_and_old_clients_preserve_them (test_engine.Transaction.test_existing_profiles_keep_optional_settings_and_old_clients_preserve_them) ... ok
 test_failed_switch_restores_active_multihop_and_keeps_single_draft (test_engine.Transaction.test_failed_switch_restores_active_multihop_and_keeps_single_draft) ... ok
 test_input_rejection_exclusivity_and_history (test_engine.Transaction.test_input_rejection_exclusivity_and_history) ... ok
 test_job_dedup_tick_and_ui (test_engine.Transaction.test_job_dedup_tick_and_ui) ... ok
@@ -45,10 +132,12 @@ test_measure_honours_single_draft_without_changing_active_peer (test_engine.Tran
 test_no_blind_rollback (test_engine.Transaction.test_no_blind_rollback) ... ok
 test_no_retry_on_exit_outage (test_engine.Transaction.test_no_retry_on_exit_outage) ... ok
 test_no_write_when_safety_inconclusive (test_engine.Transaction.test_no_write_when_safety_inconclusive) ... ok
+test_notifytest_routes_to_active_bell_no_rotation_and_rate_limit (test_engine.Transaction.test_notifytest_routes_to_active_bell_no_rotation_and_rate_limit) ... ok
 test_passive_preview_audit_only (test_engine.Transaction.test_passive_preview_audit_only) ... ok
 test_pending_mode_blocks_manual_job_and_preview_checks_outer_family (test_engine.Transaction.test_pending_mode_blocks_manual_job_and_preview_checks_outer_family) ... ok
 test_power_loss_after_native_actions (test_engine.Transaction.test_power_loss_after_native_actions) ... ok
 test_preflight_required (test_engine.Transaction.test_preflight_required) ... ok
+test_public_import_match_exposes_only_known_relay_digest (test_engine.Transaction.test_public_import_match_exposes_only_known_relay_digest) ... ok
 test_repair_replacement_and_no_repair_if_ambiguous (test_engine.Transaction.test_repair_replacement_and_no_repair_if_ambiguous) ... ok
 test_restore_cannot_switch_modes_but_explicit_baseline_can (test_engine.Transaction.test_restore_cannot_switch_modes_but_explicit_baseline_can) ... ok
 test_retention_purged_when_paused (test_engine.Transaction.test_retention_purged_when_paused) ... ok
@@ -58,11 +147,26 @@ test_single_manual_job_scheduled_rotation_and_restore (test_engine.Transaction.t
 test_single_no_second_server_no_fallback (test_engine.Transaction.test_single_no_second_server_no_fallback) ... ok
 test_single_watchdog_repair_and_replacement_use_active_mode (test_engine.Transaction.test_single_watchdog_repair_and_replacement_use_active_mode) ... ok
 test_stale_catalog_keeps_checking (test_engine.Transaction.test_stale_catalog_keeps_checking) ... ok
+test_summary_private_job_idempotent_after_restart (test_engine.Transaction.test_summary_private_job_idempotent_after_restart) ... ok
 test_timeout_remains_draft (test_engine.Transaction.test_timeout_remains_draft) ... ok
 test_unverified_rollback_critical (test_engine.Transaction.test_unverified_rollback_critical) ... ok
 test_versions_invalidate_plan (test_engine.Transaction.test_versions_invalidate_plan) ... ok
 test_wrong_exit_three_attempts (test_engine.Transaction.test_wrong_exit_three_attempts) ... ok
 test_native_migrate_twice_save_edit_conflict_remove (test_model.NativeProfile.test_native_migrate_twice_save_edit_conflict_remove) ... ok
+test_channel_payloads_auth_and_no_redirects (test_notifications.ExternalSafety.test_channel_payloads_auth_and_no_redirects) ... ok
+test_destination_validation_rejects_nonpublic_addresses_and_injections (test_notifications.ExternalSafety.test_destination_validation_rejects_nonpublic_addresses_and_injections) ... ok
+test_mixed_delivery_and_child_budget (test_notifications.ExternalSafety.test_mixed_delivery_and_child_budget) ... ok
+test_pinned_tls_without_dns (test_notifications.ExternalSafety.test_pinned_tls_without_dns) ... ok
+test_reject_unsafe_credentials_and_accept_only_root_0600 (test_notifications.ExternalSafety.test_reject_unsafe_credentials_and_accept_only_root_0600) ... ok
+test_active_only_and_no_false_recovery (test_notifications.NotificationFlow.test_active_only_and_no_false_recovery) ... ok
+test_calendar_summary_and_clock_rollback (test_notifications.NotificationFlow.test_calendar_summary_and_clock_rollback) ... ok
+test_delivery_failure_is_redacted_and_does_not_change_peer (test_notifications.NotificationFlow.test_delivery_failure_is_redacted_and_does_not_change_peer) ... ok
+test_native_bell_core_collection_acl_location_and_escaping (test_notifications.NotificationFlow.test_native_bell_core_collection_acl_location_and_escaping) ... ok
+test_paused_test_cooldown_and_cleanup (test_notifications.NotificationFlow.test_paused_test_cooldown_and_cleanup) ... ok
+test_problem_dedup_reboot_and_recovery (test_notifications.NotificationFlow.test_problem_dedup_reboot_and_recovery) ... ok
+test_repair_in_one_cycle_and_no_rotation_without_change (test_notifications.NotificationFlow.test_repair_in_one_cycle_and_no_rotation_without_change) ... ok
+test_strict_options_and_default_silence (test_notifications.NotificationFlow.test_strict_options_and_default_silence) ... ok
+test_worker_and_tick_issue_only_active_channel_jobs (test_notifications.NotificationFlow.test_worker_and_tick_issue_only_active_channel_jobs) ... ok
 test_install_upgrade_remove (test_package.PackageLifecycle.test_install_upgrade_remove) ... ok
 test_refuse_other_abi_and_symlink (test_package.PackageLifecycle.test_refuse_other_abi_and_symlink) ... ok
 test_wait_for_workers_before_file_replacement (test_package.PackageLifecycle.test_wait_for_workers_before_file_replacement) ... ok
@@ -119,6 +223,7 @@ test_maximum_before_after_decompression (test_selection.CatalogTests.test_maximu
 test_new_removed_countries_and_hosts (test_selection.CatalogTests.test_new_removed_countries_and_hosts) ... ok
 test_public_literals_only (test_selection.CatalogTests.test_public_literals_only) ... ok
 test_rate_limit_backoff_429_persists (test_selection.CatalogTests.test_rate_limit_backoff_429_persists) ... ok
+test_stboot_requires_explicit_boolean_and_changes_version (test_selection.CatalogTests.test_stboot_requires_explicit_boolean_and_changes_version) ... ok
 test_tls_failure_timeout_redirect_http_and_corruption (test_selection.CatalogTests.test_tls_failure_timeout_redirect_http_and_corruption) ... ok
 test_worldwide_inactive_non_wg_optional_unknown (test_selection.CatalogTests.test_worldwide_inactive_non_wg_optional_unknown) ... ok
 test_city_provider_ownership_host_and_conflict (test_selection.SelectionTests.test_city_provider_ownership_host_and_conflict) ... ok
@@ -139,19 +244,35 @@ test_missing_port_role_eligibility (test_selection.SelectionTests.test_missing_p
 test_multihop_exact_mapping_both_families (test_selection.SelectionTests.test_multihop_exact_mapping_both_families) ... ok
 test_new_hops_no_swap_and_small_pool (test_selection.SelectionTests.test_new_hops_no_swap_and_small_pool) ... ok
 test_no_direct_exit_measurement_in_score (test_selection.SelectionTests.test_no_direct_exit_measurement_in_score) ... ok
+test_optional_filters_default_off_and_validate_types (test_selection.SelectionTests.test_optional_filters_default_off_and_validate_types) ... ok
+test_preferred_hosts_never_bypass_history_or_blocks_and_keep_orphans (test_selection.SelectionTests.test_preferred_hosts_never_bypass_history_or_blocks_and_keep_orphans) ... ok
+test_provider_exclusion_wins_on_both_hops_and_unknown (test_selection.SelectionTests.test_provider_exclusion_wins_on_both_hops_and_unknown) ... ok
+test_ram_requires_stboot_on_each_hop_including_legacy_cache (test_selection.SelectionTests.test_ram_requires_stboot_on_each_hop_including_legacy_cache) ... ok
 test_shortlist_reproducible_weighted_random (test_selection.SelectionTests.test_shortlist_reproducible_weighted_random) ... ok
 test_single_filters_summary_no_exit_dependency (test_selection.SelectionTests.test_single_filters_summary_no_exit_dependency) ... ok
 test_single_mapping_outer_ip_own_key_and_fixed_port (test_selection.SelectionTests.test_single_mapping_outer_ip_own_key_and_fixed_port) ... ok
 test_single_metrics_separate_from_multihop_site (test_selection.SelectionTests.test_single_metrics_separate_from_multihop_site) ... ok
 test_single_mode_requires_explicit_boolean_and_matching_hosts (test_selection.SelectionTests.test_single_mode_requires_explicit_boolean_and_matching_hosts) ... ok
 test_single_planned_change_history_and_temporary_ban (test_selection.SelectionTests.test_single_planned_change_history_and_temporary_ban) ... ok
+test_soft_preferences_score_once_per_path_without_biasing_rtt (test_selection.SelectionTests.test_soft_preferences_score_once_per_path_without_biasing_rtt) ... ok
 test_public_relay_contract (test_selection_live.LiveContract.test_public_relay_contract) ... skipped 'requires MULLVAD_ONLINE=1'
 
 ----------------------------------------------------------------------
-Ran 130 tests in 3.563s
+Ran 163 tests in 4.699s
 
 OK (skipped=2)
+✔ Both assistants opt in locally. All 63 VPN filter combinations and reset
+✔ DNS assistance uses saved alias and gateway and an independent fallback block
+✔ Single-hop file matches only an existing peer. Confirmation fills an unsaved draft
+✔ DE multihop import, expanded bracketed IPv6 and unbracketed wg-tools IPv6, optional country limits
+✔ Country restrictions cannot widen a draft exclusion. Cancelling leaves all fields intact
+✔ Reject malformed or ambiguous files, wrong key, port, endpoint, unsafe names and platform errors
+✔ Import needs a secure browser, current catalogue, inactive profile and exclusive enabled native binding
+✔ A late match from a different file cannot replace the last result or bind a profile
 ✔ English UI, initial passive page, no refresh or job on load
+✔ Optional channels and Mullvad preferences start disabled and save only to the draft
+✔ Dashboard link selects the specified profile tab and test notices require consent
+✔ A pending notification change can be applied without offering a tunnel switch
 ✔ German UI, escaping, scoped peers, no substitution on instance switch
 ✔ Country selections persist across search and pages, typed JSON, no activation
 ✔ Preview double-click produces only one read-only job
@@ -163,16 +284,98 @@ OK (skipped=2)
 ✔ Single-hop catalogue, selection, preview and manual job use one relay
 ✔ Changing the mode is a draft edit and preserves inactive exit choices
 ✔ Saved single-hop draft and active multihop settings are distinct
-ℹ tests 12
+✔ Native widget reads on mount, shows gaps and verified check ratio, no read-only actions
+✔ Profile selector preserves UUID, escapes labels and requires a new selection after removal
+✔ Rotation confirmation, bounded jobs, UUID and revision, double click sends one POST
+✔ A timed-out check is never repeated, closing the widget stops polling
+✔ No profiles and failed refresh cannot retain a stale healthy screen
+✔ Delayed GET from before a job cannot overwrite newer data or revive a rotate button
+ℹ tests 29
 ℹ suites 0
-ℹ pass 12
+ℹ pass 29
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 2165.952295
+ℹ duration_ms 2895.779232
 
 core-26.7.11
+OPNsense CE ABI 26.7
+OK  Widget metadata, ACL and dashboard route markers
+OK  scripts/wireguard/wg-service-control.php
+OK  mvc/app/models/OPNsense/Wireguard/Client.xml
+OK  mvc/app/models/OPNsense/Wireguard/Server.xml
+OK  mvc/app/models/OPNsense/Wireguard/General.xml
+OK  mvc/app/models/OPNsense/Wireguard/FieldTypes/ServerField.php
+OK  mvc/app/models/OPNsense/Wireguard/FieldTypes/ClientField.php
+OK  service/conf/actions.d/actions_wireguard.conf
+OK  service/templates/OPNsense/Wireguard/+TARGETS
+OK  service/templates/OPNsense/Wireguard/wireguard-server.conf
+OK  www/js/widgets/BaseWidget.js
+OK  www/js/opnsense_widgets.js
+OK  mvc/app/controllers/OPNsense/Core/DashboardController.php
+OK  mvc/app/controllers/OPNsense/Core/Api/DashboardController.php
+OK  mvc/app/controllers/OPNsense/Base/ApiControllerBase.php
+OK  mvc/app/controllers/OPNsense/Base/ControllerRoot.php
+OK  mvc/app/models/OPNsense/Core/ACL.php
+OK  mvc/app/library/OPNsense/Core/Backend.php
+OK  mvc/app/library/OPNsense/Core/Type.php
+9 native and 9 dashboard/API signatures match. Runtime tests still required.
+test_core_checkout (test_compatibility.Contracts.test_core_checkout) ... ok
+test_malformed_contract_never_accepted_partially (test_compatibility.Contracts.test_malformed_contract_never_accepted_partially) ... ok
+test_plugin_dashboard_contract_and_multiple_reviewed_native_hashes (test_compatibility.Contracts.test_plugin_dashboard_contract_and_multiple_reviewed_native_hashes) ... ok
+test_unexpected_core_abi_edition_or_name_blocked (test_compatibility.Contracts.test_unexpected_core_abi_edition_or_name_blocked) ... ok
+test_unknown_hash_missing_or_symlink_never_updates_contract (test_compatibility.Contracts.test_unknown_hash_missing_or_symlink_never_updates_contract) ... ok
+test_widget_without_required_endpoint_blocked (test_compatibility.Contracts.test_widget_without_required_endpoint_blocked) ... ok
+test_empty_and_malformed_discovery_are_errors (test_compatibility.Discovery.test_empty_and_malformed_discovery_are_errors) ... ok
+test_github_actions_output_only_tag_or_empty_on_error (test_compatibility.Discovery.test_github_actions_output_only_tag_or_empty_on_error) ... ok
+test_numeric_order_community_only (test_compatibility.Discovery.test_numeric_order_community_only) ... ok
+test_artifact_round_trip (test_transport.Transfer.test_artifact_round_trip) ... ok
+test_builder_detaches_exact_bundle_without_remote (test_transport.Transfer.test_builder_detaches_exact_bundle_without_remote) ... ok
+test_forced_ssh_command_separates_keys_and_channels (test_transport.Transfer.test_forced_ssh_command_separates_keys_and_channels) ... ok
+test_invalid_tar_links_paths_duplicates_and_symlinks (test_transport.Transfer.test_invalid_tar_links_paths_duplicates_and_symlinks) ... ok
+test_native_client_pins_key_and_sends_only_release_data (test_transport.Transfer.test_native_client_pins_key_and_sends_only_release_data) ... ok
+test_origin_requires_separate_trust_and_uses_fixed_root (test_transport.Transfer.test_origin_requires_separate_trust_and_uses_fixed_root) ... ok
+test_signing_host_pins_program_and_rejects_changed_build_manifest (test_transport.Transfer.test_signing_host_pins_program_and_rejects_changed_build_manifest) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 0.109s
+
+OK
+test_client_switch_is_explicit_and_disable_is_idempotent (test_distribution.Distribution.test_client_switch_is_explicit_and_disable_is_idempotent) ... ok
+test_failed_publication_preserves_previous_and_newer_switch_is_atomic (test_distribution.Distribution.test_failed_publication_preserves_previous_and_newer_switch_is_atomic) ... ok
+test_invalid_fingerprint_failed_fetch_and_foreign_config (test_distribution.Distribution.test_invalid_fingerprint_failed_fetch_and_foreign_config) ... ok
+test_real_pkg_catalogue_key_and_client (test_distribution.Distribution.test_real_pkg_catalogue_key_and_client)
+Use actual pkg for this host's ABI. No installs, no remote repositories. ... ok
+test_rejects_channel_or_commit_mixup (test_distribution.Distribution.test_rejects_channel_or_commit_mixup) ... ok
+test_rejects_exposed_private_key (test_distribution.Distribution.test_rejects_exposed_private_key) ... ok
+test_rejects_missing_extra_and_linked_files (test_distribution.Distribution.test_rejects_missing_extra_and_linked_files) ... ok
+test_signed_inventory_rejects_modified_file_manifest_or_signature (test_distribution.Distribution.test_signed_inventory_rejects_modified_file_manifest_or_signature) ... ok
+test_unsigned_requires_pinned_digest (test_distribution.Distribution.test_unsigned_requires_pinned_digest) ... ok
+test_url_policy (test_distribution.Distribution.test_url_policy) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 1.249s
+
+OK
+test_links_assets_languages_and_search_index (test_build.Documentation.test_links_assets_languages_and_search_index) ... ok
+test_repeatable_no_overwrite_no_symlinks (test_build.Documentation.test_repeatable_no_overwrite_no_symlinks) ... ok
+test_untrusted_markup_is_text (test_build.Documentation.test_untrusted_markup_is_text) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.121s
+
+OK
+✔ Local de search ranks sections, escapes text and supports the keyboard
+✔ Local en search ranks sections, escapes text and supports the keyboard
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 436.10328
 Python and XML syntax OK
 No syntax errors detected in src/opnsense/scripts/MullvadRotator/adapter.php
 No syntax errors detected in src/opnsense/scripts/MullvadRotator/profiles.php
@@ -181,6 +384,7 @@ No syntax errors detected in src/opnsense/scripts/MullvadRotator/model.php
 No syntax errors detected in src/opnsense/scripts/MullvadRotator/native.php
 No syntax errors detected in src/opnsense/mvc/app/models/OPNsense/MullvadRotator/Rotator.php
 No syntax errors detected in src/opnsense/mvc/app/models/OPNsense/MullvadRotator/Migrations/M1_0_0.php
+No syntax errors detected in src/opnsense/mvc/app/library/OPNsense/System/Status/MullvadRotatorStatus.php
 No syntax errors detected in src/opnsense/mvc/app/controllers/OPNsense/MullvadRotator/Api/StatusController.php
 No syntax errors detected in src/opnsense/mvc/app/controllers/OPNsense/MullvadRotator/Api/BridgeController.php
 No syntax errors detected in src/opnsense/mvc/app/controllers/OPNsense/MullvadRotator/Api/ServiceController.php
@@ -203,14 +407,24 @@ test_no_private_peer_or_bad_key (test_adapter.TestAdapter.test_no_private_peer_o
 test_no_unsafe_routes_or_gateways (test_adapter.TestAdapter.test_no_unsafe_routes_or_gateways) ... ok
 test_shared_even_if_disabled (test_adapter.TestAdapter.test_shared_even_if_disabled) ... ok
 test_wg7_rename_and_recreate (test_adapter.TestAdapter.test_wg7_rename_and_recreate) ... ok
+test_dashboard_blocks_pending_draft_and_runtime_conflicts (test_dashboard.DashboardTests.test_dashboard_blocks_pending_draft_and_runtime_conflicts) ... ok
+test_dashboard_chart_bounds_and_unknowns (test_dashboard.DashboardTests.test_dashboard_chart_bounds_and_unknowns) ... ok
+test_dashboard_expiry_and_failed_evidence (test_dashboard.DashboardTests.test_dashboard_expiry_and_failed_evidence) ... ok
+test_dashboard_is_passive_and_minimal (test_dashboard.DashboardTests.test_dashboard_is_passive_and_minimal) ... ok
+test_dashboard_no_automation_after_critical_record_or_pause (test_dashboard.DashboardTests.test_dashboard_no_automation_after_critical_record_or_pause) ... ok
+test_mismatch_overrides_older_confirmation (test_dashboard.DashboardTests.test_mismatch_overrides_older_confirmation) ... ok
+test_native_widget_metadata_only_needs_status_permission (test_dashboard.DashboardTests.test_native_widget_metadata_only_needs_status_permission) ... ok
 test_activation_rotation_previous_and_release (test_engine.Transaction.test_activation_rotation_previous_and_release) ... ok
+test_apply_notifications_without_touching_peer_schedule_or_pause (test_engine.Transaction.test_apply_notifications_without_touching_peer_schedule_or_pause) ... ok
 test_bad_journal (test_engine.Transaction.test_bad_journal) ... ok
 test_baseline_explicit (test_engine.Transaction.test_baseline_explicit) ... ok
 test_block_illegal_manual_and_old_baseline (test_engine.Transaction.test_block_illegal_manual_and_old_baseline) ... ok
 test_clean_job_output_and_queued_timeout (test_engine.Transaction.test_clean_job_output_and_queued_timeout) ... ok
 test_committed_while_policy_changed_or_cache_expired (test_engine.Transaction.test_committed_while_policy_changed_or_cache_expired) ... ok
 test_default_single_and_lazy_upgrade_of_both_legacy_snapshots (test_engine.Transaction.test_default_single_and_lazy_upgrade_of_both_legacy_snapshots) ... ok
+test_delivery_failure_cannot_undo_a_confirmed_connection (test_engine.Transaction.test_delivery_failure_cannot_undo_a_confirmed_connection) ... ok
 test_endpoint_only_mode_switch_keeps_session_and_rechecks_exit (test_engine.Transaction.test_endpoint_only_mode_switch_keeps_session_and_rechecks_exit) ... ok
+test_existing_profiles_keep_optional_settings_and_old_clients_preserve_them (test_engine.Transaction.test_existing_profiles_keep_optional_settings_and_old_clients_preserve_them) ... ok
 test_failed_switch_restores_active_multihop_and_keeps_single_draft (test_engine.Transaction.test_failed_switch_restores_active_multihop_and_keeps_single_draft) ... ok
 test_input_rejection_exclusivity_and_history (test_engine.Transaction.test_input_rejection_exclusivity_and_history) ... ok
 test_job_dedup_tick_and_ui (test_engine.Transaction.test_job_dedup_tick_and_ui) ... ok
@@ -219,10 +433,12 @@ test_measure_honours_single_draft_without_changing_active_peer (test_engine.Tran
 test_no_blind_rollback (test_engine.Transaction.test_no_blind_rollback) ... ok
 test_no_retry_on_exit_outage (test_engine.Transaction.test_no_retry_on_exit_outage) ... ok
 test_no_write_when_safety_inconclusive (test_engine.Transaction.test_no_write_when_safety_inconclusive) ... ok
+test_notifytest_routes_to_active_bell_no_rotation_and_rate_limit (test_engine.Transaction.test_notifytest_routes_to_active_bell_no_rotation_and_rate_limit) ... ok
 test_passive_preview_audit_only (test_engine.Transaction.test_passive_preview_audit_only) ... ok
 test_pending_mode_blocks_manual_job_and_preview_checks_outer_family (test_engine.Transaction.test_pending_mode_blocks_manual_job_and_preview_checks_outer_family) ... ok
 test_power_loss_after_native_actions (test_engine.Transaction.test_power_loss_after_native_actions) ... ok
 test_preflight_required (test_engine.Transaction.test_preflight_required) ... ok
+test_public_import_match_exposes_only_known_relay_digest (test_engine.Transaction.test_public_import_match_exposes_only_known_relay_digest) ... ok
 test_repair_replacement_and_no_repair_if_ambiguous (test_engine.Transaction.test_repair_replacement_and_no_repair_if_ambiguous) ... ok
 test_restore_cannot_switch_modes_but_explicit_baseline_can (test_engine.Transaction.test_restore_cannot_switch_modes_but_explicit_baseline_can) ... ok
 test_retention_purged_when_paused (test_engine.Transaction.test_retention_purged_when_paused) ... ok
@@ -232,11 +448,26 @@ test_single_manual_job_scheduled_rotation_and_restore (test_engine.Transaction.t
 test_single_no_second_server_no_fallback (test_engine.Transaction.test_single_no_second_server_no_fallback) ... ok
 test_single_watchdog_repair_and_replacement_use_active_mode (test_engine.Transaction.test_single_watchdog_repair_and_replacement_use_active_mode) ... ok
 test_stale_catalog_keeps_checking (test_engine.Transaction.test_stale_catalog_keeps_checking) ... ok
+test_summary_private_job_idempotent_after_restart (test_engine.Transaction.test_summary_private_job_idempotent_after_restart) ... ok
 test_timeout_remains_draft (test_engine.Transaction.test_timeout_remains_draft) ... ok
 test_unverified_rollback_critical (test_engine.Transaction.test_unverified_rollback_critical) ... ok
 test_versions_invalidate_plan (test_engine.Transaction.test_versions_invalidate_plan) ... ok
 test_wrong_exit_three_attempts (test_engine.Transaction.test_wrong_exit_three_attempts) ... ok
 test_native_migrate_twice_save_edit_conflict_remove (test_model.NativeProfile.test_native_migrate_twice_save_edit_conflict_remove) ... ok
+test_channel_payloads_auth_and_no_redirects (test_notifications.ExternalSafety.test_channel_payloads_auth_and_no_redirects) ... ok
+test_destination_validation_rejects_nonpublic_addresses_and_injections (test_notifications.ExternalSafety.test_destination_validation_rejects_nonpublic_addresses_and_injections) ... ok
+test_mixed_delivery_and_child_budget (test_notifications.ExternalSafety.test_mixed_delivery_and_child_budget) ... ok
+test_pinned_tls_without_dns (test_notifications.ExternalSafety.test_pinned_tls_without_dns) ... ok
+test_reject_unsafe_credentials_and_accept_only_root_0600 (test_notifications.ExternalSafety.test_reject_unsafe_credentials_and_accept_only_root_0600) ... ok
+test_active_only_and_no_false_recovery (test_notifications.NotificationFlow.test_active_only_and_no_false_recovery) ... ok
+test_calendar_summary_and_clock_rollback (test_notifications.NotificationFlow.test_calendar_summary_and_clock_rollback) ... ok
+test_delivery_failure_is_redacted_and_does_not_change_peer (test_notifications.NotificationFlow.test_delivery_failure_is_redacted_and_does_not_change_peer) ... ok
+test_native_bell_core_collection_acl_location_and_escaping (test_notifications.NotificationFlow.test_native_bell_core_collection_acl_location_and_escaping) ... ok
+test_paused_test_cooldown_and_cleanup (test_notifications.NotificationFlow.test_paused_test_cooldown_and_cleanup) ... ok
+test_problem_dedup_reboot_and_recovery (test_notifications.NotificationFlow.test_problem_dedup_reboot_and_recovery) ... ok
+test_repair_in_one_cycle_and_no_rotation_without_change (test_notifications.NotificationFlow.test_repair_in_one_cycle_and_no_rotation_without_change) ... ok
+test_strict_options_and_default_silence (test_notifications.NotificationFlow.test_strict_options_and_default_silence) ... ok
+test_worker_and_tick_issue_only_active_channel_jobs (test_notifications.NotificationFlow.test_worker_and_tick_issue_only_active_channel_jobs) ... ok
 test_install_upgrade_remove (test_package.PackageLifecycle.test_install_upgrade_remove) ... ok
 test_refuse_other_abi_and_symlink (test_package.PackageLifecycle.test_refuse_other_abi_and_symlink) ... ok
 test_wait_for_workers_before_file_replacement (test_package.PackageLifecycle.test_wait_for_workers_before_file_replacement) ... ok
@@ -293,6 +524,7 @@ test_maximum_before_after_decompression (test_selection.CatalogTests.test_maximu
 test_new_removed_countries_and_hosts (test_selection.CatalogTests.test_new_removed_countries_and_hosts) ... ok
 test_public_literals_only (test_selection.CatalogTests.test_public_literals_only) ... ok
 test_rate_limit_backoff_429_persists (test_selection.CatalogTests.test_rate_limit_backoff_429_persists) ... ok
+test_stboot_requires_explicit_boolean_and_changes_version (test_selection.CatalogTests.test_stboot_requires_explicit_boolean_and_changes_version) ... ok
 test_tls_failure_timeout_redirect_http_and_corruption (test_selection.CatalogTests.test_tls_failure_timeout_redirect_http_and_corruption) ... ok
 test_worldwide_inactive_non_wg_optional_unknown (test_selection.CatalogTests.test_worldwide_inactive_non_wg_optional_unknown) ... ok
 test_city_provider_ownership_host_and_conflict (test_selection.SelectionTests.test_city_provider_ownership_host_and_conflict) ... ok
@@ -313,19 +545,35 @@ test_missing_port_role_eligibility (test_selection.SelectionTests.test_missing_p
 test_multihop_exact_mapping_both_families (test_selection.SelectionTests.test_multihop_exact_mapping_both_families) ... ok
 test_new_hops_no_swap_and_small_pool (test_selection.SelectionTests.test_new_hops_no_swap_and_small_pool) ... ok
 test_no_direct_exit_measurement_in_score (test_selection.SelectionTests.test_no_direct_exit_measurement_in_score) ... ok
+test_optional_filters_default_off_and_validate_types (test_selection.SelectionTests.test_optional_filters_default_off_and_validate_types) ... ok
+test_preferred_hosts_never_bypass_history_or_blocks_and_keep_orphans (test_selection.SelectionTests.test_preferred_hosts_never_bypass_history_or_blocks_and_keep_orphans) ... ok
+test_provider_exclusion_wins_on_both_hops_and_unknown (test_selection.SelectionTests.test_provider_exclusion_wins_on_both_hops_and_unknown) ... ok
+test_ram_requires_stboot_on_each_hop_including_legacy_cache (test_selection.SelectionTests.test_ram_requires_stboot_on_each_hop_including_legacy_cache) ... ok
 test_shortlist_reproducible_weighted_random (test_selection.SelectionTests.test_shortlist_reproducible_weighted_random) ... ok
 test_single_filters_summary_no_exit_dependency (test_selection.SelectionTests.test_single_filters_summary_no_exit_dependency) ... ok
 test_single_mapping_outer_ip_own_key_and_fixed_port (test_selection.SelectionTests.test_single_mapping_outer_ip_own_key_and_fixed_port) ... ok
 test_single_metrics_separate_from_multihop_site (test_selection.SelectionTests.test_single_metrics_separate_from_multihop_site) ... ok
 test_single_mode_requires_explicit_boolean_and_matching_hosts (test_selection.SelectionTests.test_single_mode_requires_explicit_boolean_and_matching_hosts) ... ok
 test_single_planned_change_history_and_temporary_ban (test_selection.SelectionTests.test_single_planned_change_history_and_temporary_ban) ... ok
+test_soft_preferences_score_once_per_path_without_biasing_rtt (test_selection.SelectionTests.test_soft_preferences_score_once_per_path_without_biasing_rtt) ... ok
 test_public_relay_contract (test_selection_live.LiveContract.test_public_relay_contract) ... skipped 'requires MULLVAD_ONLINE=1'
 
 ----------------------------------------------------------------------
-Ran 130 tests in 3.200s
+Ran 163 tests in 4.218s
 
 OK (skipped=2)
+✔ Both assistants opt in locally. All 63 VPN filter combinations and reset
+✔ DNS assistance uses saved alias and gateway and an independent fallback block
+✔ Single-hop file matches only an existing peer. Confirmation fills an unsaved draft
+✔ DE multihop import, expanded bracketed IPv6 and unbracketed wg-tools IPv6, optional country limits
+✔ Country restrictions cannot widen a draft exclusion. Cancelling leaves all fields intact
+✔ Reject malformed or ambiguous files, wrong key, port, endpoint, unsafe names and platform errors
+✔ Import needs a secure browser, current catalogue, inactive profile and exclusive enabled native binding
+✔ A late match from a different file cannot replace the last result or bind a profile
 ✔ English UI, initial passive page, no refresh or job on load
+✔ Optional channels and Mullvad preferences start disabled and save only to the draft
+✔ Dashboard link selects the specified profile tab and test notices require consent
+✔ A pending notification change can be applied without offering a tunnel switch
 ✔ German UI, escaping, scoped peers, no substitution on instance switch
 ✔ Country selections persist across search and pages, typed JSON, no activation
 ✔ Preview double-click produces only one read-only job
@@ -337,22 +585,28 @@ OK (skipped=2)
 ✔ Single-hop catalogue, selection, preview and manual job use one relay
 ✔ Changing the mode is a draft edit and preserves inactive exit choices
 ✔ Saved single-hop draft and active multihop settings are distinct
-ℹ tests 12
+✔ Native widget reads on mount, shows gaps and verified check ratio, no read-only actions
+✔ Profile selector preserves UUID, escapes labels and requires a new selection after removal
+✔ Rotation confirmation, bounded jobs, UUID and revision, double click sends one POST
+✔ A timed-out check is never repeated, closing the widget stops polling
+✔ No profiles and failed refresh cannot retain a stale healthy screen
+✔ Delayed GET from before a job cannot overwrite newer data or revive a rotate button
+ℹ tests 29
 ℹ suites 0
-ℹ pass 12
+ℹ pass 29
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 1780.407363
+ℹ duration_ms 2482.482206
 
 HTTPS
 test_public_exit_check_schema (test_probes_live.CheckContract.test_public_exit_check_schema) ... ok
 test_public_relay_contract (test_selection_live.LiveContract.test_public_relay_contract) ... ok
 
 ----------------------------------------------------------------------
-Ran 2 tests in 1.767s
+Ran 2 tests in 1.685s
 
 OK
 Exit API status 200, boolean present, hostname present: False
-WG 564 active 512 countries 50 catalog hash b7b6a58c6eee082e9c017f14d762a35aaafed61c620f9c02f1769598a594ecc7
+WG 564 active 512 countries 50 stboot 564 catalog hash 2e54b3d28ec1596f36f1c1c2f924c82071bb086e06ccb9a03ecdab19009ec8dd

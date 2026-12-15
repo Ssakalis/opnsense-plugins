@@ -4,6 +4,7 @@ import uuid
 import ipaddress
 
 import health
+import notifications
 import selection
 from storage import identifier, require, UUID, REV
 
@@ -13,10 +14,19 @@ DEFAULTS = dict(name='', server='', peer='', instance=0, interface='', source_in
                 refresh_at='03:45', attempts=3, ban_minutes=60, retention=30, **selection.DEFAULTS, **health.DEFAULTS)
 # New profiles start with one relay. Persisted 0.1 policies had two roles.
 DEFAULTS['multihop'] = False
+DEFAULTS.update(notifications.DEFAULTS)
+OPTIONAL = selection.OPTIONAL | notifications.DEFAULTS
+
+
+def notifications_only(row):
+    """Only delivery preferences differ. Never bypass tunnel activation."""
+    active = row.get('active')
+    return bool(active and active != row['draft'] and
+                all(active[k] == row['draft'][k] for k in active if k not in notifications.DEFAULTS))
 
 
 def validate(p):
-    errors = selection.validate(p) | health.validate(p)
+    errors = selection.validate(p) | health.validate(p) | notifications.validate(p)
     for k, default in DEFAULTS.items():
         v = p.get(k)
         if type(v) is not type(default):
@@ -57,8 +67,11 @@ def draft(data, rows):
     rev = p.pop('rev', '')
     p['id'] = key
     old = rows.get(key, {})
-    if old and 'multihop' not in data:
-        p['multihop'] = old['draft']['multihop']
+    if old:
+        # Older API clients cannot silently reset optional policy or alerts.
+        for name in ('multihop', *OPTIONAL):
+            if name not in data:
+                p[name] = old['draft'][name]
     errors = validate(p)
     if errors:
         return None, errors
@@ -91,6 +104,8 @@ def get_rows(native):
                 require(type(p) is dict, 'invalid_policy')
                 # Upgrade each snapshot in memory. Persist on the next model edit.
                 p.setdefault('multihop', True)
+                for name, default in OPTIONAL.items():
+                    p.setdefault(name, default.copy() if isinstance(default, list) else default)
                 require(set(p) == set(DEFAULTS) | {'id'} and p.get('id') == key and not validate(p), 'invalid_policy')
         rows[key] = row
     return rows

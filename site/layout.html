@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="$lang">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>$title · Community Plugins</title>
+  <link rel="stylesheet" href="docs.css">
+  <script defer src="index.js"></script>
+  <script defer src="search.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">$skip</a>
+  <header>
+    <div class="bar">
+      <a class="brand" href="$home"><span class="mark" aria-hidden="true">⌁</span>OPNsense <span>Community Plugins</span></a>
+      <div id="finder" role="search" hidden>
+        <label><span aria-hidden="true">⌕</span>
+          <input type="search" aria-label="$search" placeholder="$search" autocomplete="off" maxlength="96" aria-controls="results">
+          <kbd aria-hidden="true">/</kbd>
+        </label>
+        <div id="results" aria-live="polite" hidden></div>
+      </div>
+      <div class="language"><a lang="de" href="index.html">DE</a> <a lang="en" href="en.html">EN</a></div>
+    </div>
+  </header>
+  <div class="wrapper">
+    <details class="menu"><summary>$menu</summary><nav aria-label="$pages">$nav</nav></details>
+    <aside><nav aria-label="$pages">$nav</nav></aside>
+    <main id="main">
+      $body
+      <footer><span>$note · <a href="license.html">BSD-2-Clause</a></span><a href="$src">$source →</a></footer>
+    </main>
+  </div>
+</body>
+</html>

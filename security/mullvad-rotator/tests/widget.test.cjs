@@ -1,0 +1,154 @@
+// Run with the unmodified OPNsense dashboard BaseWidget and jQuery under jsdom.
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {JSDOM} = require('jsdom');
+const core = process.env.OPNSENSE_CORE;
+const widgetTest = core ? test : test.skip;
+const src = fs.readFileSync(path.join(__dirname, '../src/opnsense/www/js/widgets/MullvadRotator.js'), 'utf8');
+const uuid = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
+const relay = (country_code,city_name,hostname) => ({country_code,city_name,hostname});
+const base = {
+    id:uuid(1),rev:'a'.repeat(32),name:'Home',instance:7,multihop:true,active:true,paused:false,
+    timezone:'Europe/Berlin',status:'healthy',check_time:990,watchdog:'degraded',
+    loaded:'8.8.8.1:3015',confirmed:950,handshake:960,can_rotate:true,can_check:true,
+    entry:relay('CH','Zürich','ch-zrh-wg-001'),exit:relay('DE','Berlin','de-ber-wg-001'),
+    evidence:{result:'untested',hosts4:2},next_run:3600,samples:[
+        {time:950, passed:null,ms:null,jitter:null,loss:null},
+        {time:975, passed:0,ms:20,jitter:1,loss:50},
+        {time:990, passed:1,ms:18,jitter:2,loss:0}
+    ]
+};
+
+async function page(t, lang='de-DE', operate=false, profiles=[base]) {
+    const read = name => fs.readFileSync(path.join(core,'src/opnsense/www/js',name),'utf8');
+    const dom = new JSDOM('<html lang="' + lang + '"><body></body></html>',{
+        runScripts:'outside-only', url:'https://firewall.invalid/ui/core/dashboard'
+    });
+    t.after(() => dom.window.close());
+    const w = dom.window;
+    const doc = w.document;
+    w.eval(read('jquery-3.5.1.min.js'));
+    w.eval(read('widgets/BaseWidget.js') + '\n' +
+        src.replace('export default class MullvadRotator','class MullvadRotator') +
+        '\nwindow.widget = new MullvadRotator({});');
+    const widget = w.widget;
+    widget.setId('mullvadrotator-i1');
+    // Dashboard serializes this HTML before mounting. Only live nodes can own handlers.
+    doc.body.innerHTML = widget.getMarkup().prop('outerHTML');
+    const state = {profiles,ok:true,now:1000,can_operate:operate,catalog_ok:true};
+    const requests = [];
+    w.$.ajax = req => {
+        requests.push(req);
+        if (req.url.endsWith('/status/dashboard')) req.success(state);
+        else if (req.url.endsWith('/status/job/' + uuid(51))) req.success({ok:true,status:'done',result:{status:'healthy'}});
+        else if (req.type === 'POST') req.success({ok:true,job:uuid(51)});
+        else throw Error('unexpected network request');
+    };
+    await widget.onWidgetTick();
+    return {widget, state, w, doc, requests};
+}
+
+widgetTest('Native widget reads on mount, shows gaps and verified check ratio, no read-only actions', async t => {
+    const {widget,doc,requests} = await page(t);
+    assert.deepEqual(requests.map(r => [r.type, r.url]), [['GET','/api/mullvadrotator/status/dashboard']]);
+    assert.match(doc.body.textContent,/Zürich/);
+    assert.match(doc.body.textContent,/50% \(1\/2\)/);
+    assert.match(doc.body.textContent,/Nicht praktisch geprüft/);
+    assert.equal(doc.querySelectorAll('svg[role=img]').length,4);
+    assert.equal(doc.querySelectorAll('svg rect').length,8);
+    assert.equal(doc.querySelectorAll('button').length,0);
+    assert.match(doc.querySelector('a').href, /index\?profile=0000.*1&section=overview$/);
+    await widget.run('rotate',base);
+    assert.equal(requests.length,1);
+});
+
+widgetTest('Profile selector preserves UUID, escapes labels and requires a new selection after removal', async t => {
+    const dangerous = '<img src=x onerror=alert(1)>';
+    const other = {...base,id:uuid(2),instance:88,multihop:false,name:dangerous,entry:base.exit,
+        can_rotate:false,evidence:{result:'outdated'},samples:[]};
+    const {widget,doc,state,w} = await page(t,'en-GB',true,[base,other]);
+    const selector = doc.querySelector('select');
+    selector.value = uuid(2);
+    selector.dispatchEvent(new w.Event('change'));
+    assert.equal(doc.querySelectorAll('img').length,0);
+    assert.match(doc.body.textContent,/Single-Hop/);
+    assert.match(doc.body.textContent,/Evidence expired/);
+    assert.doesNotMatch(doc.body.textContent,/Rotate now/);
+    assert.equal(doc.querySelector('a').search.includes(uuid(2)),true);
+    state.profiles = [base];
+    await widget.onWidgetTick();
+    assert.match(doc.body.textContent,/Select a profile/);
+    assert.equal(doc.querySelectorAll('button').length,0);
+});
+
+widgetTest('Rotation confirmation, bounded jobs, UUID and revision, double click sends one POST', async t => {
+    const {widget,w,doc,requests} = await page(t,'en',true);
+    let message = '';
+    w.confirm = text => { message = text; return false; };
+    doc.querySelector('[data-key=rotate]').click();
+    assert.match(message,/public IP/);
+    assert.equal(requests.length,1);
+    w.confirm = () => true;
+    const run = widget.run('rotate',base);
+    await widget.run('rotate',base);
+    await run;
+    const post = requests.filter(r => r.type === 'POST');
+    assert.equal(post.length,1);
+    assert.equal(post[0].url,'/api/mullvadrotator/service/rotate');
+    assert.equal(post[0].retryLimit,0);
+    assert.deepEqual(JSON.parse(post[0].data),{id:base.id,rev:base.rev});
+    assert.match(doc.body.textContent,/Job complete/);
+    assert.ok(doc.body.textContent.includes(uuid(51)));
+});
+
+widgetTest('A timed-out check is never repeated, closing the widget stops polling', async t => {
+    const {widget,w,doc} = await page(t,'en',true);
+    const transport = w.$.ajax;
+    let attempts = 0;
+    w.$.ajax = req => {
+        if (req.type === 'POST') {
+            assert.equal(req.url,'/api/mullvadrotator/service/check');
+            attempts++;
+            req.error({},'timeout');
+        } else transport(req);
+    };
+    await widget.run('check',base);
+    assert.equal(attempts,1);
+    assert.match(doc.body.textContent,/Check history/);
+    widget.onWidgetClose();
+    await widget.run('check',base);
+    assert.equal(attempts,1);
+});
+
+widgetTest('No profiles and failed refresh cannot retain a stale healthy screen', async t => {
+    const {widget,w,doc,state} = await page(t,'en',true,[]);
+    assert.match(doc.body.textContent,/No profiles yet/);
+    state.profiles = [base];
+    await widget.onWidgetTick();
+    assert.match(doc.body.textContent,/Healthy/);
+    w.$.ajax = req => req.error({},'forbidden');
+    await widget.onWidgetTick();
+    assert.match(doc.body.textContent,/Status unavailable/);
+    assert.doesNotMatch(doc.body.textContent,/Healthy/);
+    assert.equal(doc.querySelectorAll('button').length,0);
+});
+
+widgetTest('Delayed GET from before a job cannot overwrite newer data or revive a rotate button', async t => {
+    const {widget,w,doc} = await page(t,'en',true);
+    let deliverOld;
+    const transport = w.$.ajax;
+    w.$.ajax = req => {
+        if (req.url.endsWith('/status/dashboard')) {
+            if (!deliverOld) deliverOld = () => req.success({ok:true,profiles:[base],can_operate:true,now:1000});
+            else req.success({ok:true,profiles:[{...base,can_rotate:false,status:'manual'}],can_operate:true,now:1002});
+        } else transport(req);
+    };
+    const previous = widget.onWidgetTick();
+    await widget.run('check',base);
+    deliverOld();
+    await previous;
+    assert.match(doc.body.textContent,/Review required/);
+    assert.doesNotMatch(doc.body.textContent,/Rotate now/);
+});

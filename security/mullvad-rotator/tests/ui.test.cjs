@@ -7,6 +7,8 @@ const {JSDOM} = require('jsdom');
 const read = file => fs.readFileSync(path.join(__dirname, '../src/opnsense', file), 'utf8');
 const uuid = i => '00000000-0000-4000-8000-' + String(i).padStart(12, '0');
 const profile = {
+    notify_channels:[],notify_events:['problem','recovery'],notify_summary:'off',
+    prefer_owned:false,ram_only:false,excluded_providers:[],preferred_cities:[],preferred_hosts:[],
     multihop:true, ban_minutes:60, id:uuid(1), name:'Home', server:uuid(2), peer:uuid(3), instance:7, interface:'opt7', gateway4:uuid(4),
     gateway6:'', wan:'wan', uplinks:['wan','wan2'], source_interfaces:['lan'], source_alias:'CLIENTS', local_alias:'LOCAL',
     alias6:'', outer:4, ipv6:'block', entry_countries:['DE'], exit_countries:['FR'], excluded_countries:[],
@@ -46,7 +48,9 @@ async function page(lang = 'en-US', fresh = false, draft = false, variant = 'mul
     const rendered = process.env.MV_PAGE_FIXTURE ? fs.readFileSync(process.env.MV_PAGE_FIXTURE, 'utf8') :
         volt.replace(/\{\{ partial\(.*\}\}/, form);
     const html = '<html lang="' + lang + '"><body>' + rendered + '</body></html>';
-    const {window:w} = new JSDOM(html,{runScripts:'outside-only'});
+    const url = variant === 'notification' ? 'https://test.invalid/ui/mullvadrotator/index?profile=' +
+        profile.id + '&section=notifications' : 'https://test.invalid/';
+    const {window:w} = new JSDOM(html,{runScripts:'outside-only',url});
     w.structuredClone = structuredClone;
     w.HTMLElement.prototype.scrollIntoView = () => {};
     w.confirm = () => true;
@@ -66,6 +70,11 @@ async function page(lang = 'en-US', fresh = false, draft = false, variant = 'mul
         delete status.draft.multihop;
         status.active = status.draft;
     }
+    if (variant === 'notification') {
+        status.active = {...profile,notify_channels:['native']};
+        status.state.notifications_only = status.state.pending = true;
+        status.state.notifications = {time:1800,event:'test',delivered:['native'],failed:[]};
+    }
     if (draft) {
         status.active = null;
         status.paused = true;
@@ -76,7 +85,7 @@ async function page(lang = 'en-US', fresh = false, draft = false, variant = 'mul
     w.$ = {ajax:async request => {
         const endpoint = request.url.slice('/api/mullvadrotator/'.length);
         requests.push({endpoint,method:request.method || 'GET',body:request.data && JSON.parse(request.data)});
-        if (endpoint === 'status/index') return {ok:true,inventory:inv,profiles:fresh ? [] : [status],
+        if (endpoint === 'status/index') return {ok:true,inventory:inv,notify_available:['native'],profiles:fresh ? [] : [status],
             defaults:{...profile,multihop:false},catalog:{fetched:fresh ? 0 : 1000}, now:2000};
         if (endpoint.startsWith('status/catalog')) return {ok:true,relays:fresh ? [] :
             Array.from({length:53},(_,n)=>relay(n,n%2?'FR':'DE')),summary:{
@@ -94,11 +103,15 @@ async function page(lang = 'en-US', fresh = false, draft = false, variant = 'mul
             result = {verified:endpoint === 'settings/record', fingerprint:'test',sources:['192.0.2.10'],findings:[],counters:{7:1}};
             return {ok:true,job:uuid(14)};
         }
-        if (endpoint === 'service/manual') return {ok:true,job:uuid(15)};
+        if (endpoint === 'settings/notifytest') {
+            result = {delivered:[], failed:['native']};
+            return {ok:true,job:uuid(16)};
+        }
+        if (endpoint === 'service/manual' || endpoint === 'settings/activate') return {ok:true,job:uuid(15)};
         if (endpoint === 'status/preview') return {ok:true,job:uuid(12)};
         throw new Error('Unexpected request');
     }};
-    for (const script of ['common','catalog','routing','index']) w.eval(read('www/js/mullvadrotator/' + script + '.js'));
+    for (const script of ['common','mullvad','catalog','routing','index']) w.eval(read('www/js/mullvadrotator/' + script + '.js'));
     await w.mvStart();
     const d = w.document;
     const get = id => d.getElementById('mv_' + id);
@@ -118,7 +131,63 @@ test('English UI, initial passive page, no refresh or job on load',async () => {
     assert.match(get('overview').textContent,/Choose the existing tunnel/);
     assert.match(get('catalog').textContent,/No validated catalogue/);
     assert.ok(requests.every(r=>r.method === 'GET'));
-    assert.equal(d.querySelectorAll('#mv_nav li').length,7);
+    assert.equal(d.querySelectorAll('#mv_nav li').length,8);
+    w.close();
+});
+
+test('Optional channels and Mullvad preferences start disabled and save only to the draft',async () => {
+    const {get,w,submit,button,requests} = await page();
+    for (const name of ['prefer_owned','ram_only','notify_channels_native']) assert.equal(get(name).checked,false);
+    assert.equal(get('notify_channels_webhook').disabled,true);
+    assert.equal(get('notify_summary').value,'off');
+    get('prefer_owned').click();
+    get('ram_only').click();
+    submit('preferred_hosts','test-wg-005');
+    submit('excluded_providers',badName);
+    get('notify_channels_native').click();
+    submit('notify_summary','daily');
+    get('notify_events_rotation').click();
+    assert.equal(requests.filter(r => r.method === 'POST').length,0);
+    button('Save draft').click();
+    await tick();
+    const posts = requests.filter(r => r.method === 'POST');
+    assert.deepEqual(posts.map(r => r.endpoint),['settings/save']);
+    const p = posts[0].body.profile;
+    assert.equal(p.prefer_owned && p.ram_only,true);
+    assert.deepEqual(p.preferred_hosts,['test-wg-005']);
+    assert.deepEqual(p.excluded_providers,[badName]);
+    assert.deepEqual(p.notify_channels,['native']);
+    assert.deepEqual(p.notify_events,['problem','recovery','rotation']);
+    assert.equal(p.notify_summary,'daily');
+    w.close();
+});
+
+test('Dashboard link selects the specified profile tab and test notices require consent',async () => {
+    const {get,w,button,requests} = await page('de-DE',false,false,'notification');
+    assert.equal(get('notifications').hidden,false);
+    assert.match(get('notifications').textContent,/OPNsense-Statusglocke/);
+    w.confirm = () => false;
+    button('Testbenachrichtigung senden').click();
+    await tick();
+    assert.equal(requests.filter(r => r.method === 'POST').length,0);
+    w.confirm = () => true;
+    button('Testbenachrichtigung senden').click();
+    await tick();
+    const posts = requests.filter(r => r.method === 'POST');
+    assert.deepEqual(posts.map(r => r.endpoint),['settings/notifytest']);
+    assert.deepEqual(posts[0].body,{id:profile.id,rev:'v1'});
+    assert.match(get('msg').textContent,/Testbenachrichtigung fehlgeschlagen/);
+    w.close();
+});
+
+test('A pending notification change can be applied without offering a tunnel switch',async () => {
+    const {get,button,requests,w} = await page('en-US',false,false,'notification');
+    assert.equal(button('Apply rules and switch now'),undefined);
+    const apply = [...get('notifications').querySelectorAll('button')].find(
+        b => b.textContent === 'Apply notifications without changing the tunnel');
+    apply.click();
+    await tick();
+    assert.deepEqual(requests.filter(r => r.method === 'POST').map(r => r.endpoint),['settings/activate']);
     w.close();
 });
 

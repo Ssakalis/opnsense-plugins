@@ -139,3 +139,11 @@ The native form rendered on both documented CE source revisions in the Linux tes
 with PHP 8.4.28 and Phalcon 5.24.1. The updated suite includes twelve DOM tests.
 See [the test report](Tests.md) for the runs on each revision. Native theme interaction, session ACLs and CSRF enforcement
 still require the OPNsense VM. Verify all three roles, including denied paths, before deployment.
+
+
+## Erweiterungen in 0.3.0
+
+- Über **Lobby → Dashboard** das [Widget](Widget.md) hinzufügen. Allein das Öffnen des Widgets startet keine aktive Probe.
+- Der Reiter [Benachrichtigungen](Notifications.md) zeigt gewählte Ereignisse, verfügbare und aktive Kanäle, den Zusammenfassungszeitraum und das Ergebnis eines Versandversuchs. Der Test verwendet nur die aktivierten Kanäle.
+- Im Reiter **Profile** den [lokalen Abgleich oder die DNS-Hilfe](Mullvad.md) bei Bedarf öffnen. Kein Import überschreibt Schlüssel oder DNS-Einstellungen.
+- Unter **Server und Länder → Optionale Filter und Präferenzen** gelten die neuen Listen für sämtliche Rollen. **Nur RAM-Server** und Betreiberausschlüsse können die Auswahl auf null reduzieren. Die [Wertung](Selection.md) berücksichtigt die übrigen Wünsche als weiche Präferenz.

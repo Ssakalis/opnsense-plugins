@@ -34,22 +34,39 @@ window.mvCatalog = function (element, context) {
         return;
     }
     const group = el('div', null, 'mv-columns');
+    const choices = key => [...new Set(relays.map(r => r[key]).filter(Boolean))].sort();
+    const cityNames = new Map(relays.map(r => [r.city_code, r.city_name || unknown]));
+    const cities = choices('city_code').map(c => [c,c + ' · ' + cityNames.get(c)]);
     for (const role of roles) {
         const panel = el('div');
-        const choices = key => [...new Set(relays.map(r => r[key]).filter(Boolean))].sort();
-        const cityNames = new Map(relays.map(r => [r.city_code, r.city_name || unknown]));
         panel.append(el('h4', label(role)),
             field(role + '_mode', t('Country rule', 'Länderregel'), mode),
             field(role + '_owned', t('Ownership', 'Eigentum'), owned),
-            field(role + '_cities', t('Cities', 'Städte'), choices('city_code').map(c => [c,c + ' · ' + cityNames.get(c)]), true),
+            field(role + '_cities', t('Cities', 'Städte'), cities, true),
             field(role + '_providers', t('Providers', 'Betreiber'), choices('provider'), true),
             field(role + '_hosts', t('Specific hosts', 'Einzelserver'), choices('hostname'), true));
         group.append(panel);
     }
+    const more = el('details');
+    const extra = el('div',null,'mv-columns');
+    extra.append(
+        field('prefer_owned', t('Prefer Mullvad-owned servers','Mullvad-eigene Server bevorzugen'), 'checkbox'),
+        field('ram_only', t('Require RAM-only (stboot)','Nur RAM-Server (stboot)'), 'checkbox',false,
+            t('Excludes missing or unconfirmed stboot data.','Fehlende oder unbestätigte stboot-Angaben schließen den Server aus.')),
+        field('excluded_providers', t('Exclude providers','Betreiber ausschließen'), choices('provider'),true,
+            t('Also blocks unknown providers when set.','Sperrt bei Auswahl auch unbekannte Betreiber.')),
+        field('preferred_cities',t('Prefer cities','Städte bevorzugen'), cities, true),
+        field('preferred_hosts', t('Prefer specific servers','Bestimmte Server bevorzugen'),choices('hostname'),true,
+            t('For a known data centre, select its servers. Mullvad supplies no data centre ID.',
+                'Für ein bekanntes Rechenzentrum die zugehörigen Server wählen. Mullvad liefert keine Rechenzentrums-ID.')));
+    more.append(el('summary',t('Optional filters and preferences','Optionale Filter und Präferenzen')),
+        el('p',t('Apply to all roles. Preferences affect ranking only.','Gelten für alle Rollen. Präferenzen beeinflussen nur die Wertung.')),extra);
+    more.open = !!(draft.prefer_owned || draft.ram_only || draft.excluded_providers?.length ||
+        draft.preferred_cities?.length || draft.preferred_hosts?.length);
     element.append(
         note(t('Counts and exclusions refer to the saved draft. Save to recalculate. An empty positive country list allows nothing. Empty city, provider and host lists allow all. Profile exclusions always win.',
             'Zahlen und Ausschlüsse beziehen sich auf den gespeicherten Entwurf. Speichern berechnet sie neu. Eine leere Länder-Positivliste erlaubt nichts. Leere Listen für Städte, Betreiber und Hosts erlauben alle. Profilweite Ausschlüsse haben Vorrang.')),
-        group, area
+        group, more, area
     );
     const keys = [...roles.map(role => role + '_countries'),'excluded_countries'];
     const roleLabels = two ? ['Entry', 'Exit', t('Exclude both', 'Beide sperren')] : ['Server', t('Exclude profile-wide', 'Profilweit sperren')];
@@ -137,6 +154,7 @@ window.mvCatalog = function (element, context) {
         const rows = sorted.slice(index * 25, (index + 1) * 25).map(r => [
             country(r.country_code), r.city_name, r.hostname, r.provider,
             r.owned == null ? unknown : r.owned ? owned[1][1] : owned[2][1],
+            r.stboot == null ? unknown : r.stboot ? t('Yes','Ja') : t('No','Nein'),
             ['ipv4_addr_in','ipv6_addr_in'].filter(k => r[k]).map(k => k === 'ipv4_addr_in' ? 'IPv4' : 'IPv6').join(' / ') || unknown,
             r.active === true ? t('Active', 'Aktiv') : r.active === false ? explain('inactive') : unknown,
             ...roles.map(k => changed ? unknown : r[k + '_reasons']?.length ? explain(r[k + '_reasons']) :
@@ -150,7 +168,7 @@ window.mvCatalog = function (element, context) {
             ' · ' + sorted.length + ' / ' + relays.length + t(' relays',' Relays');
         page.replaceChildren(tools(prev, el('span', count), next),
             table([t('Country','Land'),t('City','Stadt'),'Host',t('Provider','Betreiber'),
-                t('Ownership','Eigentum'),'IP','Status',...roles.map(label)],rows));
+                t('Ownership','Eigentum'),'stboot','IP','Status',...roles.map(label)],rows));
     }
     const reset = () => {index = 0; redraw();};
     const search = el('input',null,'form-control');

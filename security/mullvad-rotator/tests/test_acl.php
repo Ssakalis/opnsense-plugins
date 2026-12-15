@@ -78,6 +78,7 @@ namespace OPNsense\Core {
                 'operate' => 'page-mullvadrotator-operate',
                 'config' => 'page-mullvadrotator-config',
                 'readonly' => $all . ',user-config-readonly',
+                'all' => $all,
                 'none' => ''
             ] as $name => $privs) {
                 $user = $config->system->addChild('user');
@@ -129,11 +130,11 @@ namespace {
     define('MODULE', __DIR__ . '/../src/opnsense/mvc/app');
     define('CORE', getenv('OPNSENSE_CORE') . '/src/opnsense/mvc/app');
     const ID = '00000000-1111-4222-8333-000000000001';
-    const GETS = ['index', 'catalog', 'history', 'job'];
+    const GETS = ['index', 'catalog', 'history', 'job', 'dashboard'];
     const ROUTES = [
-        'read' => ['status', ['index', 'catalog', 'history', 'job', 'audit', 'preview']],
+        'read' => ['status', ['index', 'catalog', 'history', 'job', 'audit', 'preview', 'dashboard']],
         'config' => [
-            'settings', ['save', 'activate', 'pause', 'resume', 'remove', 'release', 'baseline', 'clear', 'record']
+            'settings', ['save', 'activate', 'pause', 'resume', 'remove', 'release', 'baseline', 'clear', 'record', 'notifytest']
         ],
         'operate' => ['service', ['rotate', 'manual', 'restore', 'check', 'measure', 'refresh']]
     ];
@@ -203,6 +204,9 @@ namespace {
                     in_array($expect, ['post_required', 'get_required'], true));
                 if (!empty($decoded['ok'])) {
                     verify(Backend::$action === $expect);
+                    if ($expect === 'dashboard') {
+                        verify($decoded['can_operate'] === ($role === 'all'));
+                    }
                     verify(!file_exists(Backend::$path));
                 } else {
                     verify(Backend::$action === null && $decoded['error'] === $expect);
@@ -267,6 +271,7 @@ namespace {
         }
     }
     if ($argv[1] === 'routes') {
+        checkRoute('all', 'status/dashboard', 'GET', 'dashboard');
         checkRoute('read', 'status/rotate', 'POST', 'no_route');
         checkRoute('read', 'status/job', 'GET', 'no_route');
         checkRoute('operate', 'service/save', 'POST', 'no_route');

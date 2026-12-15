@@ -1,0 +1,12 @@
+<metadata>
+    <mullvadrotator>
+        <filename>MullvadRotator.js</filename>
+        <link>/ui/mullvadrotator/index</link>
+        <endpoints>
+            <endpoint>/api/mullvadrotator/status/dashboard</endpoint>
+        </endpoints>
+        <translations>
+            <title>Mullvad Rotator</title>
+        </translations>
+    </mullvadrotator>
+</metadata>

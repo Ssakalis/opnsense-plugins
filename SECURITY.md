@@ -10,6 +10,6 @@ Never attach firewall backups, `config.xml`, WireGuard dumps, private or preshar
 
 ## Deployment status
 
-Mullvad Rotator 0.2.0 is a development build. No production release is currently supported. Review changes on the default branch and use an isolated test firewall with independent management access. Keep encrypted backups outside the repository. Validate native package installation, the control tunnel and client routing during failures before relying on automation.
+Mullvad Rotator 0.3.0 is a development build. No production release is currently supported. Review changes on the default branch and use an isolated test firewall with independent management access. Keep encrypted backups outside the repository. Validate native package installation, the control tunnel and client routing during failures before relying on automation.
 
 See [data storage and recovery](security/mullvad-rotator/docs/Operations.md) and the [lab acceptance procedure](security/mullvad-rotator/docs/Lab.md). A successful router probe alone cannot establish that a client is protected.

@@ -1,0 +1,303 @@
+"""Notification checks with local fixtures only. No token, socket or appliance required."""
+import datetime
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+import uuid
+from zoneinfo import ZoneInfo
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'src/opnsense/scripts/MullvadRotator'))
+import notifications as n
+from storage import Store
+
+DEST = dict(host='events.example.org', address='93.184.216.34', path='/message', token='EXAMPLE_TOKEN')
+ZONE = 'Europe/Berlin'
+
+
+class NotificationFlow(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.path = Path(work.name)
+        self.p = n.DEFAULTS | dict(notify_channels=['native', 'ntfy'], name='PRIVATE_PROFILE_NAME')
+        self.now = int(time.time())
+        self.eng = SimpleNamespace(row=dict(active=self.p, draft={}, paused=False),
+                                   live={}, state={}, key=str(uuid.uuid4()), now=lambda: self.now,
+                                   store=Store(self.path / 'conf', self.path / 'run'))
+        self.external = self.enterContext(patch.object(n, '_external', return_value=['ntfy']))
+        self.log = self.enterContext(patch.object(n.syslog, 'syslog'))
+
+    def test_strict_options_and_default_silence(self):
+        self.assertFalse(n.validate({}))
+        for invalid in [dict(notify_channels=['native'] * 2), dict(notify_channels=['https://example.org']),
+                        dict(notify_summary='immediate'), dict(notify_events=[{}]), dict(notify_events='problem')]:
+            self.assertEqual(list(n.validate(invalid)), list(invalid))
+        self.eng.row.update(active=n.DEFAULTS, draft=self.p)
+        n.dispatch(self.eng, 'rotate', error='timeout')
+        self.assertFalse(self.external.called)
+        self.assertFalse(n.status(self.eng))
+        self.assertFalse(n.due(self.eng, ZONE))
+        with self.assertRaisesRegex(ValueError, 'notify_disabled'):
+            n.dispatch(self.eng, 'notify_test')
+
+    def test_problem_dedup_reboot_and_recovery(self):
+        self.eng.live['watchdog'] = dict(status='failed', reason='tunnel_unresponsive')
+        self.assertEqual(n.dispatch(self.eng, 'watchdog')['event'], 'problem')
+        self.assertEqual(n.status(self.eng)['delivered'], ['native', 'ntfy'])
+        self.assertIn('tunnel_unresponsive', self.external.call_args.args[1]['message'])
+        self.assertEqual(self.eng.store.read(n._bell(self.eng), True)['event'], 'problem')
+        self.eng.store.write(n._bell(self.eng), None, True)
+        self.now += 600
+        n.dispatch(self.eng, 'watchdog')
+        self.external.assert_called_once()
+        self.assertEqual(self.eng.store.read(n._bell(self.eng), True)['event'], 'problem')
+        self.eng.live['watchdog'] = dict(status='healthy', reason='ok')
+        self.assertEqual(n.dispatch(self.eng, 'watchdog')['event'], 'recovery')
+        self.assertEqual(self.external.call_args.args[1]['incident_seconds'], 600)
+        self.assertEqual(n.dispatch(self.eng, 'watchdog'), {})
+        self.assertEqual(self.external.call_count, 2)
+
+    def test_repair_in_one_cycle_and_no_rotation_without_change(self):
+        self.eng.live['watchdog'] = dict(status='healthy')
+        self.eng.state.update(commit='verified', history=[dict(trigger='repair', decision='confirmed')])
+        self.assertEqual(n.dispatch(self.eng, 'watchdog')['event'], 'recovery')
+        self.p['notify_events'] = ['rotation']
+        self.eng.state.update(commit='another', history=[dict(trigger='activate', decision='confirmed',
+                                                              old=['a', 'b'], new=['a', 'b'])])
+        self.assertFalse(n.dispatch(self.eng, 'activate'))
+        self.eng.state.update(commit='switch', history=[dict(trigger='scheduled', decision='confirmed',
+                                                            old=['a', 'b'], new=['b', 'c'])])
+        self.assertEqual(n.dispatch(self.eng, 'scheduled')['event'], 'rotation')
+        self.assertFalse(n.dispatch(self.eng, 'scheduled'))
+
+    def test_paused_test_cooldown_and_cleanup(self):
+        self.eng.row['paused'] = True
+        self.assertFalse(n.dispatch(self.eng, 'watchdog', 'timeout'))
+        self.assertEqual(n.dispatch(self.eng, 'notify_test')['event'], 'test')
+        self.now += 59
+        with self.assertRaisesRegex(ValueError, 'notify_cooldown'):
+            n.dispatch(self.eng, 'notify_test')
+        self.now += 1
+        self.assertEqual(n.dispatch(self.eng, 'notify_test')['event'], 'test')
+        for action in ('clear', 'remove', 'release', 'baseline'):
+            n.dispatch(self.eng, action)
+            self.assertFalse(n.status(self.eng))
+            self.assertFalse(self.eng.store.read(n._bell(self.eng), True))
+        self.assertEqual(self.external.call_count, 2)
+
+    def test_calendar_summary_and_clock_rollback(self):
+        self.p.update(notify_events=[], notify_summary='daily')
+        self.now = int(datetime.datetime(2027, 3, 28, 8, tzinfo=ZoneInfo(ZONE)).timestamp())
+        self.eng.state.update(history=[
+            dict(time=self.now - 100, trigger='scheduled', decision='confirmed', old=['a', 'a'], new=['a', 'b']),
+            dict(time=self.now - 200, trigger='repair', decision='confirmed'),
+            dict(time=self.now - 300, trigger='watchdog', decision='rejected'),
+            dict(time=self.now, decision='manual'),
+            dict(time=self.now - 24 * 3600, decision='manual'),
+        ])
+        self.assertTrue(n.due(self.eng, ZONE))
+        self.assertEqual(n.dispatch(self.eng, 'summary', zone=ZONE)['event'], 'summary')
+        data = self.external.call_args.args[1]
+        self.assertEqual(data['end'] - data['start'], 23 * 3600)
+        self.assertEqual((data['changes'], data['repairs'], data['errors']), (1, 1, 1))
+        self.assertFalse(n.due(self.eng, ZONE))
+        n.dispatch(self.eng, 'summary', zone=ZONE)
+        self.now -= 86400
+        self.assertFalse(n.due(self.eng, ZONE))
+        self.external.assert_called_once()
+        self.p['notify_summary'] = 'weekly'
+        self.now = int(datetime.datetime(2027, 4, 5, 7, 59, tzinfo=ZoneInfo(ZONE)).timestamp())
+        self.assertFalse(n.due(self.eng, ZONE))
+        self.now += 60
+        self.assertTrue(n.due(self.eng, ZONE))
+        self.eng.row['paused'] = True
+        self.assertFalse(n.due(self.eng, ZONE))
+        self.eng.row['paused'] = False
+        self.now += 86400
+        self.assertFalse(n.due(self.eng, ZONE))
+
+    def test_delivery_failure_is_redacted_and_does_not_change_peer(self):
+        self.external.side_effect = subprocess.TimeoutExpired('EXAMPLE_TOKEN', 4)
+        self.eng.state['managed'] = {'serverport': 51820}
+        result = n.dispatch(self.eng, 'rotate', error='SECRET_FAILED_TOKEN')
+        self.assertEqual(result['delivered'], ['native'])
+        self.assertEqual(result['failed'], ['ntfy'])
+        self.assertEqual(self.eng.state, {'managed': {'serverport': 51820}})
+        values = [str(self.log.call_args_list), str(self.external.call_args_list), json.dumps(result)]
+        values += [path.read_text() for path in self.path.rglob('*.json')]
+        self.assertNotRegex(str(values), 'TOKEN|PRIVATE_PROFILE_NAME|serverport')
+        self.assertEqual(n.status(self.eng), result)
+        self.assertEqual(stat.S_IMODE(self.eng.store.path(n._key(self.eng), False).stat().st_mode), 0o600)
+
+    def test_active_only_and_no_false_recovery(self):
+        self.p['notify_events'] = ['problem']
+        n.dispatch(self.eng, 'scheduled', 'exit_mismatch')
+        self.eng.live['watchdog'] = dict(status='cooldown', reason='grace')
+        n.dispatch(self.eng, 'watchdog')
+        self.external.assert_called_once()
+        self.eng.live['watchdog'] = dict(status='healthy')
+        n.dispatch(self.eng, 'watchdog')
+        self.external.assert_called_once()
+        self.assertFalse(self.eng.store.read(n._bell(self.eng), True))
+        n.dispatch(self.eng, 'watchdog', 'tunnel_unresponsive')
+        self.p['notify_channels'] = []
+        n.dispatch(self.eng, 'activate')
+        self.assertEqual(self.external.call_count, 2)
+        self.assertFalse(n.status(self.eng))
+        self.assertFalse(self.eng.store.read(n._bell(self.eng), True))
+
+    def test_worker_and_tick_issue_only_active_channel_jobs(self):
+        from main import Service
+        from test_engine import Lab, PROFILE
+
+        lab, jobs = Lab(), []
+        lab.now = int(datetime.datetime(2027, 3, 29, 8, tzinfo=ZoneInfo(ZONE)).timestamp())
+        service = Service(self.eng.store, lab.native, lab, lab, lambda: lab.now, jobs.append, audit=lab.audit)
+        key = service.save(dict(PROFILE, notify_channels=['ntfy'], notify_summary='daily',
+                                schedule=False, refresh_at='20:00'))['id']
+        args = dict(id=key, rev=lab.rows[key]['rev'])
+        with self.assertRaisesRegex(ValueError, 'invalid_request'):
+            service.request('notifytest', dict(args, channel='ntfy'))
+        with self.assertRaisesRegex(ValueError, 'invalid_action'):
+            service.request('summary', args)
+        service.worker(service.request('notifytest', args)['job'])
+        self.assertEqual(service.job(jobs[-1])['error'], 'notify_disabled')
+        self.external.assert_not_called()
+        lab.rows[key].update(active=lab.rows[key]['draft'].copy(), paused=False)
+        lab.rows[key]['draft']['notify_channels'] = ['webhook']
+        service.tick()
+        self.assertEqual(service.job(jobs[-1])['action'], 'summary')
+        service.worker(jobs[-1])
+        self.assertEqual(service.job(jobs[-1])['status'], 'done')
+        self.assertEqual(self.external.call_args.args[0], ['ntfy'])
+        self.assertEqual(self.external.call_args.args[1]['event'], 'summary')
+        lab.now += 60
+        service.tick()
+        self.assertEqual(len(jobs), 2)
+        service.worker(service.request('notifytest', args)['job'])
+        self.assertEqual(service.job(jobs[-1])['result']['delivered'], ['ntfy'])
+        lab.now += 10
+        service.worker(service.request('notifytest', args)['job'])
+        self.assertEqual(service.job(jobs[-1])['error'], 'notify_cooldown')
+        self.assertFalse(lab.attempts)
+
+    @unittest.skipUnless(os.environ.get('OPNSENSE_CORE') and shutil.which('php'), 'requires core checkout and PHP')
+    def test_native_bell_core_collection_acl_location_and_escaping(self):
+        source = Path(os.environ['OPNSENSE_CORE']) / 'src/opnsense/mvc/app/library/OPNsense/System'
+        target = self.path / 'System'
+        status = target / 'Status'
+        status.mkdir(parents=True)
+        for file in ('AbstractStatus.php', 'SystemStatusCode.php', 'SystemStatus.php'):
+            shutil.copyfile(source / file, target / file)
+        cls = ROOT / 'src/opnsense/mvc/app/library/OPNsense/System/Status/MullvadRotatorStatus.php'
+        (status / cls.name).write_text(cls.read_text().replace('/var/run/mullvadrotator', str(self.eng.store.run)))
+        script = r"""
+        require 'AbstractStatus.php';
+        require 'SystemStatusCode.php';
+        require 'SystemStatus.php';
+        require 'Status/MullvadRotatorStatus.php';
+        echo json_encode((new \OPNsense\System\SystemStatus())->collectStatus());
+        """
+        def collect():
+            result = subprocess.run(['php', '-r', script], capture_output=True, check=True, cwd=target)
+            return json.loads(result.stdout)
+        self.assertFalse(collect())
+        n.dispatch(self.eng, 'scheduled', 'exit_mismatch')
+        result = collect()['mullvadrotator']
+        self.assertEqual(result['location'], '/ui/mullvadrotator/index')
+        self.assertTrue(result['persistent'])
+        self.assertEqual(result['statusCode'], 0)
+        n.dispatch(self.eng, 'notify_test')
+        warning = collect()['mullvadrotator']
+        self.assertEqual(warning['statusCode'], 0)
+        self.assertGreater(len(warning['message']), len(result['message']))
+        self.eng.store.write(n._bell(self.eng), dict(event='summary', time=self.now, changes='<script>'), True)
+        result = collect()['mullvadrotator']
+        self.assertEqual(result['statusCode'], 1)
+        self.assertNotIn('<script>', result['message'])
+
+
+class ExternalSafety(unittest.TestCase):
+    def test_destination_validation_rejects_nonpublic_addresses_and_injections(self):
+        for addr in ('127.0.0.1', '169.254.169.254', '10.0.0.5', '::1', '::ffff:127.0.0.1',
+                     'fe80::1%em0', '2002:7f00:1::', 'fc00::', 'ff02::1', 'example.org'):
+            self.assertFalse(n._destination('webhook', dict(DEST, address=addr)))
+        for row in (dict(host='user@example.org'), dict(host='foo\n.example.org'), dict(host='example.org:8080'),
+                    dict(path='/../send'), dict(path='//example.org'), dict(path='/secret?token=TOKEN'),
+                    dict(token='a\r\nAuthorization: second'), dict(other='unexpected')):
+            self.assertFalse(n._destination('ntfy', DEST | row))
+        self.assertTrue(n._destination('gotify', DEST))
+        self.assertFalse(n._destination('gotify', dict(DEST, path='/topic')))
+        self.assertTrue(n._destination('webhook', dict(DEST, address='2606:4700:4700::1111')))
+
+    def test_reject_unsafe_credentials_and_accept_only_root_0600(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / 'notifications.json'
+            path.write_text(json.dumps({'gotify': DEST, 'webhook': dict(DEST, host='bogus')}))
+            with patch.object(n, 'CONFIG', path):
+                path.chmod(0o644)
+                self.assertEqual(n.available(), ['native'])
+                path.chmod(0o600)
+                trusted = dict(st_uid=0, st_nlink=1, st_mode=stat.S_IFREG | 0o600)
+                with patch.object(n.os, 'fstat', return_value=SimpleNamespace(**trusted)):
+                    self.assertEqual(n.available(), ['native', 'gotify'])
+                with patch.object(n.os, 'fstat', return_value=SimpleNamespace(**dict(trusted, st_uid=1))):
+                    self.assertEqual(n.available(), ['native'])
+                renamed = path.rename(path.with_suffix('.orig'))
+                path.symlink_to(renamed)
+                self.assertEqual(n.available(), ['native'])
+
+    def test_pinned_tls_without_dns(self):
+        with patch.object(n.socket, 'socket') as sock, patch.object(n.ssl, 'create_default_context') as context, \
+                patch.object(n.socket, 'getaddrinfo', side_effect=AssertionError):
+            client = n._PinnedHTTPS(DEST)
+            client.connect()
+            sock.return_value.connect.assert_called_once_with((DEST['address'], 443))
+            context.return_value.wrap_socket.assert_called_once_with(sock.return_value, server_hostname=DEST['host'])
+
+    def test_channel_payloads_auth_and_no_redirects(self):
+        event = dict(profile='abcdef12', event='problem', message='Example')
+        for channel in n.CHANNELS[1:]:
+            with patch.object(n, '_PinnedHTTPS') as http:
+                client = http.return_value
+                response = client.getresponse.return_value.__enter__.return_value
+                response.status = 302
+                self.assertFalse(n._send(channel, DEST, event))
+                client.request.assert_called_once()
+                self.assertEqual(client.request.call_args.args, ('POST', DEST['path']))
+                params = client.request.call_args.kwargs
+                self.assertNotIn(DEST['token'].encode(), params['body'])
+                if channel == 'gotify':
+                    self.assertEqual(params['headers']['X-Gotify-Key'], DEST['token'])
+                    self.assertEqual(json.loads(params['body'])['message'], 'Example')
+                else:
+                    self.assertEqual(params['headers']['Authorization'], 'Bearer ' + DEST['token'])
+                    if channel == 'ntfy':
+                        self.assertEqual(params['body'], b'Example')
+                    else:
+                        self.assertEqual(json.loads(params['body']), event)
+                response.status = 204
+                self.assertTrue(n._send(channel, DEST, event))
+
+    def test_mixed_delivery_and_child_budget(self):
+        with patch.object(n, '_settings', return_value={'webhook': DEST, 'ntfy': DEST}), \
+                patch.object(n, '_send', side_effect=lambda c, *_: c == 'webhook'):
+            self.assertEqual(n._deliver(['ntfy', 'gotify', 'webhook'], {}), ['webhook'])
+        with patch.object(n.subprocess, 'run', return_value=SimpleNamespace(stdout=b'["webhook"]')) as run:
+            self.assertEqual(n._external(['webhook'], dict(event='test')), ['webhook'])
+            self.assertEqual(run.call_args.kwargs['timeout'], 4)
+            self.assertNotIn(DEST['token'], str(run.call_args))
+
+
+if __name__ == '__main__':
+    unittest.main()

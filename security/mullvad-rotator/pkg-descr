@@ -9,6 +9,11 @@ the firewall configuration before testing it on an isolated appliance.
 Plugin Changelog
 ================
 
+0.3.0
+
+* Add a dashboard widget, optional notifications and Mullvad preferences.
+* Match an existing peer locally and show optional DNS filter addresses.
+
 0.2.0
 
 * Add single-hop rotation on UDP 51820 and keep existing multihop policies.

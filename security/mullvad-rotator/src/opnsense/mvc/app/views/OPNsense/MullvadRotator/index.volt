@@ -32,6 +32,7 @@
         <section id="mv_catalog" hidden></section>
         <section id="mv_rotation" hidden></section>
         <section id="mv_watchdog" hidden></section>
+        <section id="mv_notifications" hidden></section>
         <section id="mv_routing" hidden></section>
         <section id="mv_history" hidden></section>
     </div>

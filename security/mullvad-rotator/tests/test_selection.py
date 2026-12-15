@@ -83,6 +83,19 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(self.client.cache.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.client.load(NOW + 1), data)
 
+    def test_stboot_requires_explicit_boolean_and_changes_version(self):
+        data = self.download(Reply([row(1, stboot=True), row(2, stboot=False), row(3)]))
+        relays = data['relays']
+        self.assertIs(relays[0]['stboot'], True)
+        self.assertIs(relays[1]['stboot'], False)
+        self.assertIsNone(relays[2]['stboot'])
+        for malformed in (1, 'true', [], {'verified': True}):
+            with self.assertRaisesRegex(ValueError, 'catalog_invalid_rows'):
+                self.download(Reply([row(1, stboot=malformed), row(2), row(3)]), NOW + 1)
+            self.assertEqual(self.client.load(NOW + 1), data)
+        updated = self.download(Reply([row(1, stboot=False), row(2, stboot=False), row(3)]), NOW + 2)
+        self.assertNotEqual(data['version'], updated['version'])
+
     def test_gzip_and_truncation(self):
         body = gzip.compress(json.dumps(FIXTURE).encode())
         self.download(Reply(data=body, encoding='gzip'))
@@ -257,6 +270,91 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(selection.summary(self.rows, p)['reason'], 'different_providers')
         p['entry_cities'] = ['yyy']
         self.assertEqual(selection.summary(self.rows, p)['reason'], 'no_entry')
+
+    def test_optional_filters_default_off_and_validate_types(self):
+        self.assertFalse(any(selection.OPTIONAL.values()))
+        invalid = dict(prefer_owned='true', ram_only=1, preferred_hosts=['../a'],
+                       preferred_cities=['<x>'], excluded_providers=[' '])
+        self.assertEqual(set(selection.validate(invalid)), set(invalid))
+        with self.assertRaisesRegex(ValueError, 'invalid_policy'):
+            self.ranked({'excluded_providers': ['<b>']})
+        for multi in (False, True):
+            p = dict(multihop=multi)
+            a, b = [selection.rank(self.rows, policy, None, NOW, rng=random.Random(42))
+                    for policy in (p, p | selection.OPTIONAL)]
+            self.assertEqual(a, b)
+            self.assertTrue(a)
+            self.assertTrue(all(r['preference_penalty'] == 0 for r in a))
+
+    def test_ram_requires_stboot_on_each_hop_including_legacy_cache(self):
+        self.rows[0]['stboot'] = True
+        self.rows[1]['stboot'] = False
+        del self.rows[2]['stboot']
+        self.rows[3]['stboot'] = True
+        ram = {'ram_only': True}
+        self.assertTrue(self.allowed((B, C), {}))
+        self.assertFalse(self.allowed((B, C), ram))
+        self.assertEqual(self.pairs(ram), {(A, D), (D, A)})
+        self.assertEqual(self.pairs(dict(ram, multihop=False)), {(A, A), (D, D)})
+        self.assertFalse(self.allowed((A, C), ram))
+        self.assertFalse(self.allowed((D, B), ram))
+        self.assertEqual(selection.summary(self.rows, ram)['pairs'], 2)
+        for r in (self.rows[1], self.rows[2]):
+            self.assertIn('ram_unconfirmed', r['entry_reasons'])
+            self.assertIn('ram_unconfirmed', r['exit_reasons'])
+        previous = selection.mapping(self.rows, (A, C), {})
+        self.assertFalse(selection.managed_allowed(self.rows, previous, ram))
+        self.assertFalse(selection.baseline_allowed(self.rows, previous, ram))
+        self.assertFalse(self.ranked(dict(ram, entry_hosts=[B]), planned=False))
+
+    def test_provider_exclusion_wins_on_both_hops_and_unknown(self):
+        policy = dict(excluded_providers=[' PROVIDER-1 '])
+        self.assertEqual(self.pairs(policy), {(B, D), (D, B)})
+        self.assertEqual(self.pairs(dict(policy, multihop=False)), {(B, B), (D, D)})
+        self.assertFalse(self.ranked(dict(policy, entry_providers=['Provider-1'])))
+        for pair in ((A, D), (D, A), (C, B), (A, A)):
+            active = dict(multihop=pair[0] != pair[1])
+            old = selection.mapping(self.rows, pair, active)
+            self.assertFalse(selection.managed_allowed(self.rows, old, active | policy))
+            self.assertFalse(selection.baseline_allowed(self.rows, old, active | policy))
+            with self.assertRaisesRegex(ValueError, 'excluded_provider'):
+                selection.mapping(self.rows, pair, active | policy)
+        self.rows[1]['provider'] = None
+        self.assertTrue(self.allowed((B, D), {}))
+        self.assertFalse(self.ranked(policy, planned=False))
+        summary = selection.summary(self.rows, policy)
+        self.assertNotIn('excluded_providers', summary['orphans'])
+        self.assertIn('provider_unknown', self.rows[1]['entry_reasons'])
+        self.assertIn('excluded_provider', self.rows[0]['exit_reasons'])
+
+    def test_soft_preferences_score_once_per_path_without_biasing_rtt(self):
+        self.rows[1]['city_code'] = 'ber'
+        self.rows[2]['owned'] = None
+        preferences = dict(prefer_owned=True, preferred_cities=['ber'], preferred_hosts=[B])
+        single = dict(multihop=False, entry_hosts=[A, B, C])
+        samples = [dict(entry=h, exit=h, ms=42, time=NOW) for h in (A, B, C)]
+        best, *other = self.ranked(single | preferences, samples=samples)
+        self.assertEqual((best['entry'], best['score'], best['preference_penalty']), (B, 42, 0))
+        self.assertEqual(len(other), 2)
+        for item in other:
+            self.assertEqual((item['score'], item['preference_penalty'], item['e2e_ms']), (56, 14, 42))
+        multi = dict(entry_hosts=[B], exit_hosts=[C])
+        candidate, = self.ranked(multi | preferences, samples=[dict(entry=B, exit=C, ms=42, time=NOW)])
+        self.assertEqual((candidate['score'], candidate['preference_penalty']), (49, 7))
+        self.assertTrue(self.allowed((A, A), single | preferences))
+        self.assertFalse(self.allowed((B, B), dict(single | preferences, excluded_countries=['DE'])))
+        self.assertFalse(self.allowed((B, B), dict(single | preferences, entry_owned='rented')))
+
+    def test_preferred_hosts_never_bypass_history_or_blocks_and_keep_orphans(self):
+        profile = dict(multihop=False, entry_hosts=[A, B], preferred_hosts=[A, 'missing'],
+                       preferred_cities=['gone'], excluded_providers=['UnknownCompany'])
+        self.assertEqual(self.pairs(profile, history=[dict(entry=A, exit=A, time=NOW)]), {(B, B)})
+        self.assertEqual(self.pairs(profile, blocked={A + '|' + A: NOW + 100}), {(B, B)})
+        self.assertEqual(self.pairs(profile, current=(A, A)), {(B, B)})
+        orphans = selection.summary(self.rows, profile)['orphans']
+        self.assertEqual(orphans['preferred_hosts'], ['missing'])
+        self.assertEqual(orphans['preferred_cities'], ['gone'])
+        self.assertEqual(orphans['excluded_providers'], ['UnknownCompany'])
 
     def test_exclusion_wins_manual_watchdog_baseline(self):
         p = dict(excluded_countries=['DE'])

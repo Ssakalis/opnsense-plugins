@@ -8,6 +8,7 @@ class IndexController extends \OPNsense\Base\IndexController
     {
         return array_merge(parent::templateJSIncludes(), [
             '/ui/js/mullvadrotator/common.js',
+            '/ui/js/mullvadrotator/mullvad.js',
             '/ui/js/mullvadrotator/catalog.js',
             '/ui/js/mullvadrotator/routing.js',
             '/ui/js/mullvadrotator/index.js'

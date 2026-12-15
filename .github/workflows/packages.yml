@@ -1,0 +1,108 @@
+name: Native packages
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'security/**'
+      - 'distribution/**'
+      - 'ci/**'
+      - '.github/workflows/packages.yml'
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Target package channel
+        required: true
+        type: choice
+        options: [development, stable]
+      stage:
+        description: Last stage to run (promote changes the live package feed)
+        required: true
+        type: choice
+        options: [build, sign, promote]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ inputs.channel || 'development' }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.OPNSENSE_AUTOBUILD == 'true')
+    uses: ./.github/workflows/checks.yml
+  build:
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: opnsense-${{ inputs.channel || 'development' }}-build
+    outputs:
+      digest: ${{ steps.native.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build on the native disposable OPNsense host
+        id: native
+        env:
+          NATIVE_HOST: ${{ vars.NATIVE_HOST }}
+          NATIVE_KNOWN_HOSTS: ${{ secrets.NATIVE_KNOWN_HOSTS }}
+          NATIVE_SSH_KEY: ${{ secrets.NATIVE_SSH_KEY }}
+          CHANNEL: ${{ inputs.channel || 'development' }}
+        run: python3 ci/transport.py client build "$CHANNEL" --commit "$GITHUB_SHA" --output unsigned
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: unsigned/
+          name: unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          retention-days: 3
+  sign:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && (inputs.stage == 'sign' || inputs.stage == 'promote') && vars.OPNSENSE_SIGN == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: opnsense-${{ inputs.channel }}-sign
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          path: unsigned/
+          name: unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Sign on the protected FreeBSD host
+        env:
+          NATIVE_HOST: ${{ vars.NATIVE_HOST }}
+          NATIVE_KNOWN_HOSTS: ${{ secrets.NATIVE_KNOWN_HOSTS }}
+          NATIVE_SSH_KEY: ${{ secrets.NATIVE_SSH_KEY }}
+          CHANNEL: ${{ inputs.channel }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: python3 ci/transport.py client sign "$CHANNEL" --commit "$GITHUB_SHA" --digest "$DIGEST" --input unsigned --output signed
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: signed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: signed/
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    needs: sign
+    if: github.event_name == 'workflow_dispatch' && inputs.stage == 'promote' && vars.OPNSENSE_PUBLISH == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: opnsense-${{ inputs.channel }}-publish
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: signed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: signed/
+      - name: Verify the signature and promote on the HTTPS origin
+        env:
+          NATIVE_HOST: ${{ vars.NATIVE_HOST }}
+          NATIVE_KNOWN_HOSTS: ${{ secrets.NATIVE_KNOWN_HOSTS }}
+          NATIVE_SSH_KEY: ${{ secrets.NATIVE_SSH_KEY }}
+          CHANNEL: ${{ inputs.channel }}
+        run: python3 ci/transport.py client promote "$CHANNEL" --commit "$GITHUB_SHA" --input signed

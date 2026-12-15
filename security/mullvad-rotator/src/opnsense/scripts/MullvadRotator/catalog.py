@@ -85,6 +85,7 @@ def _relay(raw):
         'city_code': label('city_code', r'[a-z0-9-]{1,16}'),
         'country_name': label('country_name'), 'city_name': label('city_name'),
         'provider': label('provider'), 'active': boolean('active', True), 'owned': boolean('owned'),
+        'stboot': boolean('stboot'),
         'multihop_port': raw.get('multihop_port'), 'pubkey': raw.get('pubkey'), 'errors': errors
     }
     port = record['multihop_port']

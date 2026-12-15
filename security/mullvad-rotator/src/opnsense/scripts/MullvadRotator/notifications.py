@@ -1,0 +1,376 @@
+"""Opt-in post-job events. No destinations, names or credentials in profile snapshots."""
+import concurrent.futures
+import datetime
+import http.client
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import ssl
+import stat
+import subprocess
+import sys
+import syslog
+from zoneinfo import ZoneInfo
+
+from storage import identifier, require
+
+DEFAULTS = {'notify_channels': [], 'notify_events': ['problem', 'recovery'], 'notify_summary': 'off'}
+CHANNELS = ('native', 'ntfy', 'gotify', 'webhook')
+EVENTS = ('problem', 'recovery', 'rotation')
+CONFIG = Path('/conf/mullvadrotator/notifications.json')
+TITLES = {
+    'problem': 'Attention required', 'recovery': 'Connection verified again',
+    'rotation': 'Server changed', 'summary': 'Activity summary', 'test': 'Test notification',
+}
+# Restrict outgoing data to this fixed vocabulary even on unexpected worker errors.
+REASONS = {
+    'manual', 'failed', 'degraded', 'unverifiable', 'cooldown', 'repair_limit', 'repair_cooldown',
+    'tunnel_unresponsive', 'interface_down', 'probe_path', 'entry_route', 'wan_unknown',
+    'handshake_stale', 'targets_unreachable', 'family_unreachable', 'runtime_peer',
+    'wan_down', 'counter_reset', 'probe_error', 'partial_loss', 'slow', 'icmp_filtered', 'runtime_changed',
+    'counter_deltas', 'admin_disabled', 'routing_conflict', 'routing_changed', 'catalog_stale',
+    'exit_mismatch', 'exit_unavailable', 'exit_dns', 'external_change', 'rollback_unverified',
+    'rollback_forbidden', 'manual_required', 'timeout', 'no_entry', 'no_exit', 'preflight_failed',
+    'server_must_change', 'both_hops_must_change', 'both_hops_must_change_no_swap', 'blocked',
+}
+
+
+def validate(profile):
+    p = DEFAULTS | profile
+    errors = {}
+    for key, options in (('notify_channels', CHANNELS), ('notify_events', EVENTS)):
+        choices = p[key]
+        if (type(choices) is not list or len(choices) > len(options)
+                or any(c not in options for c in choices) or len(set(choices)) != len(choices)):
+            errors[key] = 'invalid_choice'
+    if p['notify_summary'] not in ('off', 'daily', 'weekly'):
+        errors['notify_summary'] = 'invalid_choice'
+    return errors
+
+
+def _destination(channel, row):
+    """Only locally provisioned DNS name, pinned public IP and fixed HTTPS path."""
+    if (channel not in CHANNELS[1:] or type(row) is not dict or set(row) != {'host', 'address', 'path', 'token'}
+            or any(type(value) is not str for value in row.values())):
+        return False
+    host = row['host']
+    if (len(host) > 253 or not re.fullmatch(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}', host)
+            or not re.fullmatch(r'[A-Za-z0-9_.~+/=-]{1,512}', row['token'])):
+        return False
+    path = row['path']
+    if not re.fullmatch(r'(?:/[A-Za-z0-9_~-]{1,128}){1,8}', path):
+        return False
+    if channel == 'gotify' and not path.endswith('/message'):
+        return False
+    try:
+        addr = ipaddress.ip_address(row['address'])
+    except ValueError:
+        return False
+    return (addr.is_global and not addr.is_multicast and not addr.is_reserved and
+            (addr.version == 4 or (not addr.scope_id and not addr.ipv4_mapped and not addr.sixtofour
+             and addr in ipaddress.ip_network('2000::/3'))))
+
+
+def _settings():
+    try:
+        fd = os.open(CONFIG, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(fd, 'rb') as handle:
+            info = os.fstat(handle.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1
+                    or stat.S_IMODE(info.st_mode) != 0o600):
+                return {}
+            raw = handle.read(8193)
+            if len(raw) > 8192:
+                return {}
+        data = json.loads(raw)
+        if isinstance(data, dict):
+            return {k: v for k, v in data.items() if _destination(k, v)}
+    except (OSError, ValueError, RecursionError):
+        pass
+    return {}
+
+
+def available():
+    configured = _settings()
+    return [c for c in CHANNELS if c == 'native' or c in configured]
+
+
+class _PinnedHTTPS(http.client.HTTPConnection):
+    """Never re-resolve the hostname, use the normal CA trust store and SNI."""
+    default_port = 443
+
+    def __init__(self, destination):
+        super().__init__(destination['host'], timeout=2)
+        self.address = ipaddress.ip_address(destination['address'])
+
+    def connect(self):
+        context = ssl.create_default_context()
+        net = socket.AF_INET if self.address.version == 4 else socket.AF_INET6
+        sock = socket.socket(net, socket.SOCK_STREAM)
+        try:
+            sock.settimeout(self.timeout)
+            sock.connect((str(self.address), self.default_port))
+            self.sock = context.wrap_socket(sock, server_hostname=self.host)
+        except Exception:
+            sock.close()
+            raise
+
+
+def _send(channel, dest, event):
+    """External child process only. Neither redirect targets nor response bodies are consumed."""
+    client = _PinnedHTTPS(dest)
+    title = 'Mullvad Rotator ' + event['profile']
+    priority = 4 if event['event'] == 'problem' else 3
+    headers = {'Connection': 'close', 'Content-Type': 'application/json'}
+    if channel == 'gotify':
+        headers['X-Gotify-Key'] = dest['token']
+        body = json.dumps(dict(title=title, message=event['message'], priority=priority))
+    else:
+        headers['Authorization'] = 'Bearer ' + dest['token']
+        if channel == 'ntfy':
+            headers.update({'Title': title, 'Priority': str(priority), 'Content-Type': 'text/plain'})
+            body = event['message']
+        else:
+            body = json.dumps(event)
+    try:
+        client.request('POST', dest['path'], body=body.encode('utf-8'), headers=headers)
+        with client.getresponse() as response:
+            return 200 <= response.status < 300
+    finally:
+        client.close()
+
+
+def _deliver(channels, event):
+    destinations = _settings()
+    delivered = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        jobs = {c: pool.submit(_send, c, destinations[c], event) for c in CHANNELS[1:]
+                if c in channels and c in destinations}
+        for channel, job in jobs.items():
+            try:
+                if job.result():
+                    delivered.append(channel)
+            except Exception:
+                # A third-party response or exception may contain credentials.
+                pass
+    return delivered
+
+
+def _external(channels, event):
+    if not channels:
+        return []
+    # Hard total bound, including TLS, partial responses and slow servers.
+    result = subprocess.run([sys.executable, '-B', str(Path(__file__).resolve()), 'deliver'],
+                            input=json.dumps([channels, event]).encode(), stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, check=True, timeout=4)
+    return [c for c in channels if c in json.loads(result.stdout)]
+
+
+def _key(eng):
+    return 'notified-' + identifier(eng.key)
+
+
+def _bell(eng):
+    return 'bell-' + identifier(eng.key)
+
+
+def clear(eng):
+    for name, volatile in ((_key(eng), False), (_bell(eng), True)):
+        if eng.store.path(name, volatile).exists():
+            eng.store.write(name, None, volatile)
+
+
+def status(eng):
+    try:
+        row = eng.store.read(_key(eng)).get('last', {})
+        if (type(row) is dict and row.get('event') in TITLES and type(row.get('time')) is int
+                and all(type(row.get(field)) is list for field in ('delivered', 'failed'))):
+            return dict(event=row['event'], time=row['time'],
+                        delivered=[c for c in CHANNELS if c in row['delivered']],
+                        failed=[c for c in CHANNELS if c in row['failed']])
+    except (OSError, TypeError, ValueError):
+        pass
+    return {}
+
+
+def _period(now, zone, cadence):
+    today = datetime.datetime.fromtimestamp(now, ZoneInfo(zone))
+    if today.hour < 8 or cadence not in ('daily', 'weekly') or (cadence == 'weekly' and today.weekday() != 0):
+        return None
+    end = today.replace(hour=8, minute=0, second=0, microsecond=0)
+    start = end - datetime.timedelta(days=7 if cadence == 'weekly' else 1)
+    return int(start.timestamp()), int(end.timestamp())
+
+
+def due(eng, zone):
+    """At most one digest per local date. No queue of missed digests."""
+    p = eng.row.get('active')
+    if not p or not p.get('notify_channels') or eng.row['paused'] or eng.state.get('critical'):
+        return False
+    try:
+        window = _period(eng.now(), zone, p.get('notify_summary'))
+        return bool(window and window[1] > eng.store.read(_key(eng)).get('summary', 0))
+    except (OSError, KeyError, TypeError, ValueError):
+        return False
+
+
+def _summary(eng, zone, state, p):
+    if not due(eng, zone):
+        return None
+    start, end = _period(eng.now(), zone, p['notify_summary'])
+    state['summary'] = end
+    counts = dict(changes=0, repairs=0, errors=0)
+    for row in eng.state.get('history', []):
+        if start <= row['time'] < end:
+            if row['decision'] == 'confirmed':
+                if row['trigger'] in ('repair', 'replace'):
+                    counts['repairs'] += 1
+                elif row['old'] != row['new']:
+                    counts['changes'] += 1
+            elif row['decision'] in ('manual', 'stopped', 'rejected'):
+                counts['errors'] += 1
+    return dict(event='summary', start=start, end=end, **counts)
+
+
+def _transition(eng, action, error, state):
+    """Inspect final state only, after commit/rollback. Ignore stale job attempts."""
+    if action not in ('watchdog', 'activate', 'rotate', 'scheduled', 'manual', 'restore', 'recover'):
+        return None
+    watch = eng.live.get('watchdog', {}) if action == 'watchdog' else {}
+    reason = eng.state.get('critical') or error
+    if reason in ('revision_changed', 'already_ran', 'paused', 'busy', 'activation_required'):
+        return None
+    if not reason and watch:
+        if watch.get('reason') == 'grace':
+            return None
+        if watch.get('status') in ('manual', 'failed', 'degraded', 'unverifiable', 'cooldown'):
+            reason = watch.get('reason') or watch['status']
+    if reason:
+        code = reason if reason in REASONS else 'operation_failed'
+        if state.get('problem') == code:
+            # Rebuild the local bell after /var loss without resending externally.
+            p = eng.row['active']
+            if ('native' in p['notify_channels'] and 'problem' in p['notify_events']
+                    and not eng.store.path(_bell(eng), True).exists()):
+                _notice(eng, dict(event='problem', time=state.get('since', eng.now())), True)
+            return None
+        state.setdefault('since', eng.now())
+        state['problem'] = code
+        return dict(event='problem', reason=code)
+    history = eng.state.get('history')
+    latest = history[-1] if history else {}
+    commit = eng.state.get('commit')
+    new = commit and commit != state.get('commit') and latest.get('decision') == 'confirmed'
+    if new:
+        state['commit'] = commit
+    verified = watch.get('status') == 'healthy' or (new and action != 'watchdog')
+    repaired = new and latest.get('trigger') in ('repair', 'replace')
+    if verified and (state.pop('problem', None) or repaired):
+        event = dict(event='recovery')
+        since = state.pop('since', None)
+        if type(since) is int and since < eng.now():
+            event['incident_seconds'] = eng.now() - since
+        return event
+    if new and action != 'watchdog' and latest.get('old') != latest.get('new'):
+        return dict(event='rotation')
+    return None
+
+
+def _notice(eng, data, selected):
+    """The native status bell shows the most important unresolved message."""
+    key = _bell(eng)
+    old = eng.store.read(key, True)
+    if old.get('event') == 'problem':
+        if selected and data['event'] in ('test', 'summary'):
+            # Preserve the warning and show the secondary notice alongside it.
+            eng.store.write(key, dict(old, notice=data), True)
+            return
+        if not selected:
+            eng.store.write(key, None, True)
+            return
+    if selected:
+        eng.store.write(key, data, True)
+
+
+def _dispatch(eng, action, error, zone):
+    p = eng.row.get('active') or {}
+    channels = p.get('notify_channels', [])
+    if action == 'notify_test':
+        require(channels, 'notify_disabled')
+    if action in ('clear', 'remove', 'release', 'baseline') and not error:
+        clear(eng)
+        return {}
+    if not channels:
+        if action in ('activate', 'notifyapply') and not error:
+            clear(eng)
+        return {}
+    if action == 'notifyapply' and not error and ('native' not in channels or 'problem' not in p['notify_events']):
+        if eng.store.path(_bell(eng), True).exists():
+            eng.store.write(_bell(eng), None, True)
+    if (action != 'notify_test' and eng.row['paused']) or validate(p):
+        return {}
+    state = eng.store.read(_key(eng))
+    before = state.copy()
+    now = eng.now()
+    if action == 'notify_test':
+        require('test' not in state or now - state['test'] >= 60, 'notify_cooldown')
+        state['test'] = now
+        data = dict(event='test')
+    elif action == 'summary':
+        data = _summary(eng, zone, state, p)
+    else:
+        data = _transition(eng, action, error, state)
+    if action == 'activate' and not error and ('native' not in channels or 'problem' not in p['notify_events']):
+        if eng.store.path(_bell(eng), True).exists():
+            eng.store.write(_bell(eng), None, True)
+    if state != before:
+        # Mark attempts before any external sends, including after process restart.
+        eng.store.write(_key(eng), state)
+    if not data:
+        return {}
+    event = data['event']
+    selected = event in ('test', 'summary') or event in p['notify_events']
+    data.update(time=now, profile=identifier(eng.key)[:8], message=TITLES[event])
+    if event == 'problem':
+        data['message'] += ' (' + data['reason'] + ')'
+    if 'incident_seconds' in data:
+        data['message'] += ' ({} s since first alert)'.format(data['incident_seconds'])
+    if event == 'summary':
+        data['message'] += ' — changes {changes}, repairs {repairs}, error records {errors}'.format(**data)
+    if 'native' in channels:
+        _notice(eng, data, selected)
+    if not selected:
+        return {}
+    try:
+        delivered = _external([c for c in channels if c != 'native'], data)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        delivered = []
+    if 'native' in channels:
+        delivered.append('native')
+    failed = [c for c in channels if c not in delivered]
+    state['last'] = dict(time=now, event=event, delivered=delivered, failed=failed)
+    eng.store.write(_key(eng), state)
+    if failed:
+        syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator notification failed for ' + ', '.join(failed))
+    return state['last']
+
+
+def dispatch(eng, action, error='', zone='UTC'):
+    """Best effort. Observability problems must not roll back a verified peer."""
+    try:
+        return _dispatch(eng, action, error, zone)
+    except Exception as exc:
+        if action == 'notify_test':
+            if isinstance(exc, ValueError) and str(exc) in ('notify_cooldown', 'notify_disabled'):
+                raise
+            raise ValueError('notify_failed') from None
+        syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator notification unavailable')
+        return {}
+
+
+if __name__ == '__main__' and sys.argv[1:] == ['deliver']:
+    channels, event = json.loads(sys.stdin.buffer.read(8192))
+    print(json.dumps(_deliver(channels, event)))

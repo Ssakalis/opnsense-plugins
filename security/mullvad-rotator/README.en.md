@@ -2,7 +2,7 @@
 
 [Deutsch](README.md) · [Build and install](docs/Build.md) · [Test report](docs/Tests.md)
 
-Independent BSD-2-Clause community plugin for OPNsense CE 26.7. No official affiliation with Mullvad or OPNsense. **0.2.0 is a development build for an isolated lab.** Native FreeBSD package installation, live WireGuard changes and client leak checks remain unverified.
+Independent BSD-2-Clause community plugin for OPNsense CE 26.7. No official affiliation with Mullvad or OPNsense. **0.3.0 is a development build for an isolated lab.** Native FreeBSD package installation, live WireGuard changes and client leak checks remain unverified.
 
 Use an existing, dedicated Mullvad WireGuard instance with one enabled, exclusive peer and an assigned interface. The plugin generates no keys and stores no account or administrator credentials. Multiple profiles use separate UUIDs, revisions, locks, recovery journals and evidence.
 
@@ -15,9 +15,15 @@ The multihop port can reveal the exit. A failed selection never switches modes a
 
 **Selecting clients here does not route them.** The GUI reads native objects and PF state. Configure aliases, rules, NAT, DNS, gateways and policy routing in OPNsense. The plugin does not change those controls or the default route. A router probe cannot establish that a client's kill switch works.
 
+## Optional features in 0.3.0
+
+Add the [dashboard widget](docs/Widget.md) to review observed tunnel checks. Enable [notifications](docs/Notifications.md) per profile for the OPNsense bell, ntfy, Gotify or a webhook. Configure [provider exclusions, RAM-only filters and location preferences](docs/Selection.md) under **Servers and countries**. Under **Profiles**, the [Mullvad helpers](docs/Mullvad.md) match an existing peer locally and calculate optional in-tunnel DNS filter addresses. The configuration file stays in your browser. Existing profiles keep their current mode and have all new options disabled until selected.
+
+For private builds and native updates, see [signed package channels](../../distribution/README.md) and [CI setup](../../ci/README.md). No public feed or production signing key is supplied.
+
 ## Safe lab setup
 
-1. Use independent management access, a snapshot, two WireGuard instances and a control client. Build with `sh tools/build.sh /usr/plugins` on a 26.7 builder with the matching plugins tree. Check the package contents and SHA-256. Install with `pkg add ./os-mullvad-rotator-0.2.0.pkg` on the test firewall only. See [Build](docs/Build.md) for the exact commands.
+1. Use independent management access, a snapshot, two WireGuard instances and a control client. Build with `sh tools/build.sh /usr/plugins` on a 26.7 builder with the matching plugins tree. Check the package contents and SHA-256. Install with `pkg add ./os-mullvad-rotator-0.3.0.pkg` on the test firewall only. See [Build](docs/Build.md) for the exact commands.
 2. Open **VPN → Mullvad Rotator → Profiles**. Select the instance by UUID, its peer and the assigned interface. Leave **Multihop** off for one server or select it for two hops. Check Disable Routes, inner Allowed IPs, dedicated gateways per family, entry uplink, all possible WANs, source interfaces, protected alias, separate IPv6 scope and local destinations. Keep schedule and watchdog disabled during commissioning. Save the draft.
 3. In **Servers and countries**, fetch the catalog. Review the European allowlist for a single server or separate lists for entry and exit. Global exclusions apply in both modes. Empty include lists allow nothing. Scheduled rotation changes the single server or both multihop relays. Germany has no special treatment.
 4. Set up static leases for A and B in MULLVAD_CLIENTS. Keep C outside. Preserve local restrictions. On each source network, place specific VPN DNS handling and narrow local exceptions before the tagged nonlocal WG gateway pass, followed immediately by the corresponding unconditional nonlocal block. Use quick inbound rules before broad passes. Block that tag outbound on every direct uplink, source and destination any. Check WG source NAT and test both gateway failure modes. Either tunnel IPv6 fully or block external IPv6 for every protected source. An IPv4 list cannot cover temporary IPv6 addresses. Consider a separate VLAN.

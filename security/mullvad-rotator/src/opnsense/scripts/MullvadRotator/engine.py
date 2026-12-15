@@ -125,6 +125,8 @@ class Engine:
         self.live['last_check'] = check
         if check.get('exit_status') == 'confirmed':
             self.live['confirmed_exit'] = dict(time=self.now(), host=check['exit_host'])
+        elif check.get('exit_status') == 'mismatch':
+            self.live.pop('confirmed_exit', None)
         self.runtime()
         return check
 
@@ -465,6 +467,14 @@ class Engine:
     def run(self, action, args):
         require(not self.store.path(self.journal, False).exists(), 'recovery_required')
         require(self.row['rev'] == args.get('rev'), 'revision_changed')
+        if action == 'activate' and profiles.notifications_only(self.row):
+            # The active policy is identical in all tunnel and routing fields.
+            # Preserve the pause flag, scheduler, baseline and selection history.
+            self.change(active=self.row['draft'])
+            self.live.pop('plan', None)
+            self.live.pop('preview', None)
+            self.runtime()
+            return {'decision': 'notifications_applied'}
         if action in ('preview', 'activate', 'audit', 'record', 'measure'):
             self.p = self.row['draft']
         if action == 'preview':

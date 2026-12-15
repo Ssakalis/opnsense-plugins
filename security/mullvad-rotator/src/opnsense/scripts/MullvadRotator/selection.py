@@ -13,9 +13,13 @@ EU = 'AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI
 EUROPE = sorted(EU + 'AD AL BA BY CH GB IS LI MC MD ME MK NO RS RU SM UA VA XK'.split())
 ROLES = ('entry', 'exit')
 SINGLE_PORT = 51820
+OPTIONAL = {
+    'prefer_owned': False, 'ram_only': False, 'excluded_providers': [],
+    'preferred_cities': [], 'preferred_hosts': [],
+}
 DEFAULTS = {
     'multihop': True, 'different_countries': True, 'different_providers': False, 'no_swap': True,
-    'outer': 4, 'target_ms': 50, 'excluded_countries': []
+    'outer': 4, 'target_ms': 50, 'excluded_countries': [], **OPTIONAL
 }
 for _role in ROLES:
     DEFAULTS.update({
@@ -35,12 +39,14 @@ def validate(profile):
         valid = type(value) is type(default)
         if valid and key.endswith('_mode'):
             valid = value in ('include', 'exclude')
-        elif valid and key.endswith('_owned'):
+        elif valid and key.endswith('_owned') and isinstance(default, str):
             valid = value in ('any', 'owned', 'rented')
         elif valid and isinstance(value, list):
             pattern = patterns[key.split('_')[1]]
             valid = len(value) <= 2048 and all(
                 isinstance(v, str) and re.fullmatch(pattern, v) for v in value)
+            if valid and key == 'excluded_providers':
+                valid = all(v.strip() for v in value)
         elif valid and key == 'outer':
             valid = value in (4, 6)
         elif valid and key == 'target_ms':
@@ -84,6 +90,15 @@ def _reasons(relay, role, p):
     cc = relay['country_code']
     if cc in p['excluded_countries']:
         errors.append('excluded_country')
+    if p['_excluded_provider_names']:
+        provider = (relay.get('provider') or '').strip().casefold()
+        if not provider:
+            errors.append('provider_unknown')
+        elif provider in p['_excluded_provider_names']:
+            errors.append('excluded_provider')
+    # Older, valid caches have no stboot field. Never infer it from ownership.
+    if p['ram_only'] and relay.get('stboot') is not True:
+        errors.append('ram_unconfirmed')
     if (cc in p[role + '_countries']) != (p[role + '_mode'] == 'include'):
         errors.append('country_filter')
     for field, attr, reason in (('cities', 'city_code', 'city_filter'),
@@ -120,7 +135,9 @@ def _conflict(a, b, p):
 def _policy(profile):
     if validate(profile):
         raise ValueError('invalid_policy')
-    return DEFAULTS | profile
+    p = DEFAULTS | profile
+    p['_excluded_provider_names'] = {name.strip().casefold() for name in p['excluded_providers']}
+    return p
 
 
 def _resolve(relays, pair, p):
@@ -250,7 +267,11 @@ def summary(relays, profile):
             continue
         if isinstance(default, list):
             attr = attrs[key.split('_')[1]]
-            missing = set(p[key]).difference(r[attr] for r in relays)
+            if key == 'excluded_providers':
+                known = {(r[attr] or '').strip().casefold() for r in relays}
+                missing = {v for v in p[key] if v.strip().casefold() not in known}
+            else:
+                missing = set(p[key]).difference(r[attr] for r in relays)
             if missing:
                 orphans[key] = sorted(missing)
     def conflicts(role, eligible):
@@ -301,6 +322,19 @@ def _measurements(relays, now, samples, profile):
     return exact, {site: statistics.median(values) for site, values in by_site.items()}
 
 
+def _preferences(relays, p):
+    """Soft costs in score points per relay. Never alter hard eligibility or measured RTT."""
+    hosts, cities = set(p['preferred_hosts']), set(p['preferred_cities'])
+    return {
+        r['hostname']: (
+            (6 if p['prefer_owned'] and r['owned'] is not True else 0)
+            + (4 if cities and r['city_code'] not in cities else 0)
+            + (4 if hosts and r['hostname'] not in hosts else 0)
+        )
+        for r in relays
+    }
+
+
 def rank(relays, profile, current, now, history=(), blocked=None, entries=None,
          samples=(), rng=None, planned=True):
     """Return a sorted shortlist. Inputs are successful history and comparable path samples only."""
@@ -310,6 +344,7 @@ def rank(relays, profile, current, now, history=(), blocked=None, entries=None,
     ties = random.Random(rng.getrandbits(128))
     pool, exits = _pool(relays, p, current, planned)
     exact, sites = _measurements(relays, now, samples, p)
+    costs = _preferences(relays, p)
     recent = defaultdict(int)
     blocked, entries = blocked or {}, entries or {}
     for event in history:
@@ -346,7 +381,10 @@ def rank(relays, profile, current, now, history=(), blocked=None, entries=None,
                 estimate = site
                 base = (site if site is not None else 100) + 20
             penalty = 0 if not p['multihop'] or _providers_differ(a, b) else 5
-            score = base + 2 * (loss or 0) + 0.5 * (jitter or 0) + penalty + 0.25 * max(0, base - p['target_ms'])
+            # A single-hop host appears in both positions, counting once.
+            preference = (costs[h] + costs[k]) / 2
+            score = (base + 2 * (loss or 0) + 0.5 * (jitter or 0) + penalty
+                     + preference + 0.25 * max(0, base - p['target_ms']))
             priority = (-score, ties.random())
             if len(top) == 5 and priority <= top[0][:2] and (e2e or (exploration and priority <= exploration[:2])):
                 continue
@@ -355,7 +393,7 @@ def rank(relays, profile, current, now, history=(), blocked=None, entries=None,
                 'entry_ms': entry[0] if entry else None, 'e2e_ms': ms if e2e else None,
                 'estimate_ms': round(estimate, 2) if estimate is not None else None,
                 'loss': loss, 'jitter': jitter, 'time': measured, 'history_days': 7 - days,
-                'provider_penalty': penalty, 'explore': False
+                'provider_penalty': penalty, 'preference_penalty': preference, 'explore': False
             })
             if not e2e and (not exploration or priority > exploration[:2]):
                 exploration = item

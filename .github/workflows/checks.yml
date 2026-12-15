@@ -1,0 +1,80 @@
+name: Plugin checks
+
+on:
+  push:
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      export_docs:
+        description: Upload the compiled documentation as a downloadable artifact
+        type: boolean
+        default: false
+  schedule:
+    - cron: '36 4 * * 2'
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    name: Check the latest stable CE source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Discover the current CE release without executing upstream code
+        run: |
+          set -eu
+          tag=$(python3 ci/compatibility.py discover)
+          git clone --depth=1 --single-branch --branch "$tag" https://github.com/opnsense/core.git "$RUNNER_TEMP/ce"
+          git -C "$RUNNER_TEMP/ce" rev-parse HEAD
+          python3 ci/compatibility.py check "$RUNNER_TEMP/ce"
+  regression:
+    name: Offline suite · ${{ matrix.core }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        core:
+          - 92892df20aa292957c5609b75c0d7c2bfd29ada6
+          - 532c909592b6baa3dc690ca6c2f8fcdbdf91862b
+    env:
+      OPNSENSE_CORE: ${{ github.workspace }}/_core
+      NODE_PATH: ${{ github.workspace }}/ci/node_modules
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: opnsense/core
+          ref: ${{ matrix.core }}
+          path: _core
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.4'
+          extensions: dom, simplexml, gettext, ctype, posix, pdo, phalcon-5.24.1
+          coverage: none
+      - run: npm ci --prefix ci --ignore-scripts --no-audit --no-fund
+      - run: bash ci/check.sh
+      - name: Build offline documentation
+        run: python3 site/build.py "$RUNNER_TEMP/website"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.event_name == 'workflow_dispatch' && inputs.export_docs && matrix.core == '92892df20aa292957c5609b75c0d7c2bfd29ada6'
+        with:
+          name: docs-${{ github.sha }}
+          path: ${{ runner.temp }}/website
+          if-no-files-found: error
+          retention-days: 7

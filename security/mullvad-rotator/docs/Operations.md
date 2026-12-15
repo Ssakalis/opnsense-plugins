@@ -12,6 +12,10 @@ In neuen Profilen ist **Multihop** ausgeschaltet. Ein einzelner Server liefert d
 
 **Update von 0.1.0** — Vor dem Update alle Profile pausieren, laufende Aufträge abschließen und Journale klären. Der Worker liest gespeicherte Entwürfe und aktive Richtlinien ohne `multihop` weiterhin als Multihop. Nach dem Update den Modus beider Stände, die Zuordnung zum nativen Peer und den geladenen Endpoint prüfen. Für einen bewussten Wechsel den Entwurf ändern, speichern, prüfen und erst nach Vorschau aktivieren. Dann die [Labortests](Lab.md) wiederholen.
 
+## Zusatzfunktionen ab 0.3.0
+
+Bei älteren Profilen sind die neuen Optionen ausgeschaltet. Die [Statusglocke und externe Meldungen](Notifications.md) führen eigene Zustellinformationen. Die Datei `/conf/mullvadrotator/notifications.json` kann vertrauliche Sendetokens enthalten. Sie gehört ausschließlich root und darf weder in Supportexporte noch in öffentliche Backups gelangen. Bei Außerbetriebnahme die Tokens widerrufen und die Datei gezielt entfernen. Externe Meldungen nutzen den normalen Internetweg der Firewall. Der [lokale Datei-Abgleich](Mullvad.md) verarbeitet die gewählte Datei ausschließlich im Browser. Eine vorab auf den öffentlichen Peer-Abschnitt reduzierte Datei genügt.
+
 ## Daten und Berechtigungen
 
 | Speicher | Inhalt und Lebensdauer |

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 · development build
+
+- Added the optional native dashboard widget with per-profile state, short-term trends and permission-aware actions.
+- Added opt-in OPNsense bell, ntfy, Gotify and webhook delivery, with test notifications and daily or weekly summaries.
+- Added optional provider exclusions, RAM-only filtering, and preferences for ownership, cities and specific servers.
+- Added a local browser assistant to match an existing peer and a calculator for in-tunnel Mullvad DNS filtering.
+- Existing profiles keep their mode and skip the new features until explicitly configured.
+
 ## 0.2.0 · development build
 
 - New profiles default to single-hop WireGuard on UDP 51820. The relay supplies both the endpoint address and the public key. Selection uses entry filters, global exclusions and the configured outer IP family.

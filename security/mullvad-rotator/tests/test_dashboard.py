@@ -1,0 +1,140 @@
+"""Read-only dashboard status with command-free, synthetic native fixtures."""
+import json
+from pathlib import Path
+import random
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src/opnsense/scripts/MullvadRotator'))
+from main import Service
+from storage import Store
+from test_engine import Lab, PROFILE
+from xml.etree import ElementTree
+
+
+class DashboardLab(Lab):
+    def __init__(self):
+        super().__init__()
+        self.matches = True
+        self.alias_kind = 'host'
+
+    def native(self, op, **args):
+        reply = super().native(op, **args)
+        if op == 'check':
+            reply['aliases'] = [dict(name='CLIENTS', type=self.alias_kind, enabled=True)]
+        return reply
+
+    def snapshot(self, profile, inv, values):
+        return dict(matches=self.matches, handshake=self.now - 40, loaded_endpoint='8.8.8.1:51820',
+                    extra='SENSITIVE')
+
+    def check(self, *args, **kwargs):
+        raise AssertionError('dashboard refresh must never probe the tunnel')
+
+    def audit(self, profile, inv):
+        return dict(fingerprint=self.fingerprint, probe_safe=True, errors=False,
+                    sources=['10.0.0.11/32', '10.0.0.12/32', 'fd00::/64'])
+
+
+class DashboardTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.store = Store(root / 'conf', root / 'run')
+        self.lab = DashboardLab()
+        self.service = Service(self.store, self.lab.native, self.lab, self.lab, lambda: self.lab.now,
+                               lambda *_: self.fail('unexpected job'), audit=self.lab.audit, rng=random.Random(3))
+        self.key = self.service.save(dict(PROFILE, multihop=False))['id']
+        row = self.lab.rows[self.key]
+        row.update(paused=False, active=row['draft'].copy())
+        self.state = dict(managed=self.lab.values, records=[
+            dict(scenario='review', family=f, device='admin', time=self.lab.now, fingerprint='lab', result='passed')
+            for f in (4, 6)
+        ])
+        self.store.write(self.key, self.state)
+        self.sample = dict(runtime=dict(loaded_endpoint='8.8.8.1:51820'), time=self.lab.now - 2,
+                           loss=0, jitter=1, ms=10, verified=True, status='healthy', extra='SENSITIVE')
+        self.store.write(self.key, dict(checks=[self.sample],
+                                        confirmed_exit=dict(host='de-xxx-wg-001', time=self.lab.now - 1)), True)
+
+    def card(self):
+        result = self.service.request('dashboard', {})
+        self.assertTrue(result['ok'])
+        return result['profiles'][0]
+
+    def test_native_widget_metadata_only_needs_status_permission(self):
+        root = Path(__file__).resolve().parents[1] / 'src/opnsense/www/js/widgets'
+        module = ElementTree.parse(root / 'Metadata/MullvadRotator.xml').find('mullvadrotator')
+        self.assertTrue((root / module.findtext('filename')).is_file())
+        self.assertEqual([e.text for e in module.findall('./endpoints/endpoint')],
+                         ['/api/mullvadrotator/status/dashboard'])
+
+    def test_dashboard_is_passive_and_minimal(self):
+        before = {p: p.read_bytes() for d in (self.store.durable, self.store.run) for p in d.iterdir()}
+        item = self.card()
+        self.assertEqual(item['status'], 'healthy')
+        self.assertEqual(item['entry'], item['exit'])
+        self.assertEqual(item['confirmed'], self.lab.now - 1)
+        self.assertEqual(item['evidence']['hosts4'], 2)
+        self.assertEqual(item['evidence']['result'], 'untested')
+        self.assertTrue(item['can_rotate'])
+        self.assertGreaterEqual(item['next_run'], self.lab.now)
+        self.assertNotRegex(json.dumps(item), '10.0.0.1|SENSITIVE|privkey|pubkey|psk|CLIENTS|NEVER')
+        self.assertFalse(self.lab.actions)
+        self.assertEqual(before, {p: p.read_bytes() for d in (self.store.durable, self.store.run) for p in d.iterdir()})
+
+    def test_mismatch_overrides_older_confirmation(self):
+        eng = self.service.engine(self.service.row(self.key))
+        eng.result(dict(self.sample, time=self.lab.now, verified=False, status='failed', exit_status='mismatch'))
+        card = self.card()
+        self.assertNotIn('confirmed',card)
+        self.assertTrue(card['exit_mismatch'])
+        self.assertNotIn('confirmed_exit',eng.live)
+
+    def test_dashboard_blocks_pending_draft_and_runtime_conflicts(self):
+        self.lab.rows[self.key]['draft']['multihop'] = True
+        item = self.card()
+        self.assertTrue(item['pending'])
+        self.assertFalse(item['multihop'])
+        self.assertFalse(item['can_rotate'])
+        self.lab.matches = False
+        self.assertEqual(self.card()['status'], 'runtime')
+        self.lab.issues = ['admin_disabled']
+        item = self.card()
+        self.assertEqual(item['status'], 'manual')
+        self.assertFalse(item['can_check'])
+
+    def test_dashboard_expiry_and_failed_evidence(self):
+        self.lab.alias_kind = 'network'
+        self.state['records'].append(dict(scenario='silent', family=4, device='A', time=self.lab.now,
+                                          fingerprint='lab', result='leak'))
+        self.store.write(self.key, self.state)
+        item = self.card()
+        self.assertIsNone(item['evidence']['hosts4'])
+        self.assertEqual(item['evidence']['result'], 'conflict')
+        self.assertFalse(item['can_rotate'])
+        self.lab.fingerprint = 'updated'
+        self.assertEqual(self.card()['evidence']['result'], 'outdated')
+
+    def test_dashboard_chart_bounds_and_unknowns(self):
+        old = dict(self.sample, time=self.lab.now - 86401)
+        checks = [self.sample] * 49 + [dict(self.sample, status='failed', verified=False),
+                                      dict(self.sample, status='unverifiable', verified=False), old]
+        self.store.write(self.key, dict(checks=checks), True)
+        item = self.card()
+        self.assertEqual(len(item['samples']), 48)
+        self.assertEqual([s['passed'] for s in item['samples'][-3:]], [1, 0, None])
+        self.assertTrue(item['stale'])
+        self.assertEqual(item['status'], 'unverifiable')
+
+    def test_dashboard_no_automation_after_critical_record_or_pause(self):
+        self.lab.rows[self.key]['paused'] = True
+        self.assertFalse(self.card()['can_rotate'])
+        self.assertIsNone(self.card()['next_run'])
+        self.lab.rows[self.key]['paused'] = False
+        self.store.write('journal-' + self.key, dict(incomplete=True))
+        self.assertFalse(self.card()['can_check'])
+        self.assertFalse(self.card()['can_rotate'])
+        self.assertEqual(self.card()['status'], 'manual')

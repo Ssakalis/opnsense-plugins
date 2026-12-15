@@ -31,7 +31,7 @@ if command -v node >/dev/null && node -e "require.resolve('jsdom')" 2>/dev/null;
         php tests/test_ui_native.php --html > "$fixture"
         export MV_PAGE_FIXTURE="$fixture"
     fi
-    node --test tests/ui.test.cjs
+    node --test tests/*.test.cjs
 else
     echo 'Skipped DOM tests. See docs/GUI.md for jsdom setup.'
 fi

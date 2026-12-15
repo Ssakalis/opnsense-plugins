@@ -1,0 +1,125 @@
+# Signed OPNsense package feeds
+
+**Status** · Bereit für ein isoliertes Labor. Es gibt keinen voreingestellten Paketserver oder Vertrauensschlüssel. `development` und `stable` sind getrennte Kanäle. Die Signatur, die Veröffentlichung und die Einrichtung am Client erfordern jeweils einen bewussten Schritt. Eine native Abnahme auf FreeBSD steht aus.
+
+The [release tool](release.py) builds **os-mullvad-rotator** from a committed Git snapshot. Its initial allowlist contains that package only. Extend the package policy and tests before adding a second plugin. Target systems use OPNsense CE 26.7, FreeBSD 15 amd64 and native pkg. The commands below run on separate machines. Use reviewed code, dedicated accounts, Python 3.13, OpenSSL and physical absolute paths. All addresses below are examples.
+
+| Stage | Authority | Result |
+| --- | --- | --- |
+| Build | Disposable OPNsense VM, root, no signing keys or origin access | One package and an unsigned manifest |
+| Sign | Isolated FreeBSD signer, unprivileged user with a channel-specific private key | Native RSA-signed pkg catalogues and a detached SHA-256/RSA release signature |
+| Promote | Separate FreeBSD HTTPS origin, unprivileged owner of its document directory with a pinned public key | Verified immutable snapshot and an atomic change of channel pointer |
+| Enable | Test appliance administrator with an independently authenticated SHA-256 public key fingerprint | One native pkg repository and a local public key |
+
+[Automation and host setup](../ci/README.md) connects these stages to GitHub Actions. The manual procedure below also works without GitHub. Building, signing and testing locally leave public feeds unchanged. **Only the promote command moves a live channel.** No release key, usable package URL or credentials are bundled here.
+
+## 1. Prepare trust and channels
+
+Use independent signing accounts and keys for each channel. Keep the private key in a dedicated, access-controlled signing host or an offline VM. Do not copy the private key into Git, CI artifacts, Actions secrets, a builder or a web directory. The native pkg signer needs a noninteractive key. Use encrypted storage, network isolation, owner-only permissions and an offline encrypted backup. Keep a trusted operator copy of the public PEM and distribute its SHA-256 independently of the feed.
+
+Run once in a **new empty directory** owned by the signing user. Generate keys only when establishing a real private lab or publication process.
+
+```sh
+umask 077
+mkdir /secure/signer/development || exit 1
+cd /secure/signer/development || exit 1
+openssl genrsa -out private.pem 4096
+openssl rsa -in private.pem -pubout -out public.pem
+chmod 0400 private.pem
+sha256 -q public.pem
+```
+
+The fingerprint is the lowercase 64-digit SHA-256 of the exact public PEM file including its final newline. The public key must use the canonical OpenSSL RSA public PEM format and at least 3072 bits. For stable releases repeat the process in a separate account and directory. Install an audited read-only copy of `release.py` at `/opt/opnsense-plugins/distribution/release.py` on both signer and origin. Prevent the automation account from replacing this script or its parent directories.
+
+| Channel | Package version example | Intended use |
+| --- | --- | --- |
+| development | `0.3.0.a1780000000` | Lab builds. The suffix uses the source commit's Unix timestamp. |
+| stable | `0.3.0` | Reviewed, separately built and signed release from an approved commit after appliance acceptance. |
+
+Both channels use the same package name. Verify the ordering with `pkg version -t 0.3.0.a1780000000 0.3.0`. Expect `<`. A development build of the next release needs a higher base version than the last stable package. Bump the plugin version for every stable release. A channel never accepts an older or changed equal-version snapshot. Repeat promotion of the identical signed snapshot is idempotent.
+
+## 2. Build from a reviewed commit
+
+On a disposable OPNsense 26.7 builder with Git, pkg, PHP 8.5 and Python 3.13, start at the clean root of this collection. The framework must be a Git checkout at the pinned revision. Run the tests and [lab procedure](../security/mullvad-rotator/docs/Lab.md) before considering a candidate for stable publication.
+
+```sh
+set -eu
+git clone --branch stable/26.7 --single-branch https://github.com/opnsense/plugins.git /usr/plugins
+git -C /usr/plugins checkout --detach 79dbe8caaa0445850861a360923566638a10ec7f
+export PLUGINSDIR=/usr/plugins
+git rev-parse HEAD
+python3 -I -B distribution/release.py build --channel development --output /tmp/unsigned
+pkg info -l -F /tmp/unsigned/*.pkg
+sha256 -q /tmp/unsigned/release.json
+```
+
+The tool archives the committed plugin and framework from Git, uses native make and pins the package annotations to the exact source commit and tree. The output directory must be new. Inspect the package contents, install scripts, version, architecture and manifest before approval. A build digest binds the approved files to the signer request. A compromised builder could submit malicious contents and a matching digest. Use trusted disposable builders and review the artifact independently. Supply the approved digest and source commit over a trusted path separate from the artifact upload.
+
+## 3. Sign and verify
+
+Transfer only the unsigned artifact directory to the signer. Set `COMMIT` and `DIGEST` from the independent approval record. Set the key paths on the host. A blocked or failed check must leave the live feed unchanged.
+
+```sh
+set -eu
+export REPO_SIGNING_KEY=/secure/signer/development/private.pem
+export REPO_PUBLIC_KEY=/secure/signer/development/public.pem
+tool=/opt/opnsense-plugins/distribution/release.py
+python3 -I -B "$tool" sign --channel development --input /tmp/unsigned \
+  --commit "$COMMIT" --digest "$DIGEST" --output /tmp/signed
+python3 -I -B "$tool" verify --channel development --input /tmp/signed --commit "$COMMIT"
+```
+
+The signer validates the build digest, exact filenames and SHA-256 hashes, package ABI, origin, version and OPNsense annotations. It runs `pkg repo` with the private RSA key. The detached signature on the canonical `release.json` binds channel, source, package and all catalogue files. Native pkg clients authenticate catalogue signatures with their pinned key and check the package hash from the catalogue. The separate release signature protects the stage-to-stage transfer. Both signer and origin use fresh local pkg databases to authenticate and query the generated catalogue over `file://`. They install nothing.
+
+## 4. Promote to a private HTTPS server
+
+Provision an empty dedicated `/srv/opnsense` owned by the origin account with read access for the HTTPS server. The web server may follow the two channel symlinks within this directory. Disable directory listing, writes, script execution and access to dot paths. Use a valid TLS chain trusted by the appliance, restrict access to the lab and avoid long-lived caching of catalogue metadata. The origin must support local filesystem locks, directory synchronization, symlinks and atomic rename. Provide an independently authenticated public key on the origin. Transfer **every** flat file from the signed directory, preserving the bytes and filenames.
+
+```sh
+set -eu
+export REPO_PUBLIC_KEY=/secure/pins/development.pem
+tool=/opt/opnsense-plugins/distribution/release.py
+python3 -I -B "$tool" verify --channel development --input /tmp/signed --commit "$COMMIT"
+python3 -I -B "$tool" promote --channel development --input /tmp/signed \
+  --commit "$COMMIT" --root /srv/opnsense
+readlink /srv/opnsense/26.7/amd64/development
+```
+
+Serve the directory under a base such as `https://packages.example.org/opnsense`. The two client paths end in `/26.7/amd64/development` or `/26.7/amd64/stable`. A detached, signed snapshot is validated in private staging on the target filesystem. An exclusive origin lock serializes publishers. A final symlink rename exposes the complete new feed. Old immutable snapshots remain alongside the pointer for investigation and recovery. Archive or remove unreferenced snapshots during maintenance after checking both live symlink targets. Clients with stale metadata should refresh with `pkg update -f -r SsakalisPlugins` before retrying.
+
+## 5. Register, install and update in OPNsense
+
+On the isolated appliance, place the reviewed tool and independently authenticated public PEM outside the web root. Set `PIN` to the approved fingerprint. Use one channel at a time. Avoid installing multiple repo definitions for the same plugin. Confirm an independent management route and back up the appliance first.
+
+```sh
+set -eu
+python3 -I -B /root/release.py enable --channel development \
+  --url https://packages.example.org/opnsense \
+  --public-key /root/development.pem --fingerprint "$PIN"
+pkg update -f -r SsakalisPlugins
+pkg rquery -U -r SsakalisPlugins '%n %v %q %o'
+pkg install -n -r SsakalisPlugins os-mullvad-rotator
+```
+
+Expect exactly one `os-mullvad-rotator`, the chosen version, `FreeBSD:15:amd64` and `opnsense/os-mullvad-rotator`. The helper checks HTTPS, the pin, the native signature, channel version form and package identity before atomically writing `/usr/local/etc/pkg/repos/SsakalisPlugins.conf`. It stores the public key in `/usr/local/etc/pkg/keys/`. It leaves other repositories unchanged. Repeating enable with the same inputs is safe. An existing foreign configuration blocks activation.
+
+In **System → Firmware → Status**, use **Check for updates**. In **System → Firmware → Plugins**, find `os-mullvad-rotator` and install the verified version. Check community or development plugin filters if hidden. The equivalent interactive command is `pkg install -r SsakalisPlugins os-mullvad-rotator`. Confirm the origin with `pkg query '%n %v %R' os-mullvad-rotator`. Follow the [plugin guide](../security/mullvad-rotator/README.en.md) to commission a profile. No profile is activated by repository registration.
+
+For upgrades, pause automation, finish jobs and resolve any journal first. Run **Check for updates**, inspect the transaction, then apply the firmware update in a maintenance window. For a CLI preview run `pkg upgrade -n -r SsakalisPlugins os-mullvad-rotator`. Check the installed version, firmware job log, model migration, active peer, control tunnel, routing and client tests afterwards.
+
+**Optional automatic updates** are provided by the native scheduler. Under **System → Settings → Cron**, add **Firmware update check** to check only or **Automatic firmware update** for unattended application. Leave parameters empty and select a maintenance window. This OPNsense job covers the entire eligible system, can restart services and may reboot. It does not pause plugin profiles for you. Use the manual review path where these effects or unattended upgrades are unacceptable. The repository helper creates no cron job. See the [26.7 firmware actions](https://github.com/opnsense/core/blob/532c909592b6baa3dc690ca6c2f8fcdbdf91862b/src/opnsense/service/conf/actions.d/actions_firmware.conf), [package discovery](https://github.com/opnsense/core/blob/532c909592b6baa3dc690ca6c2f8fcdbdf91862b/src/opnsense/scripts/firmware/query.sh) and [maintenance script](https://github.com/opnsense/core/blob/532c909592b6baa3dc690ca6c2f8fcdbdf91862b/src/etc/rc.firmware.subr).
+
+## 6. Switch, rotate, recover and remove
+
+- **Switch channel** by rerunning enable with the new channel, key and fingerprint, then refreshing the pkg catalogue. Inspect the upgrade plan. If the desired channel has an older version, wait for a newer build or plan an explicit lab migration. Switching does not downgrade an installed package.
+- **Rotate keys** in a maintenance window. Distribute the replacement pin out of band. On the origin only, set `REPO_PREVIOUS_PUBLIC_KEY` to the authenticated old public key and `REPO_PUBLIC_KEY` to the new one. Promote a higher version signed with the replacement key. Unset the previous pin and rerun enable on clients with the new public key. Older pins reject the new feed until updated.
+- **Suspected key compromise** requires disabling the feed on clients immediately, suspending publishing, isolating the origin and investigating installed packages from trusted media. Treat a compromised signer as a security incident. Replace trust through an independent path. Offline backups and independent inventory are essential.
+- **Failed release** should be replaced by a corrected, higher version from a reviewed source. If a rollback is required, restore an independently verified appliance snapshot. A successful repository switch does not undo package hooks, migrations or changes already applied by clients. Signed catalogues alone do not rule out replay by an attacker controlling the origin.
+- **Disable** with `python3 -I -B /root/release.py disable`. This removes the managed configuration and public key. Installed packages stay in place. Remove a previously configured global automatic firmware job separately only if it is no longer desired. Disable this feed before an OPNsense ABI change and recheck compatibility before enabling again.
+- **Uninstall the plugin** only after pausing profiles and returning management to OPNsense, following [operations and recovery](../security/mullvad-rotator/docs/Operations.md). Use **System → Firmware → Plugins** or review `pkg delete -n os-mullvad-rotator` before interactive removal. Verify that unrelated interfaces and package sources remain intact.
+
+## Test the trust chain
+
+From the repository root, run `python3 -B -m unittest discover -s distribution/tests -v`. The optional native pkg test uses `/usr/local/sbin/pkg` or an explicit trusted `PKG_TEST_BINARY`. It creates a synthetic package for the local host ABI, signs and verifies a temporary feed, imports it using an isolated database, promotes it in a temporary directory, then checks failures. Keys are temporary. Tests do not install packages or contact any remote feed. Running against pkg compiled on Linux checks the package protocol only.
+
+Before publishing, repeat the full workflow on an isolated native builder, signer, HTTPS origin and CE VM. Confirm the unsigned artifact is rejected, a wrong pin leaves the old client configuration unchanged, damaged catalogues fail native verification, a stale promotion leaves the previous pointer intact, and a higher version appears in firmware. Exercise one manual upgrade and one scheduled firmware cycle, reboot, a controlled key change, channel switching, disable and removal. Record exact versions and logs. A completed native appliance run is still pending.
