@@ -1,0 +1,82 @@
+name: Download Mullvad Rotator
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/manual-package.yml
+      - ci/build-manual.sh
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build-pkg]'))
+    name: Unsigned lab package · CE 26.7 amd64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: opnsense/plugins
+          ref: 79dbe8caaa0445850861a360923566638a10ec7f
+          path: _framework
+          persist-credentials: false
+          sparse-checkout: |
+            Mk
+            Scripts
+            Keywords
+            Templates
+      - name: Export only committed inputs
+        run: |
+          set -eu
+          git -c tar.umask=0022 archive HEAD:security/mullvad-rotator Makefile pkg-descr '+*' src > plugin.tar
+          git -C _framework -c tar.umask=0022 archive HEAD Mk Scripts Keywords Templates > framework.tar
+          git rev-parse HEAD > source.commit
+          git rev-parse 'HEAD^{tree}' > source.tree
+      - name: Boot a disposable FreeBSD guest
+        uses: cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360 # v1.8.0
+        with:
+          operating_system: freebsd
+          version: '15.1'
+          architecture: x86-64
+      - name: Build and inspect with FreeBSD make and pkg
+        shell: cpa.sh {0}
+        run: sudo -n /bin/sh ci/build-manual.sh
+      - name: Verify the transfer from FreeBSD
+        id: verify
+        run: |
+          set -eu
+          set -- out/os-mullvad-rotator-*.pkg
+          test "$#" -eq 1 && test -f "$1" && test ! -L "$1" || exit 1
+          digest=$(sha256sum "$1" | cut -d' ' -f1)
+          test "$digest" = "$(cat out/SHA256)"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "package=$1" >> "$GITHUB_OUTPUT"
+      - name: Upload a single .pkg for seven days
+        id: package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.verify.outputs.package }}
+          archive: false
+          retention-days: 7
+          if-no-files-found: error
+      - name: Check GitHub digest and show download
+        env:
+          FILE: ${{ steps.verify.outputs.package }}
+          SHA256: ${{ steps.verify.outputs.digest }}
+          UPLOADED: ${{ steps.package.outputs.artifact-digest }}
+          URL: ${{ steps.package.outputs.artifact-url }}
+        run: |
+          set -eu
+          test "$SHA256" = "${UPLOADED#sha256:}"
+          {
+            printf '### [%s](%s)\n\n' "${FILE##*/}" "$URL"
+            printf 'Unsigned lab package for OPNsense CE 26.7 amd64. Sign in to download within seven days.\n\n'
+            printf 'SHA-256 `%s`\n\nSource `%s`\n' "$SHA256" "$GITHUB_SHA"
+          } | tee -a "$GITHUB_STEP_SUMMARY"

@@ -20,6 +20,8 @@ Alle Ergänzungen sind freiwillig. Die [Paketkanäle](distribution/README.md) un
 
 ### Mullvad Rotator ausprobieren
 
+Für eine isolierte **OPNsense CE 26.7 auf amd64** kannst du das unsignierte Laborpaket direkt bei [GitHub Actions](https://github.com/Ssakalis/opnsense-plugins/actions/workflows/manual-package.yml) herunterladen. Melde dich auf GitHub an, öffne einen erfolgreichen Lauf und klicke auf die `.pkg`-Datei. Der Download bleibt sieben Tage verfügbar. [Prüfsumme und manuelle Installation](ci/README.md#manual-download) benötigen keine zusätzliche Paketquelle.
+
 Neue Profile verwenden einen Server. Für getrennte Entry- und Exit-Server im Menü **VPN → Mullvad Rotator → Profile** die Option **Multihop** einschalten. Profile aus 0.1.0 behalten Multihop. Eine Änderung wird erst nach Vorschau und erfolgreicher Aktivierung wirksam.
 
 Die Auswahl eines Quellalias routet keine Geräte. Firewall-Regeln, NAT, DNS und Gateways werden in OPNsense eingerichtet. Vor dem Einsatz sind die native Installation und der Ausfalltest mit echten Clients noch im isolierten Labor zu prüfen.
@@ -41,6 +43,8 @@ New profiles use a single server. Enable **VPN → Mullvad Rotator → Profiles 
 The [widget](security/mullvad-rotator/docs/Widget.md) reports observed samples, with separate evidence for client failure tests. [Notifications](security/mullvad-rotator/docs/Notifications.md) are disabled by default. [Mullvad helpers](security/mullvad-rotator/docs/Mullvad.md) work locally. The [signed package repositories](distribution/README.md), [workflow setup](ci/README.md) and [CE compatibility checks](ci/Compatibility.md) are available for private lab use. Build the documentation offline with `python3 site/build.py site-build`. Publication requires operator setup.
 
 ### Get the source and run offline checks
+
+For an isolated **OPNsense CE 26.7 amd64** lab, sign in to [GitHub Actions](https://github.com/Ssakalis/opnsense-plugins/actions/workflows/manual-package.yml) and open a successful run. Its unsigned `.pkg` download expires after seven days. [Verify and install the package](ci/README.md#manual-download) without adding a package repository.
 
 If you have the source archive, extract it, open `security/mullvad-rotator` and run `sh tools/check.sh`. A clone follows the public default branch, which may have an earlier version. Check `PLUGIN_VERSION` in the Makefile before building.
 

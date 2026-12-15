@@ -21,10 +21,35 @@ Set `PKG_TEST_BINARY` to an absolute, trusted FreeBSD pkg executable to include 
 | Workflow | Trigger | Result |
 | --- | --- | --- |
 | Plugin checks | Push, pull request, Tuesday 04:36 UTC or manual | Latest stable CE source comparison, two pinned offline suites, local documentation build. Only manual runs with the export checkbox selected upload a documentation artifact. |
+| Download Mullvad Rotator | Manual on main, or a main push changing this workflow or its build script with `[build-pkg]` in the head commit message | Single unsigned lab package in GitHub Actions for seven days |
 | Native packages | Manual on main, or relevant main pushes when enabled | Build on OPNsense, optionally sign and promote a single channel |
 | Publish documentation | Manual, main only, explicit publish checkbox and Pages switch | Static GitHub Pages site |
 
 The workflow files live in `.github/workflows/`. Third-party actions use full commit IDs. The untrusted PR path has read-only repository access. It receives no deployment credentials. The latest upstream source is only inspected as data. A mismatch stops the release. Review its impact before updating any reference. The PHP fixtures run only with the two reviewed sources.
+
+### Manual download
+
+Open [Download Mullvad Rotator](https://github.com/Ssakalis/opnsense-plugins/actions/workflows/manual-package.yml) while signed in. Choose a successful run and compare its commit with the matching **Plugin checks** results. Click the package link in the job summary. The artifact is a single `.pkg` and expires after seven days. Maintainers can choose **Run workflow → main** to build a fresh copy. Anyone signed in to GitHub can download public repository artifacts. Downloaded copies can outlive the retention period.
+
+The workflow uses a disposable FreeBSD 15.1 amd64 guest with native `make`, `pkg` and the pinned OPNsense 26.7 plugins framework. It compares all packaged source files, checks metadata and hook syntax, and compares SHA-256 across the guest, runner and upload. It has read-only repository access, uses no signing keys or deployment hosts, and leaves package feeds and Pages untouched. A successful build establishes package integrity. Installation, routing and failover still require [appliance tests](../security/mullvad-rotator/docs/Lab.md).
+
+Take a snapshot and an encrypted backup of an isolated CE test machine with independent console access. Transfer the downloaded file to `/tmp` using SCP or SFTP. In the OPNsense root shell, check the following for 0.3.0.
+
+```sh
+opnsense-version -a
+uname -m
+sha256 -q /tmp/os-mullvad-rotator-0.3.0.pkg
+pkg info -l -F /tmp/os-mullvad-rotator-0.3.0.pkg
+```
+
+Proceed only for CE `26.7`, `amd64`, the exact digest in the successful run summary and a trusted source. A checksum cannot authenticate an unsigned package. Use a clean test installation. For upgrades follow the [lifecycle procedure](../security/mullvad-rotator/docs/Build.md).
+
+```sh
+pkg add /tmp/os-mullvad-rotator-0.3.0.pkg
+pkg info os-mullvad-rotator
+```
+
+Reload the GUI and open **VPN → Mullvad Rotator**. On a clean install automation stays off. Verify selective routing and protection on test clients before activation.
 
 ### Provision each channel in isolation
 
