@@ -1,0 +1,141 @@
+# VPN → Mullvad Rotator
+
+Diese Anleitung verwendet die Feldnamen der Plugin-Oberfläche. Menü und Seite sind unter
+`/ui/mullvadrotator/index` erreichbar. Der Assistent setzt eine bestehende funktionierende
+Mullvad-Konfiguration und ein isoliertes Testnetz voraus. Die Auswahl von Tunnel, Clients
+und Uplinks **richtet keine Routen und keine Firewall-Regeln ein**.
+
+## Vor dem ersten Entwurf
+
+* Unabhängigen Administrationszugang und eine verschlüsselte Sicherung bereithalten.
+* Für die Weboberfläche das Recht **Status and diagnostics** vergeben. **Configuration and activation**
+  erlaubt Entwürfe, Aktivierung und Verwaltung der Nachweise. **Operate** erlaubt aktive Messungen,
+  Katalogabruf, Prüfung und manuellen Wechsel. Eine abgewiesene Aktion ändert keine Berechtigung.
+* Einen bereits funktionierenden Peer mit IP als Endpoint verwenden. Bei einer Einzelverbindung
+  muss der Port 51820 zum verifizierten Relay gehören. Bei Multihop gehört die IP zum Entry,
+  der Port und öffentliche Schlüssel zum Exit. Nie einen unbekannten Peer versuchsweise aktivieren.
+* In WireGuard **Disable Routes** für die verwaltete Instanz prüfen. Die WG-Schnittstelle
+  zuweisen und ein eigenes Gateway pro genutzter Tunnelfamilie vorbereiten. Systemweite Gateways beibehalten.
+* Unter **Firewall → Aliases** die tatsächlichen Quellen und lokalen Ziele als getrennte Aliase anlegen.
+  Die Zuordnung von IPv6-Adressen separat absichern. Bei dynamischen Privacy-Adressen ein
+  dediziertes geschütztes VLAN in Betracht ziehen.
+
+## Beispiel für die Eingabefelder
+
+Unter **Profile → Neues Profil** die Einstellungen auswählen. Die Beispielnamen sind frei wählbar.
+Die Auswahllisten zeigen aktuelle native Objekte. Mehrere Einträge per Strg bzw. Cmd und Klick,
+zusammenhängende Bereiche mit Umschalt auswählen. Die Eingaben bleiben beim Wechsel der Reiter erhalten.
+
+| Feld | Beispiel | Worauf achten |
+| --- | --- | --- |
+| Profilname | Privat | Lokale Bezeichnung |
+| Multihop | aus | Standard für neue Profile. Ausgeschaltet wird ein Server mit UDP 51820 gewählt. Eingeschaltet verwendet das Profil getrennte Entry- und Exit-Server. |
+| WireGuard-Instanz | Mullvad Privat · wg7 · Instanz 7 | Die tatsächliche UUID wird über dem Formular angezeigt. |
+| Peer | Mullvad Router | Nur zugeordnete Peers. Beim Instanzwechsel neu wählen. |
+| Zugewiesenes Interface | MVWG · opt7 (wg7) | Keine andere WireGuard-Instanz wählen. |
+| Äußerer Transport | IPv4 | Unabhängig von der internen IPv6-Richtlinie. |
+| Uplink zum Server | WAN | Die Route zum einzelnen Server bzw. Entry muss über diesen Uplink führen. |
+| Alle direkten Internet-Uplinks | WAN und WAN2 | Auch mögliche Failover-Wege berücksichtigen. |
+| Quell-LANs und VLANs | LAN | Nur dort betretene Client-Netze. |
+| Quellalias | MULLVAD_CLIENTS | A und B, ohne Kontrollgerät C und Admin-Gerät. |
+| Lokale Zielausnahmen | LOCAL_DEST | Tatsächliche lokale Präfixe beider Familien. Vorhandene Segmentierung erhalten. |
+| IPv4-Gateway | MVWG_GW | Direkt am zugewiesenen WG-Interface. |
+| IPv6-Richtlinie | Externes IPv6 sperren | Sperre zusätzlich in der nativen Firewall einrichten. |
+| IPv6-Quellalias | MULLVAD_CLIENTS6 | Erforderlich, wenn der Quellalias nicht sämtliche IPv6-Adressen abdeckt. |
+| IPv6-Gateway | leer bei Sperre | Für Tunneln ein dediziertes WG-Gateway auswählen. |
+
+**Entwurf speichern** speichert alle Reiter gemeinsam. Auf die hervorgehobene Meldung am jeweiligen
+Feld achten. Nach parallelen Änderungen zuerst **Neu laden** und danach den aktuellen Stand prüfen.
+Ein neues Profil bleibt inaktiv. Änderungen an einem aktiven Profil lassen die vorherige Regelversion
+bis zur erfolgreichen Übernahme wirksam. Das gilt auch für den Schalter **Multihop**.
+Gespeicherte Profile aus Version 0.1.0 ohne Schalterwert behalten Multihop.
+
+## Von der Serverliste zum ersten Wechsel
+
+1. **Server und Länder → Von Mullvad abrufen** aktualisiert den gemeinsamen Katalog.
+   Bei der Ersteinrichtung ohne Katalog erscheint keine fiktive Serverliste.
+   Bei Single-Hop die Filter für **Server** wählen. Bei Multihop **Entry** und **Exit** getrennt
+   konfigurieren. **Nur ausgewählte** mit leerer Liste erlaubt kein Land.
+   **Alle außer** mit leerer Liste sperrt kein Land. Profilweite Ausschlüsse heißen **Profilweit sperren** bzw. **Beide sperren**.
+   Die Presets zeigen die konkrete Ländermenge zur Bestätigung. Sie ersetzen die Auswahl und
+   ändern den Modus nicht. Fehlende Einträge bleiben bis zur bewussten Änderung erhalten.
+2. **Rotation** zeigt die Zeitzone aus OPNsense. Beispielsweise um 03:45 den Katalog aktualisieren
+   und um 04:00 die Rotation freigeben. Alle gewünschten Wochentage wählen. Die Latenz ist eine
+   Präferenz. Ländertrennung, Betreibertrennung und Rollentausch sind nur bei Multihop relevant.
+   Für zwei deutsche Relays die Ländertrennung deaktivieren, falls das gewünscht ist.
+   **Watchdog** separat aktivieren und mindestens zwei Prüfziele wählen. Erneut speichern.
+3. **Routing und Kill Switch** liefert aus dem gespeicherten Entwurf das Regelwerk mit konkretem
+   Tag, Interfaces und Gateways. Schutzregeln einschließlich Routerproben zuerst nativ einrichten.
+   Unter **A** das Beobachtungsfenster starten, Befunde klären und offene Punkte wirklich prüfen.
+   Unter **Lokale manuelle Nachweise** das Szenario **Manuelle Konfigurationsprüfung** für IPv4
+   und IPv6 jeweils separat dokumentieren. Eine manuelle Bestätigung ersetzt weder tatsächliche
+   Pfadnachweise noch die Ausfalltests. In einem getrennten Labor die Schritte **B** und **C**
+   mit frischen Verbindungen prüfen. Auf Gefahr einer Offenlegung der WAN-IP achten.
+4. **Rotation → Vorschau** verändert keinen Peer. Für aktive ICMP-Proben separat
+   **Server aktiv über WAN messen** bzw. **Entries aktiv über WAN messen** bestätigen
+   und die Vorschau wiederholen.
+   Score, Messalter, geschätzte und gemessene Anteile unterscheiden. Die Spalte **Tunnel**
+   zeigt Werte aus dem Tunnel. Die Rangfolge kann sich durch neue Proben und Zufall ändern.
+   Bedingungen und Gewichtung stehen in [Selection.md](Selection.md).
+5. Bei aktivem Profil die Differenzen unter **Entwurf mit aktiven Einstellungen vergleichen** lesen.
+   Wenn alle Voraussetzungen erfüllt sind, **Regeln mit sofortigem Wechsel anwenden** ausdrücklich
+   bestätigen. Die öffentliche IP kann sich ändern und aktive Verbindungen können abbrechen.
+   Den Auftrag anhand von ID und Fortschritt verfolgen. Nach einem Timeout erst Verlauf,
+   Laufzeit und Peer prüfen. Den Wechsel nicht blind erneut auslösen.
+6. In **Übersicht** Zeitpunkt des Schnappschusses beachten. Konfigurierten Server bzw. Entry und Exit,
+   geladenen Endpoint und Zeitpunkt der letzten externen Bestätigung getrennt prüfen.
+   Bei Single-Hop soll der Dienst denselben Server bestätigen.
+   **Neu laden** aktualisiert den Stand. **Watchdog → Nur prüfen** erzeugt Testverkehr ohne
+   Reparatur. Die Client-Prüfungen nach dem ersten Wechsel wiederholen.
+
+## Betrieb und Rückgabe
+
+**Profile → Pausieren** stoppt die Automatik. **Wiederaufnehmen** nutzt die aktivierte Version.
+Unter **Rotation → Aktive Regeln** nutzt **Jetzt rotieren** die aktive Richtlinie. Die manuelle
+Auswahl setzt einen aktiven, laufenden Stand ohne abweichenden Entwurf voraus. Im Single-Hop
+einen Server auswählen und **Auf diesen Server wechseln** bestätigen. Im Multihop Entry und
+Exit auswählen und **Auf dieses Paar wechseln** bestätigen. Die Filter und Sperren bleiben
+verbindlich. **Letzten funktionierenden Server wiederherstellen** bzw.
+**Letztes funktionierendes Paar wiederherstellen** erfordert eine weiterhin zulässige
+Verbindung im selben Modus mit passender äußerer IP-Familie.
+
+**Verlauf und Diagnose** ist nach dem oben gewählten Profil gefiltert. Der JSON-Download
+enthält nur die sichtbaren Verlaufsfelder. **Verlauf löschen** entfernt auch die manuellen
+Nachweise. Vor der nächsten Änderung erneut prüfen. Eine Löschung entfernt keine nativen
+OPNsense-Konfigurationssicherungen.
+
+Vor dem Entfernen **Aktuelle Verbindung zurückgeben** oder bei ausdrücklich gewünschtem Rückwechsel
+**Mit Baseline zurückgeben** wählen. Nur bei erfolgreicher Verifikation **Profil entfernen**.
+Bei kritischem Status die native Zuordnung und den Verlauf prüfen, Schutzregeln beibehalten
+und keine fremden Peer-Änderungen überschreiben.
+
+## UI tests
+
+Run from the plugin directory. The optional DOM test dependency is outside the package.
+Only the initial package download needs a registry connection.
+
+```sh
+npm install --prefix /tmp/mv-js --ignore-scripts --no-audit --no-fund jsdom@26.1.0
+NODE_PATH=/tmp/mv-js/node_modules node --test tests/ui.test.cjs
+for f in src/opnsense/www/js/mullvadrotator/*.js; do node --check "$f"; done
+```
+
+The tests load the shipped scripts and the controls declared in the native XML form. Responses
+are synthetic. This checks both locales, text escaping, input handling, separate manual evidence,
+pagination, confirmation, job deduplication in the GUI and explicit measurement.
+
+For the native markup check, set `OPNSENSE_CORE` to an extracted CE source checkout, as in
+[Adapter.md](Adapter.md). Install PHP CLI with Phalcon, SimpleXML and gettext. This loads
+the real CE base controller and its form partials, renders the plugin's Volt view with a
+local translator stub and temporary cache, and runs the same tests against that markup.
+
+```sh
+export OPNSENSE_CORE=/path/to/opnsense-core
+php tests/test_ui_native.php --html > /tmp/mv-js/gui.html
+MV_PAGE_FIXTURE=/tmp/mv-js/gui.html NODE_PATH=/tmp/mv-js/node_modules node --test tests/ui.test.cjs
+```
+
+The native form rendered on both documented CE source revisions in the Linux test environment
+with PHP 8.4.28 and Phalcon 5.24.1. The updated suite includes twelve DOM tests.
+See [the test report](Tests.md) for the runs on each revision. Native theme interaction, session ACLs and CSRF enforcement
+still require the OPNsense VM. Verify all three roles, including denied paths, before deployment.

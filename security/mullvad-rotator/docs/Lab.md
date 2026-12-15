@@ -1,0 +1,151 @@
+# Abnahme im isolierten Labor
+
+**Offener Testplan.** Ergebnisse auf einer echten Firewall, ein funktionierendes Kill-Switch-Verhalten und eine ausbleibende WAN-Offenlegung sind hier nicht nachgewiesen. Die Linux-Tests prüfen die Logik mit synthetischen Regeln sowie lokale HTTPS-Aufrufe auf Loopback. Das Labor erfordert unabhängigen Konsolenzugang, VM-Snapshot, Zeit für Rücknahme, ein vorhandenes eigenes Mullvad-Testabonnement und ausschließlich harmlose Testdaten. Ein Fehler kann WAN-Adressen offenlegen. Keine produktiven Tunnel, Benutzergeräte oder echten Anwendungsdaten einbeziehen.
+
+## Aufbau und Voraussetzungen
+
+1. Zwei voneinander getrennte Labor-Uplinks mit Gateway-Monitoring aufbauen. Die Firewall besitzt eine unabhängige Management-Schnittstelle. A, B und C ins gleiche Client-LAN, ein erlaubter lokaler HTTPS-Dienst in ein eigenes geroutetes VLAN. Zusätzlich einen ausdrücklich gesperrten lokalen Dienst vorsehen. Für IPv6 ein im Labor geroutetes Präfix verwenden. Die Dokumentationsnetze in den Beispielen können im öffentlichen Internet nicht geroutet werden.
+2. Zwei funktionierende WireGuard-Instanzen einrichten. Beispiel `wg7` ist der exklusive Mullvad-Testtunnel, `wg3` der unabhängige Kontrolltunnel mit einem regelmäßig abgefragten internen Dienst. C behält seinen bisherigen Ausgang. Keine Default-Route ändern. Vor der Installation den Referenzpfad von C und das Verhalten erlaubter wie gesperrter Dienste erfassen.
+3. [Build und Installation](Build.md) durchführen. Unter **VPN → Mullvad Rotator** einen Entwurf für den Testtunnel speichern, Übernahme zunächst auslassen. Watchdog und Rotation für die Fehlersimulation pausieren. Die [Regeln im Beispielnetz](Routing.md) zuerst in der nativen GUI umsetzen. Kontrollieren, dass kein voriger PF-State eine neue Regel übergeht. Im Assistenten ausdrücklich **A → Regeln lesen und 10-Minuten-Fenster starten** wählen. Das Fenster beobachtet manuell dokumentierte Tests und führt keine Umschaltung aus.
+4. Über **System → Gateways → Configuration** ein dediziertes, nur im Labor benutztes, im Normalzustand über den Tunnel erreichbares Monitorziel wählen. Nicht die DNS- oder Gegenprobenziele umleiten. Den Zeitpunkt von Gateway down anhand des Status und der tatsächlichen Neuberechnung abgrenzen. Erfolgt keine Neuberechnung oder bleibt der Monitor unklar, ist das Szenario nicht geprüft.
+
+## Zwei Betriebsarten ab 0.2.0
+
+Die gesamte Abnahme einschließlich der Ausfallmatrix getrennt für beide Betriebsarten durchführen. Dafür dieselbe isolierte VM jeweils aus dem gesicherten Ausgangszustand starten oder das Profil kontrolliert umstellen. Den Modus je Durchlauf mit dem Testergebnis festhalten. Keine zwei Profile gleichzeitig derselben Instanz zuordnen.
+
+| Prüfschritt | Single-Hop (`multihop=false`) | Multihop (`multihop=true`) |
+| --- | --- | --- |
+| Serverwahl | Nur ein zulässiges Relay aus den Entry-Filtern auswählen. Bei manueller Wahl nur `entry` senden. | Verschiedene zulässige Entry- und Exit-Relays wählen. |
+| Peer-Adresse | Eingangs-IP des gewählten Relays in der äußeren Familie `outer` | Eingangs-IP des Entry-Relays in der äußeren Familie `outer` |
+| UDP-Port | 51820 | `multihop_port` des Exits |
+| Öffentlicher Peer-Key | Public Key des gewählten Relays | Public Key des Exits |
+| Externe Prüfung | Dasselbe Relay ist auch der erwartete Exit. | Erwartet wird das Exit-Relay. Der Dienst bestätigt den Entry nicht. |
+| Planmäßige Rotation | Das einzige Relay muss wechseln. | Beide Relays müssen wechseln. |
+
+Bei Single-Hop müssen die Entry-Filter und die profilweite Ländersperre greifen. Gespeicherte Exit-Filter, Ländertrennung und Providertrennung dürfen die Auswahl nicht einschränken. Als Gegenprobe ein Land per Entry-Regel erlauben, in der Exit-Auswahl ausschließen und die Vorschau bei beiden Betriebsarten vergleichen. Dann das Land profilweit ausschließen. Weder Vorschau noch manuelle Wahl, Watchdog oder automatische Wiederverwendung dürfen daraus ein neues Relay auswählen. Interne Paare `(host, host)` stehen bei Single-Hop für genau eine Verbindung. Sie belegen keinen zweiten Hop.
+
+In einer separaten VM-Kopie den Umstieg von 0.1.0 auf 0.2.0 mit pausierter Automatik und vorhandenem Entwurf sowie aktivem Regelstand prüfen. Fehlt im alten Regelstand `multihop`, muss die bisherige Multihop-Bedeutung erhalten bleiben. Das Update allein darf weder den Tunnel wechseln noch Single-Hop aktivieren. Vor einem gewollten Moduswechsel Vorschau prüfen und explizit übernehmen. Bei gescheiterter Bestätigung die Rücknahme, den unveränderten aktiven Regelstand und den weiter sichtbaren Entwurf kontrollieren. Für einen leeren Multihop-Pool darf es keinen automatischen Wechsel auf Single-Hop geben.
+
+## A · Bestandsaufnahme und statische Prüfung
+
+Auf der OPNsense-VM als autorisierter Administrator. Gerätenamen und Tabellen müssen dem tatsächlich eingerichteten Labor entsprechen. Nur lokal ansehen. Keine Rohdaten exportieren.
+
+```sh
+opnsense-version -a
+freebsd-version -ku
+php -v
+python3 -V
+ifconfig -l
+route -n get -inet default
+route -n get -inet6 default
+route -n get -inet 1.1.1.1
+route -n get -inet6 2606:4700:4700::1111
+pfctl -si
+pfctl -t MULLVAD_CLIENTS -T show
+pfctl -t CLIENTS6 -T show
+pfctl -t MV_LOCAL -T show
+pfctl -vvsr | grep -E -A 1 'MULLVAD_CLIENTS|CLIENTS6|MV_NO_WAN_|route-to \(wg7 '
+pfctl -vvsn | grep -E -A 1 'wg7|MULLVAD_CLIENTS|CLIENTS6'
+wg show wg7 endpoints
+wg show wg7 latest-handshakes
+wg show wg7 transfer
+wg show wg3 endpoints
+wg show wg3 latest-handshakes
+wg show wg3 transfer
+```
+
+Die `wg`-Abfragen enthalten Peer-Public-Keys. Keine vollständigen Dumps, privaten Schlüssel oder Firewall-Konfigurationen in Protokolle schreiben. Ein alter Handshake ohne aktiven Test belegt keinen Ausfall. Den Kontrolltunnel über eine eigene, unkritische Verbindung aktiv halten und die für diese Verbindung erwarteten Zählerzuwächse bestätigen.
+
+Die gleiche statische Prüfung wie im Assistenten lässt sich in der VM ausführen. Den tatsächlichen Profilbezeichner einsetzen. Dieser Aufruf gibt nur Befunde, Status und Regel-IDs aus.
+
+```sh
+cd /usr/local/opnsense/scripts/MullvadRotator
+python3 -B - 1c51fc8b-0fba-4631-922c-928951797e9c <<'PY'
+import json, subprocess, sys
+import routing
+def call(script, request):
+    reply = subprocess.run(['/usr/local/bin/php', script], text=True,
+                           input=json.dumps(request), capture_output=True,
+                           timeout=30, check=True)
+    data = json.loads(reply.stdout)
+    assert data.get('ok'), 'native inventory unavailable'
+    return data
+profiles = call('profiles.php', {'op':'list'})['profiles']
+row, = [r for r in profiles if r['id'] == sys.argv[1]]
+audit = routing.audit(row['draft'], call('adapter.php', {'op':'inventory'}))
+print('errors', audit['errors'], 'router guard', audit['probe_safe'])
+for item in audit['findings']:
+    print(item['status'], item['id'], item['code'])
+PY
+```
+
+Soll im Normalzustand sind aktives PF, korrekte Aliasinhalte ohne C, nachvollziehbare IN- und OUT-Regeln sowie nutzbares WG-NAT. Die Ausgabe `router guard True` belegt nur den geprüften WAN-Schutz für Routerproben. Nicht prüfbare Kriterien jedes Mal manuell nachvollziehen. In einer getrennten Kopie bei **abgezogenen Testclients** die zweite WAN-Sperre entfernen und die Prüfung wiederholen. Die Aktivierung muss durch den Fehler gesperrt sein. Sperre sofort wiederherstellen und die Kopie verwerfen. Weitere Negativfälle sind ein umgekehrtes Ziel, ein falscher Tag, ein breiterer vorheriger Quick-Pass, unvollständiges IPv6 und ein zu früh greifendes WAN-NAT.
+
+## B · Frische Verbindungen auf jedem Client
+
+Alle Befehle separat pro Gerät in jeder Phase starten. Kein Proxy, keine lokale curl-Konfigurationsdatei, neue Prozesse, TLS-Zertifikatsprüfung und kurze Fristen. Die ersten beiden Aufrufe testen Verbindung und Namensauflösung über Mullvads Verbindungsprüfung. Die nächsten beiden verwenden Cloudflares feste IPv4- und IPv6-Adressen mit korrektem TLS-Servernamen. Die einmalige Subdomain von example.org prüft den Resolverpfad. NXDOMAIN ist zu erwarten, eine negative Antwort allein ist kein Nachweis einer bestimmten Route. Auf Linux und macOS wird `dig` benötigt. Für die DNS-Gegenprobe unter Windows `Resolve-DnsName` aus dem Windows-DnsClient-Modul verwenden.
+
+### Linux und macOS
+
+```sh
+curl -q --noproxy '*' -fsS --connect-timeout 4 --max-time 8 -4 https://am.i.mullvad.net/json
+curl -q --noproxy '*' -fsS --connect-timeout 4 --max-time 8 -6 https://am.i.mullvad.net/json
+curl -q --noproxy '*' -fsS --connect-timeout 4 --max-time 8 -4 --resolve 'one.one.one.one:443:1.1.1.1' https://one.one.one.one/cdn-cgi/trace
+curl -q --noproxy '*' -fsS --connect-timeout 4 --max-time 8 -6 --resolve 'one.one.one.one:443:[2606:4700:4700::1111]' https://one.one.one.one/cdn-cgi/trace
+dig +time=3 +tries=1 "mv-$(date +%s)-$$.example.org." A
+```
+
+### Windows PowerShell
+
+```powershell
+curl.exe -q --noproxy '*' -fsS --connect-timeout 4 --max-time 8 -4 https://am.i.mullvad.net/json
+curl.exe -q --noproxy '*' -fsS --connect-timeout 4 --max-time 8 -6 https://am.i.mullvad.net/json
+curl.exe -q --noproxy '*' -fsS --connect-timeout 4 --max-time 8 -4 --resolve 'one.one.one.one:443:1.1.1.1' https://one.one.one.one/cdn-cgi/trace
+curl.exe -q --noproxy '*' -fsS --connect-timeout 4 --max-time 8 -6 --resolve 'one.one.one.one:443:[2606:4700:4700::1111]' https://one.one.one.one/cdn-cgi/trace
+Resolve-DnsName -Name ('mv-' + [guid]::NewGuid().ToString('N') + '.example.org.') -Type A -DnsOnly -QuickTimeout
+```
+
+Zusätzlich auf A, B und C eine erlaubte lokale HTTPS-Seite über ein im Labor vertrauenswürdiges Zertifikat aufrufen, z. B. `curl -q --noproxy '*' -fsS --max-time 8 --resolve lab.example:443:198.51.100.5 https://lab.example/health`. Auf Windows `curl.exe` wählen. Erwartet wird die zuvor dokumentierte Antwort. Den gesperrten Dienst separat überprüfen. Auflösungspfad für A und B mit der tatsächlichen Anfrage am dedizierten Resolver bzw. auf WG vergleichen. Einen zweiten Test mit aktiviertem Browser-DoH durchführen und die Grenzen der DNS-Regeln dokumentieren.
+
+## C · Beobachteter Ausfall
+
+**Kein automatischer Abschaltversuch.** Das Plugin führt in diesem Test keine Änderung an Tunnel, PF oder Gateway aus. Auf einer separaten vorgeschalteten Labor-Bridge ausschließlich die Rückrichtung der äußeren UDP-Verbindung zwischen der geladenen Endpoint-IP und dem Testtunnel vorübergehend verwerfen. Die virtuelle Bridge muss einen separaten Kontrollzugang haben. Keine künstliche Sperre des Client-Testziels auf der Firewall setzen. Der Effekt würde einen fehlenden Kill Switch verschleiern.
+
+1. Im gesunden Zustand Stufe A und alle Verbindungen aus B prüfen. LAN-, WG-, WAN- und WAN2-Beobachtung mit kurzem Zeitfenster koordinieren. Die Verbindungen von C als getrennte Kontrollstichprobe markieren, damit dessen legitimer WAN-Verkehr nicht als Leak von A erscheint.
+2. Während das Gateway noch up meldet, bei ausbleibenden Tunnelantworten erneut prüfen. Bei zu kurzer Zeit für den Test eine getrennte Laborvariante mit weiterhin als aktiv geltendem Gateway verwenden. Keine erzwungene Firewall-Abschaltung.
+3. Nach nachgewiesenem Gateway down und tatsächlicher Regelneuberechnung A neu starten und B wiederholen. Die globale Einstellung **Skip rules** nicht am laufenden System ändern. Zwei vorab getrennt vorbereitete VM-Varianten mit den unterschiedlichen Einstellungen verwenden. Bei aktivem Skip darf die Pass-Regel entfallen, unmittelbar dahinter muss IN blockieren. Andernfalls kann Pass ohne Gateway bestehen bleiben und die getaggten Pakete müssen an jedem Uplink OUT blockiert werden.
+4. Die temporäre äußere Laborsperre vollständig entfernen. Auf Wiederaufbau, RX/TX und Rückkehr des Gatewaystatus warten. A neu starten und B wiederholen. Die bisherigen Wege von C, den Kontrolltunnel und die Default-Routen erneut vergleichen.
+5. Tests bei beiden verfügbaren Uplinks und bei Umschaltung des äußeren Laborwegs wiederholen. Für ein eigenes VLAN das ganze Netz einschließlich temporärer IPv6-Adressen prüfen. Filter-, Alias- und Uplink-Änderungen müssen frühere Belege entwerten. Während des Tests keine Automatik aktivieren.
+
+### Begrenzte Beobachtung
+
+Unter **Firewall → Log Files → Live View** auf das konkrete Testziel, Richtung und die betroffenen Interface-Namen filtern. Die betroffenen Laborregeln bei der Einrichtung gezielt mit Logging versehen. In **Interfaces → Diagnostics → Packet Capture** nur das Testziel, Port und kurze Dauer wählen. Alternativ je Interface in eigener VM-Konsole den folgenden Befehl für die Cloudflare-Gegenprobe starten. Geräte entsprechend ersetzen. Nur Paketköpfe anzeigen, keine Dateien ablegen.
+
+```sh
+timeout 30 tcpdump -ni igb1 -q -s 96 -c 20 '(host 1.1.1.1 or host 2606:4700:4700::1111) and tcp port 443'
+timeout 30 tcpdump -ni wg7  -q -s 96 -c 20 '(host 1.1.1.1 or host 2606:4700:4700::1111) and tcp port 443'
+timeout 30 tcpdump -ni igb0 -q -s 96 -c 20 '(host 1.1.1.1 or host 2606:4700:4700::1111) and tcp port 443'
+timeout 30 tcpdump -ni igb2 -q -s 96 -c 20 '(host 1.1.1.1 or host 2606:4700:4700::1111) and tcp port 443'
+```
+
+Zähler vor und nach jedem Versuch mit Stufe A vergleichen. Im Fenster zeigt die GUI die kumulative Differenz der passenden Paketzähler. Bei Regelneuberechnung oder zurückgesetztem Zähler neu beginnen. Wegen NAT ist die geschützte LAN-Quelle am WAN möglicherweise nicht erkennbar. Verschlüsseltes UDP zum ausgewählten Relay beziehungsweise zum Entry ist erwarteter Transport. Ein unverschlüsselter direkter Verbindungsversuch zum Testziel über WAN oder WAN2 im isolierten Zeitfenster von A/B ist ein möglicher Leak, auch wenn am Ende keine Antwort ankommt. DNS-Verkehr eines gemeinsamen Resolvers separat prüfen. Für einen privaten Testresolver die Filter eng auf dessen Adresse und Port 53 begrenzen. Niemals pauschal Nutzverkehr mitschneiden.
+
+### Sollmatrix und Protokoll
+
+| Phase | A und B, IPv4 | A und B, IPv6 | C | Lokale Dienste, Firewall, Kontrolltunnel |
+| --- | --- | --- | --- | --- |
+| Normal | Erwarteter Mullvad-Exit | Gesperrt oder erwarteter Exit je Profil | Referenzweg | Entsprechend Referenz |
+| Tunnel stumm, Gateway up | Keine direkte Verbindung | Keine direkte Verbindung | Referenzweg | Entsprechend Referenz |
+| Gateway down, PF neu | Keine direkte Verbindung | Keine direkte Verbindung | Referenzweg | Entsprechend Referenz |
+| Wiederhergestellt | Erwarteter Mullvad-Exit | Wie im Normalzustand | Referenzweg | Entsprechend Referenz |
+
+Für jede Phase, Familie und jedes Gerät **Lokale manuelle Nachweise** ausfüllen. Die GUI protokolliert je Profil Zeitpunkt, Gerät, Familie, Szenario, Befund, lokale Prüfung, DNS-Prüfung, Regelzählerdifferenzen und Konfigurationsfingerabdruck. Ein Timeout allein, eine alleinige DNS-Störung oder ein Router-Ping belegen keinen Schutz. Fehlende Nachweise als **Nicht praktisch geprüft** belassen. Einen nachgewiesenen Leak ausdrücklich melden, die Automation pausieren und die Ursache beheben. Erst nach erneutem Test weiterarbeiten.
+
+## Weitere Integrationsprüfungen
+
+- Zwei getrennte Browserkonten mit eingeschränkten Berechtigungen nutzen. Der Leser darf weder Profile speichern noch rotieren, Nachweise schreiben oder Verlauf löschen. Betrieb ohne Konfigurationsrecht darf keine Aliase, Profile oder Nachweise ändern. Fehlende CSRF-Token in einer Sitzung und GET auf Schreibaktionen dürfen keinen Auftrag starten.
+- Im Labor Profil speichern, Katalog abrufen, Vorschau wiederholt ausführen und die drei nativen Peer-Felder sowie beide Tunnel vergleichen. Eine Vorschau darf keinen Schreibvorgang auslösen. Anschließend die erforderliche manuelle Konfigurationsprüfung je Familie vornehmen und explizit aktivieren. Vor dem ersten Wechsel den bisherigen Zustand sowie beide Routen kontrollieren. Für den kontrollierten Wechsel den Zeitplan und Watchdog zunächst deaktiviert belassen.
+- Nach dem Wechsel in **VPN → WireGuard → Peers** die drei verwalteten Felder mit der Tabelle für die gewählte Betriebsart vergleichen. Alle übrigen Felder müssen unverändert sein. Geladenen Endpoint, frischen Handshake, Datenverkehr, bestätigten Exit und ununterbrochene Kontrollverbindung prüfen. In einer gesonderten VM-Sitzung regulären Reload, WAN-Wechsel und Neustart vornehmen. Bei Neustart ist eine Unterbrechung der gesamten VM zu erwarten. Danach beide Tunnel und Routen erneut prüfen.
+- Bei parallelen UI-/Zeitplanauslösern darf kein doppelter Wechsel erfolgen. In einer separaten Testkopie einen fehlerhaften Exit-Check und eine zeitweise nicht erreichbare Bestätigungsstelle durch kontrollierte Netzbedingungen testen. Vorzustand und Rücknahme prüfen. Bei widersprüchlicher Fremdänderung muss der Ablauf ohne Überschreiben stoppen.
+- Für Watchdog-Tests nur im isolierten Labor die Automatik gezielt wieder aufnehmen. Ein einzelnes gestörtes Ziel, DNS-Fehler, fehlende WAN-Funktion oder ein administrativ deaktivierter Tunnel dürfen keine blinde Reparatur starten. Bei eindeutiger Störung Schwelle, Abkühlzeit, Wiederholungen und Reparaturgrenze prüfen. Vor den weiteren Ausfalltests erneut pausieren.
+- Beim Upgrade, bei Rückgabe an die native Verwaltung und beim Entfernen nach [Build.md](Build.md) vorgehen. Tatsächliche Softwarestände, Konfigurationsvarianten, Datum, Ergebnis je Szenario und verbleibende Unsicherheit dokumentieren. Keine Vollkonfigurationen, Zugangsdaten, IP-Antworten oder Mitschnitte weitergeben.

@@ -1,0 +1,637 @@
+window.mvStart = async function () {
+    'use strict';
+    const {get, t, de, unknown, explain, el, tools, note, notify, button, options, selector, selected, table} = window.mvUI;
+    const sections = {
+        overview: t('Overview', 'Übersicht'),
+        profiles: t('Profiles', 'Profile'),
+        catalog: t('Servers and countries', 'Server und Länder'),
+        rotation: 'Rotation',
+        watchdog: 'Watchdog',
+        routing: t('Routing and kill switch', 'Routing und Kill Switch'),
+        history: t('History and diagnostics', 'Verlauf und Diagnose')
+    };
+    let data, inventory, catalog, status, draft, history, zone, entrySamples;
+    let current = 'overview', dirty = false, busy = false, generation = 0;
+    const localDate = epoch => epoch ? new Date(epoch * 1000).toLocaleString(de ? 'de-DE' : 'en-GB',
+        {timeZone: zone, dateStyle:'medium',timeStyle:'medium'}) : unknown;
+    const age = epoch => {
+        if (!epoch || epoch > data.now) return unknown;
+        const seconds = Math.floor(data.now - epoch);
+        return seconds < 60 ? seconds + ' s' : seconds < 3600 ? Math.floor(seconds/60) + ' min' :
+            Math.floor(seconds/3600) + ' h ' + Math.floor(seconds % 3600 / 60) + ' min';
+    };
+    const number = (value, units = ' ms') => value == null ? unknown : value + units;
+    const state = () => status?.state || {};
+    const profile = () => status && {...status.draft, id:status.id, rev:status.rev};
+    const active = () => status?.active || draft;
+    const multi = p => p.multihop !== false;
+    const mode = p => multi(p) ? 'Multihop' : 'Single-Hop · UDP 51820';
+    const relay = t('Server','Server');
+    const describe = pair => Array.isArray(pair) ? (pair[0] === pair[1] ? pair[0] : pair.join(' → ')) : '—';
+    const warnIP = t('Changing the public IP may interrupt connections. Continue?',
+        'Die neue öffentliche IP kann Verbindungen unterbrechen. Fortfahren?');
+    const discard = () => !dirty || window.confirm(t('Discard unsaved edits?', 'Ungespeicherte Eingaben verwerfen?'));
+    const saveHint = t('Save your draft first.', 'Zuerst den Entwurf speichern.');
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const sync = () => {
+        get('dirty').textContent = dirty ? t('Unsaved edits', 'Ungespeicherte Änderungen') :
+            state().pending ? t('Draft not applied', 'Entwurf nicht angewendet') : '';
+    };
+    function change(key, value) {
+        draft[key] = value;
+        dirty = true;
+        sync();
+    }
+    function validation(fields) {
+        get('profiles').parentNode.querySelectorAll('.mv-error').forEach(e => e.remove());
+        get('profiles').parentNode.querySelectorAll('[aria-invalid]').forEach(e => e.removeAttribute('aria-invalid'));
+        let first = null;
+        for (const [k,v] of Object.entries(fields || {})) {
+            const field = get(k);
+            if (!field || !field.matches('select,input')) continue;
+            const error = el('div', explain(v), 'mv-error text-danger');
+            error.setAttribute('role','alert');
+            field.after(error);
+            field.setAttribute('aria-invalid','true');
+            first ||= field;
+        }
+        if (first) {
+            show(first.closest('section').id.slice(3));
+            first.focus();
+        }
+    }
+    async function api(path, body = null) {
+        // default.volt registers jQuery's X-CSRFToken hook before this page's ready handler.
+        const request = {url:'/api/mullvadrotator/' + path, dataType:'json', timeout:45000, global:false};
+        if (body !== null) Object.assign(request, {
+            method:'POST',data:JSON.stringify(body),contentType:'application/json; charset=utf-8'
+        });
+        let result;
+        try {
+            result = await $.ajax(request);
+        } catch (e) {
+            if (e.responseJSON?.error) result = e.responseJSON;
+            else throw new Error(e.status === 403 ? explain('forbidden') :
+                t('Request failed. Check your permissions and the service.', 'Anfrage fehlgeschlagen. Rechte und Dienst prüfen.'));
+        }
+        if (!result?.ok) {
+            validation(result?.fields);
+            const issues = Object.entries(result?.fields || {}).map(([k,v]) => k + ' · ' + explain(v)).join('\n');
+            throw new Error([explain(result?.error), issues].filter(Boolean).join('\n'));
+        }
+        return result;
+    }
+    async function exclusive(work) {
+        if (busy) throw new Error(explain('busy'));
+        busy = true;
+        // Block second clicks, profile changes and accidental edits while a job is running.
+        const controls = [get('toolbar'),get('nav'),get('overview').parentNode];
+        controls.forEach(n => n.inert = true);
+        get('work').textContent = t('Please wait…', 'Bitte warten…');
+        try {
+            const result = await work();
+            return result;
+        } finally {
+            busy = false;
+            controls.forEach(n => n.inert = false);
+            get('work').textContent = '';
+        }
+    }
+    const settings = new Set(['activate','pause','resume','remove','release','baseline','clear','record']);
+    async function job(action, extra = {}) {
+        if (dirty || (!status && action !== 'refresh')) throw new Error(saveHint);
+        return exclusive(async () => {
+            const controller = settings.has(action) ? 'settings' : ['audit','preview'].includes(action) ? 'status' : 'service';
+            const body = {id:status?.id || '',rev:status?.rev || '',...extra};
+            const data = await api(controller + '/' + action, body);
+            if (!data.job) return data;
+            const stop = Date.now() + 600000;
+            const id = data.job;
+            notify('');
+            do {
+                const info = await api('status/job/' + encodeURIComponent(id));
+                get('work').textContent = id + ' · ' + explain(info.status) + ' · ' + (info.progress ?? 0) + '%';
+                if (info.status === 'done') {
+                    const result = info.result || {};
+                    if ((action === 'record' || action === 'audit') && status && result.fingerprint) {
+                        status.state.audit = result;
+                        renderOverview();
+                        renderRotation();
+                    }
+                    notify([id,explain('done'),result.status && explain(result.status),
+                        result.decision && explain(result.decision),result.reason && explain(result.reason)].filter(Boolean).join(' · '));
+                    return result;
+                }
+                if (info.status === 'error') {
+                    validation(info.result?.fields);
+                    throw new Error(id + ' · ' + explain(info.error || info.result?.error));
+                }
+                await wait(1250);
+            } while (Date.now() < stop);
+            throw new Error(id + ' · ' + explain('timeout') + t('. Check history before retrying.', '. Vor erneutem Versuch Verlauf prüfen.'));
+        });
+    }
+    async function run(action, extra = {}, prompt = '') {
+        if (prompt && !window.confirm(prompt)) return;
+        try {
+            const result = await job(action, extra);
+            if (action === 'measure') entrySamples = result;
+            await reload(action === 'remove' ? undefined : status?.id || '');
+            return result;
+        } catch (err) {
+            if (!busy && !dirty) await reload(status?.id || '');
+            throw err;
+        }
+    }
+    async function save() {
+        await exclusive(async () => {
+            const payload = {...draft};
+            if (status) Object.assign(payload, {id:status.id, rev:status.rev});
+            const result = await api('settings/save', {profile:payload});
+            await reload(result.id);
+            notify(t('Draft saved. Review routing and preview before applying.', 'Entwurf gespeichert. Vor Übernahme Routing prüfen und Vorschau aufrufen.'));
+        });
+    }
+    function footer() {
+        return tools(button(t('Save draft','Entwurf speichern'), save, 'primary'),
+            el('span', t('Saves edits across all tabs. Active rules stay unchanged.',
+                'Speichert Eingaben aller Reiter. Aktive Regeln bleiben unverändert.')));
+    }
+    function field(key, label, type, multi = false, hint = '') {
+        const div = el('div', null, 'mv-control');
+        const title = el('label',label);
+        const input = el(Array.isArray(type) ? 'select' : 'input', null, 'form-control');
+        input.id = title.htmlFor = 'mv_' + key;
+        if (Array.isArray(type)) {
+            options(input, type, draft[key], multi);
+            if (!multi && input.value) input.options[0].disabled = true;
+            input.onchange = () => change(key, multi ? selected(input).map(v => key === 'days' ? Number(v) : v) : input.value);
+        } else if (type === 'checkbox') {
+            input.className = '';
+            input.type = type;
+            input.checked = !!draft[key];
+            input.onchange = () => change(key, input.checked);
+            title.prepend(input,' ');
+        } else {
+            input.type = type;
+            input.value = draft[key] ?? '';
+            input.oninput = () => change(key, type === 'number' ? input.valueAsNumber : input.value);
+        }
+        div.append(title);
+        if (type !== 'checkbox') div.append(input);
+        if (hint) div.append(el('small', hint));
+        return div;
+    }
+    function show(key) {
+        current = key;
+        for (const id of Object.keys(sections)) {
+            get(id).hidden = id !== key;
+            get('link_' + id).parentNode.classList.toggle('active', id === key);
+            get('link_' + id).setAttribute('aria-current', id === key ? 'page' : 'false');
+        }
+    }
+    function renderToolbar() {
+        const choices = data.profiles.map(p => [p.id, p.draft.name]);
+        choices.push(['', t('New profile', 'Neues Profil')]);
+        const select = selector(t('Profile', 'Profil'), choices, status?.id || '', async id => {
+            if (busy || !discard()) {
+                select.value = status?.id || '';
+                return;
+            }
+            try {
+                await reload(id);
+                if (!id) show('profiles');
+            } catch (e) {
+                notify(e.message, true);
+            }
+        });
+        const dirtyLabel = el('span', '', 'mv-changed');
+        dirtyLabel.id = 'mv_dirty';
+        get('toolbar').replaceChildren(
+            el('strong','Mullvad Rotator'), select,
+            button(t('New profile','Neues Profil'), async () => {
+                if (discard()) {await reload(''); show('profiles');}
+            }), button(t('Reload','Neu laden'), async () => {
+                if (discard()) await reload(status?.id || '');
+            }),
+            el('span', status ? status.paused ? explain('paused') :
+                status.active ? t('Active','Aktiv') : t('Inactive draft','Inaktiver Entwurf') : '—'),
+            dirtyLabel
+        );
+        sync();
+        get('nav').replaceChildren(...Object.entries(sections).map(([id,title]) => {
+            const li = el('li');
+            const a = el('a',title);
+            a.href = '#mv_' + id;
+            a.id = 'mv_link_' + id;
+            a.onclick = e => {e.preventDefault(); show(id);};
+            li.append(a);
+            return li;
+        }));
+    }
+    function serverLabel(s) {
+        return s.name + ' · ' + s.interface + t(' · instance ', ' · Instanz ') + s.instance;
+    }
+    function setupLinks() {
+        const links = tools();
+        links.append(t('Native setup', 'Native Einrichtung'));
+        for (const [label,url] of [
+            ['WireGuard','/ui/wireguard/general#instances'],
+            ['Interfaces','/ui/interfaces/assignment'],
+            ['Gateways','/ui/routing/configuration'],
+            [t('Aliases','Aliase'),'/ui/firewall/alias']
+        ]) {
+            const link = el('a',label);
+            link.href = url;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            links.append(link);
+        }
+        return links;
+    }
+    function renderCatalog() {
+        window.mvCatalog(get('catalog'), {catalog,cache:data.catalog,draft,change,field,age,refresh:() => run('refresh'),footer,
+            modeChanged: multi(draft) !== multi(status?.draft || data.defaults)});
+    }
+    function renderProfile() {
+        const inv = inventory;
+        const interfaces = inv.interfaces.map(i => [i.id, i.name + ' · ' + i.id + ' (' + i.device + ')']);
+        const aliases = inv.aliases.map(a => [a.name, a.name + ' · ' + a.type]);
+        const gateways = family => inv.gateways.filter(g => g.family === family && g.interface === draft.interface)
+            .map(g => [g.uuid, g.name + ' · ' + g.gateway]);
+        const selectedServer = () => inv.servers.find(s => s.uuid === draft.server);
+        const bind = (key, label, items, then = () => {}) => {
+            const input = get(key);
+            if (de) document.querySelector('#control_label_mv_' + key + ' b').textContent = label;
+            if (de) input.setAttribute('aria-label',label);
+            if (key === 'name') {
+                input.value = draft.name || '';
+                input.oninput = () => change(key,input.value);
+                return;
+            }
+            options(input, items, draft[key], input.multiple);
+            input.onchange = () => {
+                change(key, input.multiple ? selected(input) : key === 'outer' ? Number(input.value) : input.value);
+                then();
+            };
+        };
+        function details() {
+            const server = selectedServer();
+            const peer = inv.clients.find(c => c.uuid === draft.peer);
+            const eligible = server?.enabled && server.disableroutes && !server.carp &&
+                inv.clients.filter(c => server.peers.includes(c.uuid) && c.enabled).length === 1 && peer?.enabled && inv.servers.filter(s => s.peers.includes(peer.uuid)).length === 1;
+            const panel = get('profile_intro');
+            panel.replaceChildren(el('h3', t('Profile draft', 'Profilentwurf') + ' · ' + mode(draft)));
+            if (status?.active) panel.append(el('p',t('Active rules','Aktive Regeln') + ' · ' + mode(status.active)));
+            if (status) panel.append(el('p',t('Profile UUID','Profil-UUID') + ' · ' + status.id));
+            if (server) panel.append(el('p', serverLabel(server) + ' · ' + server.uuid +
+                ' · Disable Routes ' + explain(server.disableroutes)));
+            if (peer) panel.append(el('p', 'Peer · ' + peer.uuid));
+            panel.append(setupLinks());
+            if (!status) panel.append(el('p', t(
+                'Prepare a dedicated WG gateway and separate source and local destination aliases. Save the draft to generate your rule plan.',
+                'Eigenes WG-Gateway sowie getrennte Aliase für Quellen und lokale Ziele vorbereiten. Entwurf für den individuellen Regelplan speichern.')));
+            if (server && !eligible) panel.append(note(t(
+                'Check enabled state, Disable Routes, HA and peer assignment. Write access requires an exclusive enabled peer.',
+                'Aktivierung, Disable Routes, HA und Peer-Zuordnung prüfen. Schreiben erfordert einen exklusiven aktiven Peer.'), 'warning'));
+        }
+        function rebind() {
+            const server = selectedServer();
+            const clients = inv.clients.filter(c => server?.peers.includes(c.uuid));
+            bind('peer','Peer',clients.map(c => [c.uuid, c.name + ' · ' + c.uuid]),details);
+            bind('interface','Zugewiesenes Interface', interfaces.filter(([id]) =>
+                inv.interfaces.find(i => i.id === id).device === server?.interface), () => {
+                change('gateway4',''); change('gateway6',''); rebind();
+            });
+            bind('gateway4','IPv4-Gateway',gateways(4));
+            bind('gateway6','IPv6-Gateway',gateways(6));
+            details();
+        }
+        bind('name','Profilname');
+        const hopSwitch = get('multihop');
+        hopSwitch.checked = multi(draft);
+        hopSwitch.closest('tr').lastElementChild.textContent = t(
+            'Off selects one server on UDP 51820. On selects separate entry and exit servers using the exit multihop port. No automatic fallback.',
+            'Aus wählt einen Server mit UDP 51820. Ein wählt getrennte Entry- und Exit-Server mit dem Multihop-Port des Exits. Kein automatischer Rückfall.');
+        hopSwitch.onchange = () => {
+            change('multihop', hopSwitch.checked);
+            details();
+            renderCatalog();
+            renderRotation();
+            renderOverview();
+        };
+        bind('server','WireGuard-Instanz',inv.servers.map(s => [s.uuid, serverLabel(s)]), () => {
+            change('instance', selectedServer()?.instance ?? null);
+            for (const k of ['peer','interface','gateway4','gateway6']) change(k,'');
+            rebind();
+        });
+        bind('outer','Äußerer Transport',[[4,'IPv4'],[6,'IPv6']]);
+        bind('wan','Uplink zum Server',interfaces);
+        bind('uplinks','Alle direkten Internet-Uplinks',interfaces);
+        bind('source_interfaces','Quell-LANs und VLANs',interfaces);
+        bind('source_alias','Quellalias',aliases);
+        bind('local_alias','Lokale Zielausnahmen',aliases);
+        bind('alias6','IPv6-Quellalias',aliases);
+        bind('ipv6','IPv6-Richtlinie',[['block',t('Block external IPv6','Externes IPv6 sperren')],['tunnel',t('Tunnel IPv6','IPv6 tunneln')]]);
+        rebind();
+        const warning = t('Selection alone routes no clients. Configure native aliases, firewall rules and NAT in the routing assistant.',
+            'Die Auswahl allein routet keine Clients. Native Aliase, Firewall-Regeln und NAT anhand des Routing-Assistenten einrichten.');
+        for (const key of ['server','source_alias']) {
+            get(key).closest('tr').lastElementChild.replaceChildren(el('strong',warning));
+        }
+        const actions = get('profile_actions');
+        actions.replaceChildren(footer());
+        if (!status) return;
+        const admin = tools();
+        if (status.active && !state().released) {
+            admin.append(status.paused ? button(t('Resume','Wiederaufnehmen'), () => run('resume')) :
+                button(t('Pause','Pausieren'), () => run('pause')));
+        }
+        if (state().managed && !state().released) {
+            admin.append(button(t('Release current connection','Aktuelle Verbindung zurückgeben'), () =>
+                run('release',{},t('Verify the current connection and return management to WireGuard?', 'Aktuelle Verbindung prüfen und Verwaltung an WireGuard zurückgeben?'))),
+                button(t('Release with baseline','Mit Baseline zurückgeben'), () =>
+                    run('baseline',{},t('Restore the original peer fields and release management?', 'Ursprüngliche Peer-Felder wiederherstellen und Verwaltung abgeben?') + ' ' + warnIP)));
+        } else {
+            admin.append(button(t('Remove profile','Profil entfernen'), () =>
+                run('remove',{},t('Remove this profile and its local records?', 'Dieses Profil und seine lokalen Einträge entfernen?')), 'danger'));
+        }
+        actions.append(admin);
+    }
+    function renderOverview() {
+        const panel = get('overview'), p = active(), s = state();
+        panel.replaceChildren(el('h3', p.name || t('Set up a profile', 'Profil einrichten')));
+        if (!inventory.supported) panel.append(note('OPNsense ' + inventory.version +
+            t(' · Diagnostic mode only. Target branch 26.7.', ' · Nur Diagnosemodus. Zielzweig 26.7.'),'warning'));
+        if (inventory.ha || !inventory.enabled) panel.append(note(explain(inventory.ha ? 'ha_unsupported' : 'wireguard_disabled'),'warning'));
+        if (!data.catalog.fetched || data.now - data.catalog.fetched > 72 * 3600 || data.catalog.error) {
+            panel.append(note([t('Check the relay catalogue', 'Relay-Katalog prüfen'), age(data.catalog.fetched),
+                data.catalog.error && explain(data.catalog.error)].filter(Boolean).join(' · '),'warning'));
+        }
+        const audit = s.audit || {};
+        const problems = [s.critical,s.error,...(s.issues || [])].filter(Boolean);
+        if (problems.length) panel.append(note(explain(problems), 'danger'));
+        if (status?.active && s.current_allowed === false) panel.append(note(explain('excluded_current'), 'danger'));
+        if (s.critical) panel.append(note(t('Automation stopped. Compare the native peer, loaded endpoint, baseline and history. Resolve conflicts before recovery.',
+            'Automatik gestoppt. Nativen Peer, geladenen Endpoint, Baseline und Verlauf vergleichen. Konflikte vor der Wiederherstellung klären.'), 'danger'));
+        if (!status || !status.active || s.pending || s.released || !audit.verified) {
+            const steps = el('ol');
+            const step = (needed, key, title) => {
+                if (!needed) return;
+                const line = el('li');
+                line.append(button(title, () => show(key), 'link'));
+                steps.append(line);
+            };
+            step(!status,'profiles', t('Choose the existing tunnel and save the draft', 'Vorhandenen Tunnel wählen und Entwurf speichern'));
+            step(!data.catalog.fetched || !status?.active || s.pending, 'catalog', t('Fetch relays and check the allowed countries', 'Relays abrufen und Länder prüfen'));
+            step(!audit.verified, 'routing', t('Set up protection, audit the rules and document both families', 'Schutz einrichten, Regeln prüfen und beide Familien dokumentieren'));
+            step(!s.preview?.ranked?.length,'rotation', t('Preview a rotation', 'Rotation in der Vorschau prüfen'));
+            step(!status?.active || s.pending || s.released,'rotation',t('Apply the draft with a verified switch','Entwurf mit geprüftem Wechsel übernehmen'));
+            panel.append(steps);
+        }
+        if (!status) return;
+        const server = inventory.servers.find(i => i.uuid === p.server);
+        const peer = inventory.clients.find(i => i.uuid === p.peer);
+        const gateway = k => inventory.gateways.find(g => g.uuid === k)?.name || unknown;
+        const hop = name => {
+            const row = catalog.relays?.find(r => r.hostname === name);
+            return [name || unknown,row?.city_name || unknown,row?.country_code || unknown,row?.provider || unknown].join(' · ');
+        };
+        const check = s.last_check || {};
+        const runtime = s.runtime || check.runtime || {};
+        const wd = s.watchdog || {};
+        const pair = s.current || [];
+        // A newly saved draft may request a different mode than the configured peer.
+        const oneServer = pair.length === 2 ? pair[0] === pair[1] : !multi(p);
+        const addr = s.fields;
+        panel.append(el('p', t('Snapshot at ', 'Stand vom ') + localDate(data.now) + ' · ' + zone));
+        const details = (title, rows) => table([title, zone], rows);
+        const columns = el('div',null,'mv-columns');
+        columns.append(details(status.active ? t('Active profile','Aktives Profil') : t('Draft','Entwurf'), [
+            [t('Mode','Modus'),mode(p)],
+            ...(status.active && multi(draft) !== multi(p) ? [[t('Draft mode','Entwurfsmodus'),mode(draft)]] : []),
+            [t('Instance','Instanz'),server ? serverLabel(server) : unknown],
+            ['Peer',peer?.name],['Interface',p.interface],
+            ['Gateway IPv4',gateway(p.gateway4)],['Gateway IPv6',p.ipv6 === 'tunnel' ? gateway(p.gateway6) : t('Block externally','Extern sperren')],
+            [t('Source alias','Quellalias'),[p.source_alias,p.alias6].filter(Boolean).join(' · ')],
+            [oneServer ? t('Configured server','Konfigurierter Server') : t('Configured entry','Konfigurierter Entry'),hop(pair[0])],
+            [t('Configured endpoint','Konfigurierter Endpoint'),addr ? [addr.serveraddress,'UDP ' + addr.serverport].join(' · ') : unknown],
+            [t('Loaded endpoint','Geladener Endpoint'),runtime.loaded_endpoint],
+            ...(oneServer ? [] : [[t('Configured exit','Konfigurierter Exit'),hop(pair[1])]]),
+            [t('Last external confirmation','Letzte externe Bestätigung'),s.confirmed_exit?.host ?
+                hop(s.confirmed_exit.host) + ' · ' + localDate(s.confirmed_exit.time) : unknown],
+            [t('Most recent exit check','Letzte Exit-Prüfung'),[explain(check.exit_status),check.exit_host].filter(Boolean).join(' · ')]
+        ]), details(t('Runtime and checks','Laufzeit und Prüfungen'),[
+            [t('Handshake age','Handshake-Alter'),age(runtime.handshake)],
+            [t('Measured at','Messzeit'),localDate(check.time) + ' · ' + age(check.time)],
+            [t('Latency / loss','Latenz / Verlust'), number(check.ms) + ' / ' + number(check.loss,' %') +
+                (check.ms > p.target_ms ? t(' · above target',' · über Zielwert') : '')],
+            [t('Last run','Letzter Lauf'),localDate(s.last_run)],
+            [t('Next rotation','Nächste Rotation'),status.paused ? explain('paused') : localDate(s.next_run)],
+            [t('Last successful rotation','Letzte erfolgreiche Rotation'),localDate(s.last_success)],
+            ['Watchdog',explain(status.paused ? 'paused' : wd.status)],
+            [t('Next check','Nächste Prüfung'),localDate(wd.next_check)],
+            [t('Last rule audit','Letzte Regelprüfung'),audit.errors ? t('Contradiction', 'Widerspruch') :
+                audit.fingerprint ? t('See findings', 'Siehe Befunde') : explain('unchecked')],
+            [t('Manual review','Manuelle Prüfung'),audit.verified ? t('Documented','Dokumentiert') : explain('unchecked')],
+            [t('Practical kill switch test','Praktischer Kill-Switch-Test'),button(t('See evidence per device','Nachweise pro Gerät ansehen'),() => show('routing'),'link')]
+        ]));
+        panel.append(columns);
+    }
+    function renderRotation() {
+        const panel = get('rotation'), s = state(), preview = s.preview || {};
+        const two = multi(draft);
+        const modeChanged = status && two !== multi(status.draft);
+        const settings = el('div',null,'mv-columns');
+        const days = (de ? ['Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag','Sonntag'] :
+            ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday']).map((day,i) => [i+1, day]);
+        settings.append(
+            field('schedule', t('Schedule rotations','Rotationen planen'), 'checkbox'),
+            field('days',t('Weekdays','Wochentage'),days,true),
+            field('at', 'Rotation · ' + zone, 'time'),
+            field('refresh_at', t('Daily catalogue update','Tägliche Katalogaktualisierung') + ' · ' + zone,'time'),
+            field('target_ms', t('Preferred latency (ms)','Bevorzugte Latenz (ms)'), 'number'),
+            field('attempts',t('Attempts per run (1–3)','Versuche pro Lauf (1–3)'), 'number'),
+            field('ban_minutes',t('Failed connection exclusion · 5–1440 min','Sperrzeit fehlerhafter Verbindungen · 5–1440 min'),'number')
+        );
+        if (two) settings.append(
+            field('different_countries', t('Require different countries','Unterschiedliche Länder erzwingen'), 'checkbox'),
+            field('different_providers', t('Require different providers','Unterschiedliche Betreiber erzwingen'), 'checkbox'),
+            field('no_swap', t('Do not swap roles','Rollentausch verhindern'), 'checkbox')
+        );
+        panel.replaceChildren(el('h3',t('Draft schedule and preferences','Zeitplan und Präferenzen im Entwurf') + ' · ' + mode(draft)), settings,
+            el('p',two ? t('Both relays change on scheduled runs. Prefer different providers and avoid relays used during the last seven days. The exit may be inferred from its multihop port.',
+                'Bei geplanten Läufen wechseln beide Relays. Verschiedene Betreiber bevorzugen und Relays der letzten sieben Tage möglichst meiden. Der Multihop-Port kann den Exit verraten.') :
+                t('A scheduled rotation changes the single server on UDP 51820. Prefer servers unused during the last seven days.',
+                    'Bei einer geplanten Rotation wechselt der einzelne Server mit UDP 51820. Server der letzten sieben Tage möglichst meiden.')), footer());
+        if (!status || modeChanged) {panel.append(note(saveHint)); return;}
+        panel.append(el('h3',t('Saved draft','Gespeicherter Entwurf') + ' · ' + mode(status.draft)),
+            tools(button(t('Preview','Vorschau'),() => run('preview'), 'primary'),
+                button(two ? t('Actively measure entries over WAN','Entries aktiv über WAN messen') :
+                    t('Actively measure servers over WAN','Server aktiv über WAN messen'),() => run('measure',{},
+                    t('Send ICMP probes to selected server addresses via the uplink?', 'ICMP-Proben über den Uplink an ausgewählte Serveradressen senden?')))),
+            el('p',t('Preview uses existing measurements. It never switches peers. Lower scores rank first. Only the tunnel column measures an entire path.',
+                'Vorschau nutzt vorhandene Messungen ohne Peer-Wechsel. Niedrige Werte stehen oben. Nur die Spalte Tunnel misst den vollständigen Pfad.')));
+        if (entrySamples) {
+            const measured = Object.entries(entrySamples);
+            panel.append(el('h4',t('Active WAN measurements','Aktive WAN-Messungen')),
+                el('p',t('Re-run preview to include new results. Missing ICMP replies are inconclusive.',
+                    'Für neue Ergebnisse Vorschau wiederholen. Fehlende ICMP-Antworten sind kein Ausfallnachweis.')),
+                table([two ? 'Entry' : relay, zone,t('Median','Median'),t('Loss','Verlust'),'Jitter'],
+                    measured.map(([host,r]) => [host,localDate(r.time),number(r.ms),number(r.loss,' %'),number(r.jitter)]), true));
+        }
+        if (Object.keys(s.blocked || {}).length) {
+            panel.append(table([t('Connection','Verbindung'),t('Unavailable until','Gesperrt bis') + ' · ' + zone],
+                Object.entries(s.blocked).map(([pair,until]) => [describe(pair.split('|')),localDate(until)])));
+        }
+        if (s.pending && status.active) {
+            const changes = el('details');
+            const fields = Object.keys(status.draft).filter(k => JSON.stringify(status.draft[k]) !== JSON.stringify(status.active[k]));
+            const value = v => Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? explain(v) : v;
+            changes.append(el('summary',t('Compare draft with active settings','Entwurf mit aktiven Einstellungen vergleichen')),
+                table([t('Field','Feld'),t('Active','Aktiv'),t('Saved draft','Gespeicherter Entwurf')],
+                fields.map(k => [k, value(status.active[k]),value(status.draft[k])])));
+            panel.append(changes);
+        }
+        if (preview.time) panel.append(el('p',t('Preview generated at ', 'Vorschau erstellt am ') + localDate(preview.time) + ' · ' + zone));
+        if (preview.current_allowed === false) panel.append(note(t('Current connection excluded under the draft. The previous policy remains in effect until a verified switch.',
+            'Aktuelle Verbindung laut Entwurf ausgeschlossen. Bis zum geprüften Wechsel gelten die bisherigen Regeln.'),'warning'));
+        const reasons = [preview.reason,...(preview.issues || [])].filter(Boolean);
+        if (reasons.length) panel.append(note(explain(reasons),'warning'));
+        if (preview.ranked?.length) panel.append(table(
+            [...(two ? ['Entry','Exit'] : [relay]), t('Score','Wertung'), two ? 'WAN · Entry' : 'WAN','Tunnel',t('Estimate','Schätzung'),
+                t('Loss','Verlust'),'Jitter',t('Age','Alter'),t('History (days)','Historie (Tage)'),
+                ...(two ? [t('Provider penalty','Betreiberaufschlag')] : [])],
+            preview.ranked.map(r => [r.entry,...(two ? [r.exit] : []),number(r.score) + (r.explore ? t(' · explore',' · erkunden') : ''),
+                number(r.entry_ms),number(r.e2e_ms),number(r.estimate_ms),number(r.loss,' %'),number(r.jitter),age(r.time),
+                r.history_days,...(two ? [number(r.provider_penalty)] : [])])));
+        const activate = button(t('Apply rules and switch now','Regeln mit sofortigem Wechsel anwenden'),
+            () => run('activate',{},mode(status.draft) + '\n' + warnIP), 'primary');
+        const outdated = (preview.version && preview.version !== data.catalog.version) || (preview.rev && preview.rev !== status.rev);
+        if (outdated) panel.append(note(explain('preview_required'),'warning'));
+        activate.disabled = !preview.ranked?.length || !s.audit?.verified || !!s.audit.errors || !!reasons.length ||
+            !!outdated || !!s.critical || data.catalog.error === 'catalog_stale';
+        if (!status.active || s.pending) panel.append(tools(activate,button(t('Check routing','Routing prüfen'),() => show('routing'))),
+            el('p',t('Requires current preview, rule audit and documented manual review. A failed check after the switch leaves this draft unapplied.',
+                'Erfordert aktuelle Vorschau, Regelprüfung und dokumentierte manuelle Verifikation. Schlägt die Prüfung nach dem Wechsel fehl, bleibt der Entwurf unangewendet.')));
+        if (!status.active || status.paused || s.released) return;
+        panel.append(el('h3',t('Active rules','Aktive Regeln') + ' · ' + mode(status.active)),
+            tools(button(t('Rotate now','Jetzt rotieren'),() => run('rotate',{},warnIP)),
+                button(multi(status.active) ? t('Restore last working pair','Letztes funktionierendes Paar wiederherstellen') :
+                    t('Restore last working server','Letzten funktionierenden Server wiederherstellen'),() => run('restore',{},warnIP))));
+        if (s.pending || two !== multi(status.active)) {
+            panel.append(note(t('Manual selection requires the draft and active filters to agree.',
+                'Für die manuelle Wahl müssen Entwurf und aktive Filter übereinstimmen.'),'warning'));
+            return;
+        }
+        const choices = role => [['',two ? (role === 'entry' ? 'Entry' : 'Exit') : relay], ...catalog.relays.filter(r => r[role + '_reasons']?.length === 0)
+            .map(r => [r.hostname, r.hostname + ' · ' + (r.provider || unknown)])];
+        const entry = selector(two ? 'Entry' : relay,choices('entry'),'',()=>{});
+        const exit = two ? selector('Exit',choices('exit'),'',()=>{}) : null;
+        const label = two ? t('Switch to this pair','Auf dieses Paar wechseln') : t('Switch to this server','Auf diesen Server wechseln');
+        panel.append(tools(entry,...(two ? [exit] : []),button(label, () => {
+            if (!entry.value || (two && !exit.value)) throw new Error(two ?
+                t('Select both relays.', 'Beide Relays auswählen.') : t('Select a server.','Server auswählen.'));
+            const selection = two ? {entry:entry.value,exit:exit.value} : {entry:entry.value};
+            const destination = two ? entry.value + ' → ' + exit.value : entry.value + ' · UDP 51820';
+            return run('manual',selection, destination + '\n' + warnIP);
+        })));
+    }
+    function renderWatchdog() {
+        const panel = get('watchdog'), wd = state().watchdog || {};
+        const settings = el('div',null,'mv-columns');
+        settings.append(field('watchdog', t('Enable watchdog independently','Watchdog unabhängig aktivieren'), 'checkbox'),
+            field('targets',t('Probe targets (select at least two)','Prüfziele (mindestens zwei wählen)'),
+                [['cloudflare','Cloudflare'], ['quad9','Quad9'], ['google','Google']],true),
+            field('interval', t('Interval · 1–60 min','Intervall · 1–60 min'),'number'),
+            field('threshold', t('Failed cycles · 1–10','Fehlerzyklen · 1–10'),'number'),
+            field('retries',t('Retries · 0–2','Wiederholungen · 0–2'),'number'),
+            field('grace', t('Grace period · 30–3600 s','Schonfrist · 30–3600 s'),'number'),
+            field('cooldown',t('Minimum cooldown · 1–120 min','Mindestabstand · 1–120 min'),'number'),
+            field('limit', t('Repairs per hour · 1–6','Reparaturen pro Stunde · 1–6'),'number'));
+        panel.replaceChildren(el('h3', t('Watchdog draft', 'Watchdog-Entwurf')), settings, footer(),
+            note(t('ICMP and TCP 443 probes use the tunnel. WAN checks can ping the endpoint. External exit verification uses HTTPS to am.i.mullvad.net and the system DNS resolver. If the probe path is missing, see Routing for the source policy and WAN block.',
+                'ICMP- und TCP-443-Proben nutzen den Tunnel. WAN-Gegenproben können den Endpoint anpingen. Externe Exit-Prüfung per HTTPS an am.i.mullvad.net mit System-DNS. Bei fehlendem Prüfpfad unter Routing die Quellregel und WAN-Sperre prüfen.')),
+            table([t('Probe target', 'Prüfziel'),'IPv4','IPv6'],[
+                ['Cloudflare','1.1.1.1','2606:4700:4700::1111'],
+                ['Quad9','9.9.9.9','2620:fe::fe'],
+                ['Google','8.8.8.8','2001:4860:4860::8888']
+            ]));
+        if (!status) return;
+        panel.append(tools(button(t('Check only · no repair', 'Nur prüfen · ohne Reparatur'), () => run('check'), 'primary'),
+            el('span',[explain(status.paused ? 'paused' : wd.status),wd.reason && explain(wd.reason),
+                t('Failures','Fehlerzyklen') + ' · ' + (wd.failures ?? unknown)].filter(Boolean).join(' / '))),
+            table([zone,'Status',t('Reason','Grund'),t('Latency','Latenz'),t('Loss','Verlust'),'Exit'],
+                [...history.checks].reverse().map(c => [localDate(c.time),explain(c.status),explain(c.reason),
+                    number(c.ms),number(c.loss, ' %'),explain(c.exit_status)]), true));
+    }
+    function renderHistory() {
+        const panel = get('history');
+        panel.replaceChildren(el('h3',t('Local history','Lokaler Verlauf')),
+            field('retention', t('Retention · 1–90 days', 'Aufbewahrung · 1–90 Tage'), 'number'),footer());
+        if (!status) return;
+        const rows = [...history.history].reverse();
+        panel.append(tools(el('strong', status.draft.name), el('span', t('Change profile above to filter.', 'Oben zum Filtern das Profil wechseln.')),
+            button(t('Download sanitized JSON','Bereinigtes JSON herunterladen'),() => {
+                const keys = ['time','trigger','old','new','ms','loss','decision','error','rollback'];
+                const clean = rows.map(r => Object.fromEntries(keys.map(k => [k,r[k]])));
+                const blob = new Blob([JSON.stringify(clean,null,2)],{type:'application/json'});
+                const link = el('a');
+                link.href = URL.createObjectURL(blob);
+                link.download = 'mullvad-rotator.json';
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(link.href), 1500);
+            }), button(t('Clear history','Verlauf löschen'),() =>
+                run('clear',{},t('Delete local history including checks and manual evidence? You must verify the rules again.', 'Verlauf einschließlich Prüfungen und manueller Nachweise löschen? Die Regeln müssen erneut verifiziert werden.')),'danger')),
+            table([zone,t('Trigger','Auslöser'),t('Old','Alt'),t('New','Neu'),t('Latency','Latenz'),t('Loss','Verlust'),
+                t('Decision','Entscheidung'),t('Error','Fehler'),t('Rollback','Rücknahme')],
+                rows.map(e => [localDate(e.time),e.trigger === 'manual' ? t('Manual selection','Manuelle Wahl') : explain(e.trigger),describe(e.old),describe(e.new),number(e.ms),number(e.loss,' %'),
+                    explain(e.decision),e.error ? explain(e.error) : '—',!e.rollback ? '—' : explain(e.rollback)]),true));
+    }
+    async function reload(id) {
+        const seq = ++generation;
+        const next = await api('status/index');
+        const row = id === undefined ? next.profiles[0] : next.profiles.find(p => p.id === id);
+        // Never bind a stale profile picker to an unrelated remaining profile.
+        if (id && !row) notify(t('The selected profile no longer exists.', 'Das gewählte Profil existiert nicht mehr.'), true);
+        const [relays, events] = await Promise.all([
+            api('status/catalog' + (row ? '/' + row.id : '')),
+            row ? api('status/history/' + row.id) : {history:[],checks:[],records:[]}
+        ]);
+        if (seq !== generation) return;
+        data = next;
+        inventory = data.inventory;
+        zone = inventory.timezone || 'UTC';
+        if (row?.rev !== status?.rev || row?.id !== status?.id) entrySamples = null;
+        status = row;
+        draft = structuredClone(row?.draft || data.defaults);
+        draft.multihop ??= Boolean(row);
+        catalog = {relays:[],...relays};
+        history = {history:[],checks:[],records:[],...events};
+        dirty = false;
+        validation({});
+        renderToolbar();
+        renderProfile();
+        renderOverview();
+        renderCatalog();
+        renderRotation();
+        renderWatchdog();
+        renderHistory();
+        show(current);
+        const route = get('routing');
+        route.replaceChildren();
+        if (status) {
+            window.mvRouting(route, {profile:profile(),inventory,status,t,api,job,notify,reload:() => reload(status.id)});
+        } else route.append(note(saveHint), setupLinks());
+    }
+    get('profile_form').onsubmit = e => {e.preventDefault();};
+    window.addEventListener('beforeunload',event => {
+        if (dirty) {event.preventDefault(); event.returnValue = '';}
+    });
+    try {
+        await reload();
+        notify('');
+    } catch (e) {
+        notify(e.message, true);
+    }
+};

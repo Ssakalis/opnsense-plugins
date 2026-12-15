@@ -1,0 +1,6 @@
+# The cron file and startup hook are package-owned. Drop cached actions
+# only after pkg has removed their definitions. Retain recovery journals.
+if [ -x /usr/local/etc/rc.d/configd ]; then
+    /usr/local/etc/rc.d/configd restart || exit 1
+fi
+rm -rf /var/run/mullvadrotator

@@ -1,0 +1,46 @@
+<model>
+    <mount>//OPNsense/MullvadRotator</mount>
+    <description>Mullvad Rotator</description>
+    <version>1.0.0</version>
+    <items>
+        <profiles>
+            <profile type="ArrayField">
+                <name type="TextField">
+                    <Required>Y</Required>
+                    <AllowSpaces>Y</AllowSpaces>
+                    <Mask>/^[\p{L}\p{N}_. -]{1,64}$/u</Mask>
+                </name>
+                <server type="TextField">
+                    <Required>Y</Required>
+                    <Mask>/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/D</Mask>
+                    <Constraints>
+                        <exclusive>
+                            <type>UniqueConstraint</type>
+                            <ValidationMessage>Instance already managed</ValidationMessage>
+                        </exclusive>
+                    </Constraints>
+                </server>
+                <peer type="TextField">
+                    <Required>Y</Required>
+                    <Mask>/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/D</Mask>
+                    <Constraints>
+                        <exclusive>
+                            <type>UniqueConstraint</type>
+                            <ValidationMessage>Peer already managed</ValidationMessage>
+                        </exclusive>
+                    </Constraints>
+                </peer>
+                <paused type="BooleanField">
+                    <Required>Y</Required>
+                    <Default>1</Default>
+                </paused>
+                <revision type="TextField">
+                    <Mask>/^[a-f0-9]{32}$/D</Mask>
+                    <Required>Y</Required>
+                </revision>
+                <draft type="Base64Field"><Required>Y</Required></draft>
+                <active type="Base64Field"/>
+            </profile>
+        </profiles>
+    </items>
+</model>

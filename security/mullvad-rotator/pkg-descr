@@ -1,0 +1,14 @@
+Select and rotate Mullvad relays for an existing WireGuard peer. New
+profiles use a single relay by default. Optional multihop uses separate
+entry and exit relays. Scheduled checks run through configd only after
+profile activation.
+
+This is an independent development build for OPNsense 26.7. Back up
+the firewall configuration before testing it on an isolated appliance.
+
+Plugin Changelog
+================
+
+0.2.0
+
+* Add single-hop rotation on UDP 51820 and keep existing multihop policies.

@@ -1,0 +1,358 @@
+core-stable-26.7
+Python and XML syntax OK
+No syntax errors detected in src/opnsense/scripts/MullvadRotator/adapter.php
+No syntax errors detected in src/opnsense/scripts/MullvadRotator/profiles.php
+No syntax errors detected in src/opnsense/scripts/MullvadRotator/guards.php
+No syntax errors detected in src/opnsense/scripts/MullvadRotator/model.php
+No syntax errors detected in src/opnsense/scripts/MullvadRotator/native.php
+No syntax errors detected in src/opnsense/mvc/app/models/OPNsense/MullvadRotator/Rotator.php
+No syntax errors detected in src/opnsense/mvc/app/models/OPNsense/MullvadRotator/Migrations/M1_0_0.php
+No syntax errors detected in src/opnsense/mvc/app/controllers/OPNsense/MullvadRotator/Api/StatusController.php
+No syntax errors detected in src/opnsense/mvc/app/controllers/OPNsense/MullvadRotator/Api/BridgeController.php
+No syntax errors detected in src/opnsense/mvc/app/controllers/OPNsense/MullvadRotator/Api/ServiceController.php
+No syntax errors detected in src/opnsense/mvc/app/controllers/OPNsense/MullvadRotator/Api/SettingsController.php
+No syntax errors detected in src/opnsense/mvc/app/controllers/OPNsense/MullvadRotator/IndexController.php
+No syntax errors detected in tests/test_adapter_native.php
+No syntax errors detected in tests/test_ui_native.php
+No syntax errors detected in tests/model.php
+No syntax errors detected in tests/test_acl.php
+test_global_readonly_privilege (test_acl.NativeAccessTests.test_global_readonly_privilege) ... ok
+test_input_size_uuid_and_request_file (test_acl.NativeAccessTests.test_input_size_uuid_and_request_file) ... ok
+test_native_acl_roles_job_history_and_export (test_acl.NativeAccessTests.test_native_acl_roles_job_history_and_export) ... ok
+test_native_routes_verbs_and_fixed_actions (test_acl.NativeAccessTests.test_native_routes_verbs_and_fixed_actions) ... ok
+test_session_csrf_missing_invalid_valid (test_acl.NativeAccessTests.test_session_csrf_missing_invalid_valid) ... ok
+test_core_inventory_validation_three_fields_and_configd_arguments (test_adapter.TestAdapter.test_core_inventory_validation_three_fields_and_configd_arguments) ... ok
+test_identity_conflict_and_compare_and_swap (test_adapter.TestAdapter.test_identity_conflict_and_compare_and_swap) ... ok
+test_never_pass_empty_vhid_peer_or_noncanonical_uuid (test_adapter.TestAdapter.test_never_pass_empty_vhid_peer_or_noncanonical_uuid) ... ok
+test_no_backup_automation_or_disabled (test_adapter.TestAdapter.test_no_backup_automation_or_disabled) ... ok
+test_no_private_peer_or_bad_key (test_adapter.TestAdapter.test_no_private_peer_or_bad_key) ... ok
+test_no_unsafe_routes_or_gateways (test_adapter.TestAdapter.test_no_unsafe_routes_or_gateways) ... ok
+test_shared_even_if_disabled (test_adapter.TestAdapter.test_shared_even_if_disabled) ... ok
+test_wg7_rename_and_recreate (test_adapter.TestAdapter.test_wg7_rename_and_recreate) ... ok
+test_activation_rotation_previous_and_release (test_engine.Transaction.test_activation_rotation_previous_and_release) ... ok
+test_bad_journal (test_engine.Transaction.test_bad_journal) ... ok
+test_baseline_explicit (test_engine.Transaction.test_baseline_explicit) ... ok
+test_block_illegal_manual_and_old_baseline (test_engine.Transaction.test_block_illegal_manual_and_old_baseline) ... ok
+test_clean_job_output_and_queued_timeout (test_engine.Transaction.test_clean_job_output_and_queued_timeout) ... ok
+test_committed_while_policy_changed_or_cache_expired (test_engine.Transaction.test_committed_while_policy_changed_or_cache_expired) ... ok
+test_default_single_and_lazy_upgrade_of_both_legacy_snapshots (test_engine.Transaction.test_default_single_and_lazy_upgrade_of_both_legacy_snapshots) ... ok
+test_endpoint_only_mode_switch_keeps_session_and_rechecks_exit (test_engine.Transaction.test_endpoint_only_mode_switch_keeps_session_and_rechecks_exit) ... ok
+test_failed_switch_restores_active_multihop_and_keeps_single_draft (test_engine.Transaction.test_failed_switch_restores_active_multihop_and_keeps_single_draft) ... ok
+test_input_rejection_exclusivity_and_history (test_engine.Transaction.test_input_rejection_exclusivity_and_history) ... ok
+test_job_dedup_tick_and_ui (test_engine.Transaction.test_job_dedup_tick_and_ui) ... ok
+test_loss_after_each_journal_boundary (test_engine.Transaction.test_loss_after_each_journal_boundary) ... ok
+test_measure_honours_single_draft_without_changing_active_peer (test_engine.Transaction.test_measure_honours_single_draft_without_changing_active_peer) ... ok
+test_no_blind_rollback (test_engine.Transaction.test_no_blind_rollback) ... ok
+test_no_retry_on_exit_outage (test_engine.Transaction.test_no_retry_on_exit_outage) ... ok
+test_no_write_when_safety_inconclusive (test_engine.Transaction.test_no_write_when_safety_inconclusive) ... ok
+test_passive_preview_audit_only (test_engine.Transaction.test_passive_preview_audit_only) ... ok
+test_pending_mode_blocks_manual_job_and_preview_checks_outer_family (test_engine.Transaction.test_pending_mode_blocks_manual_job_and_preview_checks_outer_family) ... ok
+test_power_loss_after_native_actions (test_engine.Transaction.test_power_loss_after_native_actions) ... ok
+test_preflight_required (test_engine.Transaction.test_preflight_required) ... ok
+test_repair_replacement_and_no_repair_if_ambiguous (test_engine.Transaction.test_repair_replacement_and_no_repair_if_ambiguous) ... ok
+test_restore_cannot_switch_modes_but_explicit_baseline_can (test_engine.Transaction.test_restore_cannot_switch_modes_but_explicit_baseline_can) ... ok
+test_retention_purged_when_paused (test_engine.Transaction.test_retention_purged_when_paused) ... ok
+test_retry_uses_only_new_draft (test_engine.Transaction.test_retry_uses_only_new_draft) ... ok
+test_same_pair_repair_and_manual_check (test_engine.Transaction.test_same_pair_repair_and_manual_check) ... ok
+test_single_manual_job_scheduled_rotation_and_restore (test_engine.Transaction.test_single_manual_job_scheduled_rotation_and_restore) ... ok
+test_single_no_second_server_no_fallback (test_engine.Transaction.test_single_no_second_server_no_fallback) ... ok
+test_single_watchdog_repair_and_replacement_use_active_mode (test_engine.Transaction.test_single_watchdog_repair_and_replacement_use_active_mode) ... ok
+test_stale_catalog_keeps_checking (test_engine.Transaction.test_stale_catalog_keeps_checking) ... ok
+test_timeout_remains_draft (test_engine.Transaction.test_timeout_remains_draft) ... ok
+test_unverified_rollback_critical (test_engine.Transaction.test_unverified_rollback_critical) ... ok
+test_versions_invalidate_plan (test_engine.Transaction.test_versions_invalidate_plan) ... ok
+test_wrong_exit_three_attempts (test_engine.Transaction.test_wrong_exit_three_attempts) ... ok
+test_native_migrate_twice_save_edit_conflict_remove (test_model.NativeProfile.test_native_migrate_twice_save_edit_conflict_remove) ... ok
+test_install_upgrade_remove (test_package.PackageLifecycle.test_install_upgrade_remove) ... ok
+test_refuse_other_abi_and_symlink (test_package.PackageLifecycle.test_refuse_other_abi_and_symlink) ... ok
+test_wait_for_workers_before_file_replacement (test_package.PackageLifecycle.test_wait_for_workers_before_file_replacement) ... ok
+test_worker_respects_package_gate (test_package.PackageLifecycle.test_worker_respects_package_gate) ... ok
+test_one_tick_and_boot_recovery (test_package.SchedulerFiles.test_one_tick_and_boot_recovery) ... ok
+test_package_identity_matches_install_instructions (test_package.SchedulerFiles.test_package_identity_matches_install_instructions) ... ok
+test_shell_syntax (test_package.SchedulerFiles.test_shell_syntax) ... ok
+test_autumn_fold_once_and_reboot (test_probes.CalendarTests.test_autumn_fold_once_and_reboot) ... ok
+test_clock_correction_and_skip_old_dates (test_probes.CalendarTests.test_clock_correction_and_skip_old_dates) ... ok
+test_disabled_and_weekdays (test_probes.CalendarTests.test_disabled_and_weekdays) ... ok
+test_spring_gap_first_real_minute (test_probes.CalendarTests.test_spring_gap_first_real_minute) ... ok
+test_clock_correction_does_not_open_limit (test_probes.Decisions.test_clock_correction_does_not_open_limit) ... ok
+test_grace_cooldown_rate_limit_and_recovery (test_probes.Decisions.test_grace_cooldown_rate_limit_and_recovery) ... ok
+test_no_injected_targets_or_out_of_range (test_probes.Decisions.test_no_injected_targets_or_out_of_range) ... ok
+test_uncertainty_interrupts_negative_sequence (test_probes.Decisions.test_uncertainty_interrupts_negative_sequence) ... ok
+test_admin_off_vs_hung_interface (test_probes.RuntimeTests.test_admin_off_vs_hung_interface) ... ok
+test_budget_and_unsafe_entry_skip (test_probes.RuntimeTests.test_budget_and_unsafe_entry_skip) ... ok
+test_delayed_handshake (test_probes.RuntimeTests.test_delayed_handshake) ... ok
+test_dual_stack_and_outer_family_separate (test_probes.RuntimeTests.test_dual_stack_and_outer_family_separate) ... ok
+test_endpoint_key_port_and_same_second_confirmed (test_probes.RuntimeTests.test_endpoint_key_port_and_same_second_confirmed) ... ok
+test_exit_mismatch_dns_offline_and_private_response (test_probes.RuntimeTests.test_exit_mismatch_dns_offline_and_private_response) ... ok
+test_exit_requires_its_own_peer_transfer (test_probes.RuntimeTests.test_exit_requires_its_own_peer_transfer) ... ok
+test_exit_schema_and_no_public_ip_in_result (test_probes.RuntimeTests.test_exit_schema_and_no_public_ip_in_result) ... ok
+test_idle_handshake_alone_never_repaired (test_probes.RuntimeTests.test_idle_handshake_alone_never_repaired) ... ok
+test_no_proof_no_tunnel_packets (test_probes.RuntimeTests.test_no_proof_no_tunnel_packets) ... ok
+test_no_wan_route_or_monitor_down (test_probes.RuntimeTests.test_no_wan_route_or_monitor_down) ... ok
+test_one_target_or_icmp_filtered (test_probes.RuntimeTests.test_one_target_or_icmp_filtered) ... ok
+test_rotating_stratified_sample_bounded_wan_measurements (test_probes.RuntimeTests.test_rotating_stratified_sample_bounded_wan_measurements) ... ok
+test_source_must_belong_only_to_selected_interface (test_probes.RuntimeTests.test_source_must_belong_only_to_selected_interface) ... ok
+test_stalled_peer_and_uncertain_wan (test_probes.RuntimeTests.test_stalled_peer_and_uncertain_wan) ... ok
+test_unchanged_handshake_and_no_transfer_not_accepted (test_probes.RuntimeTests.test_unchanged_handshake_and_no_transfer_not_accepted) ... ok
+test_public_exit_check_schema (test_probes_live.CheckContract.test_public_exit_check_schema) ... skipped 'requires MULLVAD_ONLINE=1'
+test_curl_no_proxy_and_verified_tls_loopback (test_routing.ClientCommands.test_curl_no_proxy_and_verified_tls_loopback) ... ok
+test_powershell_argv_and_dns_stub (test_routing.ClientCommands.test_powershell_argv_and_dns_stub) ... ok
+test_clients_ab_c_scope_nat_mvc_legacy_counters (test_routing.StaticChecks.test_clients_ab_c_scope_nat_mvc_legacy_counters) ... ok
+test_gateway_down_reported_leak_survives_rule_reload (test_routing.StaticChecks.test_gateway_down_reported_leak_survives_rule_reload) ... ok
+test_ipv6_privacy_dynamic_vlan_and_default_network (test_routing.StaticChecks.test_ipv6_privacy_dynamic_vlan_and_default_network) ... ok
+test_nat_order_tag_override_and_empty_alias (test_routing.StaticChecks.test_nat_order_tag_override_and_empty_alias) ... ok
+test_no_evidence_on_shadowed_or_unknown_probe_path (test_routing.StaticChecks.test_no_evidence_on_shadowed_or_unknown_probe_path) ... ok
+test_policy_requires_skip_and_no_nat_and_all_guards (test_routing.StaticChecks.test_policy_requires_skip_and_no_nat_and_all_guards) ... ok
+test_reject_commands_and_label_false_positive (test_routing.StaticChecks.test_reject_commands_and_label_false_positive) ... ok
+test_reject_wrong_tag_protocol_gateway_inversion_and_shadow (test_routing.StaticChecks.test_reject_wrong_tag_protocol_gateway_inversion_and_shadow) ... ok
+test_review_each_family_invalidation_and_absent_evidence (test_routing.StaticChecks.test_review_each_family_invalidation_and_absent_evidence) ... ok
+test_second_wan_and_both_skip_behaviors (test_routing.StaticChecks.test_second_wan_and_both_skip_behaviors) ... ok
+test_cache_72h_expiry_and_backward_clock (test_selection.CatalogTests.test_cache_72h_expiry_and_backward_clock) ... ok
+test_duplicate_identity_quarantines_all (test_selection.CatalogTests.test_duplicate_identity_quarantines_all) ... ok
+test_empty_schema_shrink_malformed_keep_previous (test_selection.CatalogTests.test_empty_schema_shrink_malformed_keep_previous) ... ok
+test_first_single_only_catalog_and_preserve_known_exit_ports (test_selection.CatalogTests.test_first_single_only_catalog_and_preserve_known_exit_ports) ... ok
+test_gzip_and_truncation (test_selection.CatalogTests.test_gzip_and_truncation) ... ok
+test_high_bit_aliases_same_key (test_selection.CatalogTests.test_high_bit_aliases_same_key) ... ok
+test_incomplete_content_length_and_unsupported_encoding (test_selection.CatalogTests.test_incomplete_content_length_and_unsupported_encoding) ... ok
+test_invalid_key_port_booleans_labels_and_allowlist (test_selection.CatalogTests.test_invalid_key_port_booleans_labels_and_allowlist) ... ok
+test_maximum_before_after_decompression (test_selection.CatalogTests.test_maximum_before_after_decompression) ... ok
+test_new_removed_countries_and_hosts (test_selection.CatalogTests.test_new_removed_countries_and_hosts) ... ok
+test_public_literals_only (test_selection.CatalogTests.test_public_literals_only) ... ok
+test_rate_limit_backoff_429_persists (test_selection.CatalogTests.test_rate_limit_backoff_429_persists) ... ok
+test_tls_failure_timeout_redirect_http_and_corruption (test_selection.CatalogTests.test_tls_failure_timeout_redirect_http_and_corruption) ... ok
+test_worldwide_inactive_non_wg_optional_unknown (test_selection.CatalogTests.test_worldwide_inactive_non_wg_optional_unknown) ... ok
+test_city_provider_ownership_host_and_conflict (test_selection.SelectionTests.test_city_provider_ownership_host_and_conflict) ... ok
+test_de_both_entry_only_exit_only_neither (test_selection.SelectionTests.test_de_both_entry_only_exit_only_neither) ... ok
+test_e2e_preferred_formula_stale_site_not_two_wan_pings (test_selection.SelectionTests.test_e2e_preferred_formula_stale_site_not_two_wan_pings) ... ok
+test_empty_positive_negative_lists (test_selection.SelectionTests.test_empty_positive_negative_lists) ... ok
+test_europe_eu_and_de_only (test_selection.SelectionTests.test_europe_eu_and_de_only) ... ok
+test_exclusion_wins_manual_watchdog_baseline (test_selection.SelectionTests.test_exclusion_wins_manual_watchdog_baseline) ... ok
+test_existing_single_hop_not_rotation_fallback (test_selection.SelectionTests.test_existing_single_hop_not_rotation_fallback) ... ok
+test_explicit_baseline_either_mode_always_obeys_country_policy (test_selection.SelectionTests.test_explicit_baseline_either_mode_always_obeys_country_policy) ... ok
+test_hard_filters_apply_to_exploration (test_selection.SelectionTests.test_hard_filters_apply_to_exploration) ... ok
+test_history_roles_soft_only_blocked_hard (test_selection.SelectionTests.test_history_roles_soft_only_blocked_hard) ... ok
+test_incomparable_paths_discard_samples (test_selection.SelectionTests.test_incomparable_paths_discard_samples) ... ok
+test_input_validation (test_selection.SelectionTests.test_input_validation) ... ok
+test_loss_unknown_and_jitter (test_selection.SelectionTests.test_loss_unknown_and_jitter) ... ok
+test_managed_restore_and_repair_never_change_mode_or_family (test_selection.SelectionTests.test_managed_restore_and_repair_never_change_mode_or_family) ... ok
+test_missing_port_role_eligibility (test_selection.SelectionTests.test_missing_port_role_eligibility) ... ok
+test_multihop_exact_mapping_both_families (test_selection.SelectionTests.test_multihop_exact_mapping_both_families) ... ok
+test_new_hops_no_swap_and_small_pool (test_selection.SelectionTests.test_new_hops_no_swap_and_small_pool) ... ok
+test_no_direct_exit_measurement_in_score (test_selection.SelectionTests.test_no_direct_exit_measurement_in_score) ... ok
+test_shortlist_reproducible_weighted_random (test_selection.SelectionTests.test_shortlist_reproducible_weighted_random) ... ok
+test_single_filters_summary_no_exit_dependency (test_selection.SelectionTests.test_single_filters_summary_no_exit_dependency) ... ok
+test_single_mapping_outer_ip_own_key_and_fixed_port (test_selection.SelectionTests.test_single_mapping_outer_ip_own_key_and_fixed_port) ... ok
+test_single_metrics_separate_from_multihop_site (test_selection.SelectionTests.test_single_metrics_separate_from_multihop_site) ... ok
+test_single_mode_requires_explicit_boolean_and_matching_hosts (test_selection.SelectionTests.test_single_mode_requires_explicit_boolean_and_matching_hosts) ... ok
+test_single_planned_change_history_and_temporary_ban (test_selection.SelectionTests.test_single_planned_change_history_and_temporary_ban) ... ok
+test_public_relay_contract (test_selection_live.LiveContract.test_public_relay_contract) ... skipped 'requires MULLVAD_ONLINE=1'
+
+----------------------------------------------------------------------
+Ran 130 tests in 3.563s
+
+OK (skipped=2)
+✔ English UI, initial passive page, no refresh or job on load
+✔ German UI, escaping, scoped peers, no substitution on instance switch
+✔ Country selections persist across search and pages, typed JSON, no activation
+✔ Preview double-click produces only one read-only job
+✔ Validation errors shown at field. No POST on cancelled rotation.
+✔ Read-only audit does not activate. Manual evidence sent only via the record endpoint.
+✔ Preset requires confirmation and copy preserves the chosen countries
+✔ Active WAN entry probe results are labelled separately from previews
+✔ New profiles default to one relay on UDP 51820, legacy profiles keep multihop
+✔ Single-hop catalogue, selection, preview and manual job use one relay
+✔ Changing the mode is a draft edit and preserves inactive exit choices
+✔ Saved single-hop draft and active multihop settings are distinct
+ℹ tests 12
+ℹ suites 0
+ℹ pass 12
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2165.952295
+
+core-26.7.11
+Python and XML syntax OK
+No syntax errors detected in src/opnsense/scripts/MullvadRotator/adapter.php
+No syntax errors detected in src/opnsense/scripts/MullvadRotator/profiles.php
+No syntax errors detected in src/opnsense/scripts/MullvadRotator/guards.php
+No syntax errors detected in src/opnsense/scripts/MullvadRotator/model.php
+No syntax errors detected in src/opnsense/scripts/MullvadRotator/native.php
+No syntax errors detected in src/opnsense/mvc/app/models/OPNsense/MullvadRotator/Rotator.php
+No syntax errors detected in src/opnsense/mvc/app/models/OPNsense/MullvadRotator/Migrations/M1_0_0.php
+No syntax errors detected in src/opnsense/mvc/app/controllers/OPNsense/MullvadRotator/Api/StatusController.php
+No syntax errors detected in src/opnsense/mvc/app/controllers/OPNsense/MullvadRotator/Api/BridgeController.php
+No syntax errors detected in src/opnsense/mvc/app/controllers/OPNsense/MullvadRotator/Api/ServiceController.php
+No syntax errors detected in src/opnsense/mvc/app/controllers/OPNsense/MullvadRotator/Api/SettingsController.php
+No syntax errors detected in src/opnsense/mvc/app/controllers/OPNsense/MullvadRotator/IndexController.php
+No syntax errors detected in tests/test_adapter_native.php
+No syntax errors detected in tests/test_ui_native.php
+No syntax errors detected in tests/model.php
+No syntax errors detected in tests/test_acl.php
+test_global_readonly_privilege (test_acl.NativeAccessTests.test_global_readonly_privilege) ... ok
+test_input_size_uuid_and_request_file (test_acl.NativeAccessTests.test_input_size_uuid_and_request_file) ... ok
+test_native_acl_roles_job_history_and_export (test_acl.NativeAccessTests.test_native_acl_roles_job_history_and_export) ... ok
+test_native_routes_verbs_and_fixed_actions (test_acl.NativeAccessTests.test_native_routes_verbs_and_fixed_actions) ... ok
+test_session_csrf_missing_invalid_valid (test_acl.NativeAccessTests.test_session_csrf_missing_invalid_valid) ... ok
+test_core_inventory_validation_three_fields_and_configd_arguments (test_adapter.TestAdapter.test_core_inventory_validation_three_fields_and_configd_arguments) ... ok
+test_identity_conflict_and_compare_and_swap (test_adapter.TestAdapter.test_identity_conflict_and_compare_and_swap) ... ok
+test_never_pass_empty_vhid_peer_or_noncanonical_uuid (test_adapter.TestAdapter.test_never_pass_empty_vhid_peer_or_noncanonical_uuid) ... ok
+test_no_backup_automation_or_disabled (test_adapter.TestAdapter.test_no_backup_automation_or_disabled) ... ok
+test_no_private_peer_or_bad_key (test_adapter.TestAdapter.test_no_private_peer_or_bad_key) ... ok
+test_no_unsafe_routes_or_gateways (test_adapter.TestAdapter.test_no_unsafe_routes_or_gateways) ... ok
+test_shared_even_if_disabled (test_adapter.TestAdapter.test_shared_even_if_disabled) ... ok
+test_wg7_rename_and_recreate (test_adapter.TestAdapter.test_wg7_rename_and_recreate) ... ok
+test_activation_rotation_previous_and_release (test_engine.Transaction.test_activation_rotation_previous_and_release) ... ok
+test_bad_journal (test_engine.Transaction.test_bad_journal) ... ok
+test_baseline_explicit (test_engine.Transaction.test_baseline_explicit) ... ok
+test_block_illegal_manual_and_old_baseline (test_engine.Transaction.test_block_illegal_manual_and_old_baseline) ... ok
+test_clean_job_output_and_queued_timeout (test_engine.Transaction.test_clean_job_output_and_queued_timeout) ... ok
+test_committed_while_policy_changed_or_cache_expired (test_engine.Transaction.test_committed_while_policy_changed_or_cache_expired) ... ok
+test_default_single_and_lazy_upgrade_of_both_legacy_snapshots (test_engine.Transaction.test_default_single_and_lazy_upgrade_of_both_legacy_snapshots) ... ok
+test_endpoint_only_mode_switch_keeps_session_and_rechecks_exit (test_engine.Transaction.test_endpoint_only_mode_switch_keeps_session_and_rechecks_exit) ... ok
+test_failed_switch_restores_active_multihop_and_keeps_single_draft (test_engine.Transaction.test_failed_switch_restores_active_multihop_and_keeps_single_draft) ... ok
+test_input_rejection_exclusivity_and_history (test_engine.Transaction.test_input_rejection_exclusivity_and_history) ... ok
+test_job_dedup_tick_and_ui (test_engine.Transaction.test_job_dedup_tick_and_ui) ... ok
+test_loss_after_each_journal_boundary (test_engine.Transaction.test_loss_after_each_journal_boundary) ... ok
+test_measure_honours_single_draft_without_changing_active_peer (test_engine.Transaction.test_measure_honours_single_draft_without_changing_active_peer) ... ok
+test_no_blind_rollback (test_engine.Transaction.test_no_blind_rollback) ... ok
+test_no_retry_on_exit_outage (test_engine.Transaction.test_no_retry_on_exit_outage) ... ok
+test_no_write_when_safety_inconclusive (test_engine.Transaction.test_no_write_when_safety_inconclusive) ... ok
+test_passive_preview_audit_only (test_engine.Transaction.test_passive_preview_audit_only) ... ok
+test_pending_mode_blocks_manual_job_and_preview_checks_outer_family (test_engine.Transaction.test_pending_mode_blocks_manual_job_and_preview_checks_outer_family) ... ok
+test_power_loss_after_native_actions (test_engine.Transaction.test_power_loss_after_native_actions) ... ok
+test_preflight_required (test_engine.Transaction.test_preflight_required) ... ok
+test_repair_replacement_and_no_repair_if_ambiguous (test_engine.Transaction.test_repair_replacement_and_no_repair_if_ambiguous) ... ok
+test_restore_cannot_switch_modes_but_explicit_baseline_can (test_engine.Transaction.test_restore_cannot_switch_modes_but_explicit_baseline_can) ... ok
+test_retention_purged_when_paused (test_engine.Transaction.test_retention_purged_when_paused) ... ok
+test_retry_uses_only_new_draft (test_engine.Transaction.test_retry_uses_only_new_draft) ... ok
+test_same_pair_repair_and_manual_check (test_engine.Transaction.test_same_pair_repair_and_manual_check) ... ok
+test_single_manual_job_scheduled_rotation_and_restore (test_engine.Transaction.test_single_manual_job_scheduled_rotation_and_restore) ... ok
+test_single_no_second_server_no_fallback (test_engine.Transaction.test_single_no_second_server_no_fallback) ... ok
+test_single_watchdog_repair_and_replacement_use_active_mode (test_engine.Transaction.test_single_watchdog_repair_and_replacement_use_active_mode) ... ok
+test_stale_catalog_keeps_checking (test_engine.Transaction.test_stale_catalog_keeps_checking) ... ok
+test_timeout_remains_draft (test_engine.Transaction.test_timeout_remains_draft) ... ok
+test_unverified_rollback_critical (test_engine.Transaction.test_unverified_rollback_critical) ... ok
+test_versions_invalidate_plan (test_engine.Transaction.test_versions_invalidate_plan) ... ok
+test_wrong_exit_three_attempts (test_engine.Transaction.test_wrong_exit_three_attempts) ... ok
+test_native_migrate_twice_save_edit_conflict_remove (test_model.NativeProfile.test_native_migrate_twice_save_edit_conflict_remove) ... ok
+test_install_upgrade_remove (test_package.PackageLifecycle.test_install_upgrade_remove) ... ok
+test_refuse_other_abi_and_symlink (test_package.PackageLifecycle.test_refuse_other_abi_and_symlink) ... ok
+test_wait_for_workers_before_file_replacement (test_package.PackageLifecycle.test_wait_for_workers_before_file_replacement) ... ok
+test_worker_respects_package_gate (test_package.PackageLifecycle.test_worker_respects_package_gate) ... ok
+test_one_tick_and_boot_recovery (test_package.SchedulerFiles.test_one_tick_and_boot_recovery) ... ok
+test_package_identity_matches_install_instructions (test_package.SchedulerFiles.test_package_identity_matches_install_instructions) ... ok
+test_shell_syntax (test_package.SchedulerFiles.test_shell_syntax) ... ok
+test_autumn_fold_once_and_reboot (test_probes.CalendarTests.test_autumn_fold_once_and_reboot) ... ok
+test_clock_correction_and_skip_old_dates (test_probes.CalendarTests.test_clock_correction_and_skip_old_dates) ... ok
+test_disabled_and_weekdays (test_probes.CalendarTests.test_disabled_and_weekdays) ... ok
+test_spring_gap_first_real_minute (test_probes.CalendarTests.test_spring_gap_first_real_minute) ... ok
+test_clock_correction_does_not_open_limit (test_probes.Decisions.test_clock_correction_does_not_open_limit) ... ok
+test_grace_cooldown_rate_limit_and_recovery (test_probes.Decisions.test_grace_cooldown_rate_limit_and_recovery) ... ok
+test_no_injected_targets_or_out_of_range (test_probes.Decisions.test_no_injected_targets_or_out_of_range) ... ok
+test_uncertainty_interrupts_negative_sequence (test_probes.Decisions.test_uncertainty_interrupts_negative_sequence) ... ok
+test_admin_off_vs_hung_interface (test_probes.RuntimeTests.test_admin_off_vs_hung_interface) ... ok
+test_budget_and_unsafe_entry_skip (test_probes.RuntimeTests.test_budget_and_unsafe_entry_skip) ... ok
+test_delayed_handshake (test_probes.RuntimeTests.test_delayed_handshake) ... ok
+test_dual_stack_and_outer_family_separate (test_probes.RuntimeTests.test_dual_stack_and_outer_family_separate) ... ok
+test_endpoint_key_port_and_same_second_confirmed (test_probes.RuntimeTests.test_endpoint_key_port_and_same_second_confirmed) ... ok
+test_exit_mismatch_dns_offline_and_private_response (test_probes.RuntimeTests.test_exit_mismatch_dns_offline_and_private_response) ... ok
+test_exit_requires_its_own_peer_transfer (test_probes.RuntimeTests.test_exit_requires_its_own_peer_transfer) ... ok
+test_exit_schema_and_no_public_ip_in_result (test_probes.RuntimeTests.test_exit_schema_and_no_public_ip_in_result) ... ok
+test_idle_handshake_alone_never_repaired (test_probes.RuntimeTests.test_idle_handshake_alone_never_repaired) ... ok
+test_no_proof_no_tunnel_packets (test_probes.RuntimeTests.test_no_proof_no_tunnel_packets) ... ok
+test_no_wan_route_or_monitor_down (test_probes.RuntimeTests.test_no_wan_route_or_monitor_down) ... ok
+test_one_target_or_icmp_filtered (test_probes.RuntimeTests.test_one_target_or_icmp_filtered) ... ok
+test_rotating_stratified_sample_bounded_wan_measurements (test_probes.RuntimeTests.test_rotating_stratified_sample_bounded_wan_measurements) ... ok
+test_source_must_belong_only_to_selected_interface (test_probes.RuntimeTests.test_source_must_belong_only_to_selected_interface) ... ok
+test_stalled_peer_and_uncertain_wan (test_probes.RuntimeTests.test_stalled_peer_and_uncertain_wan) ... ok
+test_unchanged_handshake_and_no_transfer_not_accepted (test_probes.RuntimeTests.test_unchanged_handshake_and_no_transfer_not_accepted) ... ok
+test_public_exit_check_schema (test_probes_live.CheckContract.test_public_exit_check_schema) ... skipped 'requires MULLVAD_ONLINE=1'
+test_curl_no_proxy_and_verified_tls_loopback (test_routing.ClientCommands.test_curl_no_proxy_and_verified_tls_loopback) ... ok
+test_powershell_argv_and_dns_stub (test_routing.ClientCommands.test_powershell_argv_and_dns_stub) ... ok
+test_clients_ab_c_scope_nat_mvc_legacy_counters (test_routing.StaticChecks.test_clients_ab_c_scope_nat_mvc_legacy_counters) ... ok
+test_gateway_down_reported_leak_survives_rule_reload (test_routing.StaticChecks.test_gateway_down_reported_leak_survives_rule_reload) ... ok
+test_ipv6_privacy_dynamic_vlan_and_default_network (test_routing.StaticChecks.test_ipv6_privacy_dynamic_vlan_and_default_network) ... ok
+test_nat_order_tag_override_and_empty_alias (test_routing.StaticChecks.test_nat_order_tag_override_and_empty_alias) ... ok
+test_no_evidence_on_shadowed_or_unknown_probe_path (test_routing.StaticChecks.test_no_evidence_on_shadowed_or_unknown_probe_path) ... ok
+test_policy_requires_skip_and_no_nat_and_all_guards (test_routing.StaticChecks.test_policy_requires_skip_and_no_nat_and_all_guards) ... ok
+test_reject_commands_and_label_false_positive (test_routing.StaticChecks.test_reject_commands_and_label_false_positive) ... ok
+test_reject_wrong_tag_protocol_gateway_inversion_and_shadow (test_routing.StaticChecks.test_reject_wrong_tag_protocol_gateway_inversion_and_shadow) ... ok
+test_review_each_family_invalidation_and_absent_evidence (test_routing.StaticChecks.test_review_each_family_invalidation_and_absent_evidence) ... ok
+test_second_wan_and_both_skip_behaviors (test_routing.StaticChecks.test_second_wan_and_both_skip_behaviors) ... ok
+test_cache_72h_expiry_and_backward_clock (test_selection.CatalogTests.test_cache_72h_expiry_and_backward_clock) ... ok
+test_duplicate_identity_quarantines_all (test_selection.CatalogTests.test_duplicate_identity_quarantines_all) ... ok
+test_empty_schema_shrink_malformed_keep_previous (test_selection.CatalogTests.test_empty_schema_shrink_malformed_keep_previous) ... ok
+test_first_single_only_catalog_and_preserve_known_exit_ports (test_selection.CatalogTests.test_first_single_only_catalog_and_preserve_known_exit_ports) ... ok
+test_gzip_and_truncation (test_selection.CatalogTests.test_gzip_and_truncation) ... ok
+test_high_bit_aliases_same_key (test_selection.CatalogTests.test_high_bit_aliases_same_key) ... ok
+test_incomplete_content_length_and_unsupported_encoding (test_selection.CatalogTests.test_incomplete_content_length_and_unsupported_encoding) ... ok
+test_invalid_key_port_booleans_labels_and_allowlist (test_selection.CatalogTests.test_invalid_key_port_booleans_labels_and_allowlist) ... ok
+test_maximum_before_after_decompression (test_selection.CatalogTests.test_maximum_before_after_decompression) ... ok
+test_new_removed_countries_and_hosts (test_selection.CatalogTests.test_new_removed_countries_and_hosts) ... ok
+test_public_literals_only (test_selection.CatalogTests.test_public_literals_only) ... ok
+test_rate_limit_backoff_429_persists (test_selection.CatalogTests.test_rate_limit_backoff_429_persists) ... ok
+test_tls_failure_timeout_redirect_http_and_corruption (test_selection.CatalogTests.test_tls_failure_timeout_redirect_http_and_corruption) ... ok
+test_worldwide_inactive_non_wg_optional_unknown (test_selection.CatalogTests.test_worldwide_inactive_non_wg_optional_unknown) ... ok
+test_city_provider_ownership_host_and_conflict (test_selection.SelectionTests.test_city_provider_ownership_host_and_conflict) ... ok
+test_de_both_entry_only_exit_only_neither (test_selection.SelectionTests.test_de_both_entry_only_exit_only_neither) ... ok
+test_e2e_preferred_formula_stale_site_not_two_wan_pings (test_selection.SelectionTests.test_e2e_preferred_formula_stale_site_not_two_wan_pings) ... ok
+test_empty_positive_negative_lists (test_selection.SelectionTests.test_empty_positive_negative_lists) ... ok
+test_europe_eu_and_de_only (test_selection.SelectionTests.test_europe_eu_and_de_only) ... ok
+test_exclusion_wins_manual_watchdog_baseline (test_selection.SelectionTests.test_exclusion_wins_manual_watchdog_baseline) ... ok
+test_existing_single_hop_not_rotation_fallback (test_selection.SelectionTests.test_existing_single_hop_not_rotation_fallback) ... ok
+test_explicit_baseline_either_mode_always_obeys_country_policy (test_selection.SelectionTests.test_explicit_baseline_either_mode_always_obeys_country_policy) ... ok
+test_hard_filters_apply_to_exploration (test_selection.SelectionTests.test_hard_filters_apply_to_exploration) ... ok
+test_history_roles_soft_only_blocked_hard (test_selection.SelectionTests.test_history_roles_soft_only_blocked_hard) ... ok
+test_incomparable_paths_discard_samples (test_selection.SelectionTests.test_incomparable_paths_discard_samples) ... ok
+test_input_validation (test_selection.SelectionTests.test_input_validation) ... ok
+test_loss_unknown_and_jitter (test_selection.SelectionTests.test_loss_unknown_and_jitter) ... ok
+test_managed_restore_and_repair_never_change_mode_or_family (test_selection.SelectionTests.test_managed_restore_and_repair_never_change_mode_or_family) ... ok
+test_missing_port_role_eligibility (test_selection.SelectionTests.test_missing_port_role_eligibility) ... ok
+test_multihop_exact_mapping_both_families (test_selection.SelectionTests.test_multihop_exact_mapping_both_families) ... ok
+test_new_hops_no_swap_and_small_pool (test_selection.SelectionTests.test_new_hops_no_swap_and_small_pool) ... ok
+test_no_direct_exit_measurement_in_score (test_selection.SelectionTests.test_no_direct_exit_measurement_in_score) ... ok
+test_shortlist_reproducible_weighted_random (test_selection.SelectionTests.test_shortlist_reproducible_weighted_random) ... ok
+test_single_filters_summary_no_exit_dependency (test_selection.SelectionTests.test_single_filters_summary_no_exit_dependency) ... ok
+test_single_mapping_outer_ip_own_key_and_fixed_port (test_selection.SelectionTests.test_single_mapping_outer_ip_own_key_and_fixed_port) ... ok
+test_single_metrics_separate_from_multihop_site (test_selection.SelectionTests.test_single_metrics_separate_from_multihop_site) ... ok
+test_single_mode_requires_explicit_boolean_and_matching_hosts (test_selection.SelectionTests.test_single_mode_requires_explicit_boolean_and_matching_hosts) ... ok
+test_single_planned_change_history_and_temporary_ban (test_selection.SelectionTests.test_single_planned_change_history_and_temporary_ban) ... ok
+test_public_relay_contract (test_selection_live.LiveContract.test_public_relay_contract) ... skipped 'requires MULLVAD_ONLINE=1'
+
+----------------------------------------------------------------------
+Ran 130 tests in 3.200s
+
+OK (skipped=2)
+✔ English UI, initial passive page, no refresh or job on load
+✔ German UI, escaping, scoped peers, no substitution on instance switch
+✔ Country selections persist across search and pages, typed JSON, no activation
+✔ Preview double-click produces only one read-only job
+✔ Validation errors shown at field. No POST on cancelled rotation.
+✔ Read-only audit does not activate. Manual evidence sent only via the record endpoint.
+✔ Preset requires confirmation and copy preserves the chosen countries
+✔ Active WAN entry probe results are labelled separately from previews
+✔ New profiles default to one relay on UDP 51820, legacy profiles keep multihop
+✔ Single-hop catalogue, selection, preview and manual job use one relay
+✔ Changing the mode is a draft edit and preserves inactive exit choices
+✔ Saved single-hop draft and active multihop settings are distinct
+ℹ tests 12
+ℹ suites 0
+ℹ pass 12
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1780.407363
+
+HTTPS
+test_public_exit_check_schema (test_probes_live.CheckContract.test_public_exit_check_schema) ... ok
+test_public_relay_contract (test_selection_live.LiveContract.test_public_relay_contract) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 1.767s
+
+OK
+Exit API status 200, boolean present, hostname present: False
+WG 564 active 512 countries 50 catalog hash b7b6a58c6eee082e9c017f14d762a35aaafed61c620f9c02f1769598a594ecc7

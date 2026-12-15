@@ -1,0 +1,311 @@
+// Run using Node's built-in test runner and jsdom. No live firewall, network or browser session.
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const fs = require('node:fs');
+const {JSDOM} = require('jsdom');
+const read = file => fs.readFileSync(path.join(__dirname, '../src/opnsense', file), 'utf8');
+const uuid = i => '00000000-0000-4000-8000-' + String(i).padStart(12, '0');
+const profile = {
+    multihop:true, ban_minutes:60, id:uuid(1), name:'Home', server:uuid(2), peer:uuid(3), instance:7, interface:'opt7', gateway4:uuid(4),
+    gateway6:'', wan:'wan', uplinks:['wan','wan2'], source_interfaces:['lan'], source_alias:'CLIENTS', local_alias:'LOCAL',
+    alias6:'', outer:4, ipv6:'block', entry_countries:['DE'], exit_countries:['FR'], excluded_countries:[],
+    different_countries:true, different_providers:false, no_swap:true, entry_mode:'include', exit_mode:'include',
+    entry_hosts:[],exit_hosts:[],entry_providers:[],exit_providers:[],entry_cities:[],exit_cities:[],
+    entry_owned:'any',exit_owned:'any',schedule:true,days:[1,3],at:'04:00',refresh_at:'03:45',target_ms:50,
+    attempts:3,interval:5,threshold:3,watchdog:false,limit:3,retries:1,cooldown:15,grace:120,retention:30,
+    targets:['cloudflare','quad9']
+};
+const badName = '<img src=x onerror=alert(1)>';
+const formXML = read('mvc/app/controllers/OPNsense/MullvadRotator/forms/profile.xml');
+const volt = read('mvc/app/views/OPNsense/MullvadRotator/index.volt');
+const relay = (n, country) => ({
+    hostname:'test-wg-' + String(n).padStart(3, '0'), active:true, country_code:country, city_name:'City',
+    provider:badName, entry_reasons:n % 2 ? ['country_filter'] : [], exit_reasons:n % 2 ? [] : ['country_filter']
+});
+const server = (i,id,peer) => ({uuid:uuid(id), name:'Alpha', instance:i, interface:'wg' + i,
+    enabled:true, disableroutes:true, peers:[uuid(peer)], tunneladdress:['10.0.0.1/32']});
+const inv = {servers:[server(7,2,3),server(12,8,9)], clients:[3,9].map(n => ({
+    name:'Peer ' + n,uuid:uuid(n),enabled:true,serveraddress:'8.8.8.8',serverport:51820
+})), enabled:true,supported:true,aliases:['CLIENTS','LOCAL'].map(name => ({name,type:'host'})),
+gateways:[{uuid:uuid(4),interface:'opt7',family:4,name:'VPN',gateway:'10.0.0.2'}],
+interfaces:['lan','wan','wan2','opt7','opt12'].map(id => ({id, device:id.replace('opt','wg'), name:id})),timezone:'Europe/Berlin'};
+
+async function page(lang = 'en-US', fresh = false, draft = false, variant = 'multi') {
+    // Render only the native profile form's control contract (no fake backend in package).
+    const xml = new JSDOM(formXML,{contentType:'text/xml'}).window.document;
+    const rows = [...xml.querySelectorAll('field')].map(f => {
+        const val = k => f.querySelector(k).textContent;
+        const id = val('id');
+        const input = val('type') === 'checkbox' ? '<input type="checkbox" id="' + id + '">' :
+            val('type') === 'text' ? '<input id="' + id + '">' :
+            '<select id="' + id + '"' + (val('type') === 'select_multiple' ? ' multiple' : '') + '></select>';
+        return '<tr><td id="control_label_' + id + '"><b>' + val('label') + '</b></td><td>' + input + '</td><td></td></tr>';
+    }).join('');
+    const form = '<form id="mv_profile_form"><table>' + rows + '</table></form>';
+    const rendered = process.env.MV_PAGE_FIXTURE ? fs.readFileSync(process.env.MV_PAGE_FIXTURE, 'utf8') :
+        volt.replace(/\{\{ partial\(.*\}\}/, form);
+    const html = '<html lang="' + lang + '"><body>' + rendered + '</body></html>';
+    const {window:w} = new JSDOM(html,{runScripts:'outside-only'});
+    w.structuredClone = structuredClone;
+    w.HTMLElement.prototype.scrollIntoView = () => {};
+    w.confirm = () => true;
+    const status = {id:profile.id,rev:'v1',draft:profile,active:profile,paused:false,
+        state:{current:['test-wg-000','test-wg-001'],runtime:{loaded_endpoint:'8.8.8.8:51820'},managed:true}};
+    if (variant === 'single' || variant === 'transition') {
+        status.draft = {...profile, multihop:false};
+        status.state.preview = {ranked:[{entry:'test-wg-002',exit:'test-wg-002'}]};
+        status.state.pending = variant === 'transition';
+        if (variant === 'single') {
+            status.active = status.draft;
+            status.state.current = ['test-wg-000','test-wg-000'];
+        }
+    }
+    if (variant === 'legacy') {
+        status.draft = {...profile};
+        delete status.draft.multihop;
+        status.active = status.draft;
+    }
+    if (draft) {
+        status.active = null;
+        status.paused = true;
+        status.state = {pending:true, preview:{ranked:[{entry:'test-wg-000',exit:'test-wg-001'}]}};
+    }
+    const requests = [];
+    let saveError = null, result = {};
+    w.$ = {ajax:async request => {
+        const endpoint = request.url.slice('/api/mullvadrotator/'.length);
+        requests.push({endpoint,method:request.method || 'GET',body:request.data && JSON.parse(request.data)});
+        if (endpoint === 'status/index') return {ok:true,inventory:inv,profiles:fresh ? [] : [status],
+            defaults:{...profile,multihop:false},catalog:{fetched:fresh ? 0 : 1000}, now:2000};
+        if (endpoint.startsWith('status/catalog')) return {ok:true,relays:fresh ? [] :
+            Array.from({length:53},(_,n)=>relay(n,n%2?'FR':'DE')),summary:{
+                countries:{DE:{total:27,entry:27,exit:0,pairs:702},FR:{total:26,entry:0,exit:26,pairs:0}},
+                eu:['DE','FR'],europe:['DE','FR','CH'],pairs:status.draft.multihop === false ? 27 : 702
+            }};
+        if (endpoint.startsWith('status/history')) return {ok:true,history:[],records:[],checks:[]};
+        if (endpoint === 'settings/save') return saveError || {ok:true,id:profile.id};
+        if (endpoint.startsWith('status/job/')) return {ok:true,status:'done',progress:100,result};
+        if (endpoint === 'service/measure') {
+            result = {'test-wg-002':{ms:30,loss:12,jitter:5,time:2000}};
+            return {ok:true,job:uuid(20)};
+        }
+        if (endpoint === 'status/audit' || endpoint === 'settings/record') {
+            result = {verified:endpoint === 'settings/record', fingerprint:'test',sources:['192.0.2.10'],findings:[],counters:{7:1}};
+            return {ok:true,job:uuid(14)};
+        }
+        if (endpoint === 'service/manual') return {ok:true,job:uuid(15)};
+        if (endpoint === 'status/preview') return {ok:true,job:uuid(12)};
+        throw new Error('Unexpected request');
+    }};
+    for (const script of ['common','catalog','routing','index']) w.eval(read('www/js/mullvadrotator/' + script + '.js'));
+    await w.mvStart();
+    const d = w.document;
+    const get = id => d.getElementById('mv_' + id);
+    const button = text => [...d.querySelectorAll('button')].find(e => e.textContent === text);
+    const submit = (id, value) => {
+        const input = get(id);
+        input.value = value;
+        input.dispatchEvent(new w.Event('change'));
+    };
+    assert.equal(get('msg').textContent,'');
+    return {get,d,button,requests,submit,w, error:e => {saveError=e;}};
+}
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test('English UI, initial passive page, no refresh or job on load',async () => {
+    const {get,requests,d,w} = await page('en-US',true);
+    assert.match(get('overview').textContent,/Choose the existing tunnel/);
+    assert.match(get('catalog').textContent,/No validated catalogue/);
+    assert.ok(requests.every(r=>r.method === 'GET'));
+    assert.equal(d.querySelectorAll('#mv_nav li').length,7);
+    w.close();
+});
+
+test('German UI, escaping, scoped peers, no substitution on instance switch',async () => {
+    const {get,submit,d,w} = await page('de-DE');
+    assert.match(get('link_overview').textContent,/Übersicht/);
+    assert.match(get('profiles').textContent,/allein routet keine Clients/);
+    assert.match(get('catalog').textContent,/<img/);
+    assert.equal(d.querySelectorAll('img').length,0);
+    assert.equal(get('server').value,uuid(2));
+    assert.deepEqual([...get('peer').options].map(o=>o.value),['',uuid(3)]);
+    submit('server',uuid(8));
+    assert.equal(get('peer').value,'');
+    assert.deepEqual([...get('peer').options].map(o=>o.value),['',uuid(9)]);
+    assert.equal(get('interface').value,'');
+    assert.equal(get('gateway4').value,'');
+    w.close();
+});
+
+test('Country selections persist across search and pages, typed JSON, no activation',async () => {
+    const {get,button,requests,d,w} = await page();
+    get('link_catalog').click();
+    d.querySelector('[aria-label="Entry · FR · France"]').click();
+    button('Next').click();
+    assert.match(get('catalog').querySelector('.table-responsive:last-child:not(.mv-grid)').textContent,/test-wg-025/);
+    const search = d.querySelector('input[type="search"]');
+    search.value = 'wg-052';
+    search.dispatchEvent(new w.Event('input'));
+    assert.equal(get('catalog').querySelector('.table-responsive:last-child:not(.mv-grid) tbody').rows.length,1);
+    get('different_countries').click();
+    button('Save draft').click();
+    await tick();
+    const post = requests.filter(r => r.method === 'POST');
+    assert.equal(post.length,1);
+    assert.equal(post[0].endpoint,'settings/save');
+    assert.deepEqual(post[0].body.profile.entry_countries,['DE','FR']);
+    assert.equal(post[0].body.profile.different_countries,false);
+    assert.equal(post[0].body.profile.rev,'v1');
+    assert.equal(post[0].body.profile.instance,7);
+    w.close();
+});
+
+test('Preview double-click produces only one read-only job',async () => {
+    const {get,button,requests,w} = await page();
+    get('link_rotation').click();
+    const preview = button('Preview');
+    preview.click();
+    preview.click();
+    await tick();
+    assert.deepEqual(requests.filter(r=>r.method === 'POST').map(r=>r.endpoint),['status/preview']);
+    assert.ok(requests.some(r=>r.endpoint === 'status/job/' + uuid(12)));
+    assert.ok(!button('Apply rules and switch now'));
+    w.close();
+});
+
+test('Validation errors shown at field. No POST on cancelled rotation.',async () => {
+    const {get,button,error,requests,w} = await page();
+    w.confirm = () => false;
+    button('Rotate now').click();
+    await tick();
+    assert.ok(!requests.some(r=>r.method === 'POST'));
+    error({ok:false,error:'invalid',fields:{gateway4:'required'}});
+    button('Save draft').click();
+    await tick();
+    assert.equal(get('gateway4').getAttribute('aria-invalid'),'true');
+    assert.equal(get('profiles').hidden,false);
+    assert.match(get('msg').textContent,/Required/);
+    w.close();
+});
+
+test('Read-only audit does not activate. Manual evidence sent only via the record endpoint.',async () => {
+    const {get,button,w,d,requests} = await page('en-US',false,true);
+    const activate = () => button('Apply rules and switch now');
+    assert.ok(activate().disabled);
+    get('link_routing').click();
+    button('Read rules and start 10-minute window').click();
+    await tick();
+    assert.ok(activate().disabled);
+    assert.match(get('routing').textContent,/192.0.2.10/);
+    const scenario = d.querySelector('#mv_routing [aria-label="Scenario"]');
+    scenario.value = 'review';
+    scenario.dispatchEvent(new w.Event('change'));
+    d.querySelector('#mv_routing [aria-label="Result"]').value = 'passed';
+    button('Record observation').click();
+    await tick();
+    const writes = requests.filter(r=>r.method === 'POST');
+    assert.deepEqual(writes.map(r=>r.endpoint),['status/audit','settings/record']);
+    assert.equal(writes[1].body.record.fingerprint,'test');
+    assert.equal(writes[1].body.record.device,'admin');
+    assert.equal(writes[1].body.record.family,4);
+    assert.equal(activate().disabled,false);
+    w.close();
+});
+
+test('Preset requires confirmation and copy preserves the chosen countries',async () => {
+    const {get,requests,button,w} = await page();
+    get('link_catalog').click();
+    let preview;
+    w.confirm = note => {preview=note;return false;};
+    button('Europe').click();
+    await tick();
+    assert.match(preview,/CH · Switzerland/);
+    assert.equal(get('dirty').textContent,'');
+    w.confirm = () => true;
+    button('Europe').click();
+    button('Copy entry selection').click();
+    button('Save draft').click();
+    await tick();
+    const {profile} = requests.find(r=>r.endpoint==='settings/save').body;
+    assert.deepEqual(profile.entry_countries,['CH','DE','FR']);
+    assert.deepEqual(profile.exit_countries,profile.entry_countries);
+    w.close();
+});
+
+test('Active WAN entry probe results are labelled separately from previews',async () => {
+    const {get,button,requests,w} = await page();
+    get('link_rotation').click();
+    button('Actively measure entries over WAN').click();
+    await tick();
+    assert.match(get('rotation').textContent,/Active WAN measurements/);
+    assert.match(get('rotation').textContent,/test-wg-002.*30 ms/);
+    assert.deepEqual(requests.filter(r=>r.method === 'POST').map(r=>r.endpoint),['service/measure']);
+    w.close();
+});
+
+test('New profiles default to one relay on UDP 51820, legacy profiles keep multihop',async () => {
+    const {get,w} = await page('de-DE',true);
+    assert.equal(get('multihop').checked,false);
+    assert.match(get('profiles').textContent,/Single-Hop · UDP 51820/);
+    assert.equal(get('different_countries'),null);
+    get('multihop').click();
+    assert.equal(get('different_countries').checked,true);
+    w.close();
+    const legacy = await page('en-US',false,false,'legacy');
+    assert.equal(legacy.get('multihop').checked,true);
+    assert.ok(legacy.get('exit_mode'));
+    legacy.w.close();
+});
+
+test('Single-hop catalogue, selection, preview and manual job use one relay',async () => {
+    const {get,button,w,requests} = await page('en-US',false,false,'single');
+    assert.equal(get('multihop').checked,false);
+    assert.match(get('catalog').textContent,/Eligible servers · 27/);
+    assert.doesNotMatch(get('catalog').textContent,/Exit|Copy entry selection|Eligible pairs/);
+    assert.ok(get('entry_mode'));
+    assert.equal(get('exit_mode'),null);
+    assert.equal(get('no_swap'),null);
+    assert.equal(get('different_providers'),null);
+    assert.match(get('overview').textContent,/Configured server/);
+    assert.doesNotMatch(get('overview').textContent,/Configured exit/);
+    assert.equal(get('rotation').querySelectorAll('select[aria-label="Exit"]').length,0);
+    const preview = get('rotation').querySelector('table');
+    assert.equal(preview.textContent.split('test-wg-002').length,2);
+    assert.doesNotMatch(preview.textContent,/Exit|Provider penalty/);
+    get('rotation').querySelector('select[aria-label="Server"]').value = 'test-wg-002';
+    button('Switch to this server').click();
+    await tick();
+    const post = requests.find(r=>r.method === 'POST');
+    assert.equal(post.endpoint,'service/manual');
+    assert.deepEqual(post.body,{id:profile.id,rev:'v1',entry:'test-wg-002'});
+    w.close();
+});
+
+test('Changing the mode is a draft edit and preserves inactive exit choices',async () => {
+    const {get,button,w,requests} = await page();
+    get('multihop').click();
+    assert.match(get('profiles').textContent,/Active rules · Multihop/);
+    assert.match(get('overview').textContent,/Draft modeSingle-Hop · UDP 51820/);
+    assert.match(get('catalog').textContent,/Save to compute eligibility/);
+    assert.equal(get('exit_mode'),null);
+    assert.ok(!button('Switch to this server'));
+    assert.ok(!requests.some(r=>r.method === 'POST'));
+    button('Save draft').click();
+    await tick();
+    const post = requests.find(r=>r.method === 'POST');
+    assert.equal(post.endpoint,'settings/save');
+    assert.equal(post.body.profile.multihop,false);
+    assert.deepEqual(post.body.profile.exit_countries,['FR']);
+    w.close();
+});
+
+test('Saved single-hop draft and active multihop settings are distinct',async () => {
+    const {get,button,w} = await page('de-DE',false,false,'transition');
+    assert.match(get('rotation').textContent,/Aktive Regeln · Multihop/);
+    assert.match(get('rotation').textContent,/Gespeicherter Entwurf · Single-Hop/);
+    assert.ok(!button('Auf diesen Server wechseln'));
+    assert.ok(!button('Auf dieses Paar wechseln'));
+    assert.match(get('overview').textContent,/Konfigurierter Exit/);
+    w.close();
+});

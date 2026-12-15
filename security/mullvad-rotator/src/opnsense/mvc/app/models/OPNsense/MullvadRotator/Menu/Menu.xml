@@ -1,0 +1,5 @@
+<menu>
+    <VPN>
+        <MullvadRotator cssClass="fa fa-lock fa-fw" VisibleName="Mullvad Rotator" url="/ui/mullvadrotator/index"/>
+    </VPN>
+</menu>

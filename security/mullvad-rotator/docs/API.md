@@ -1,0 +1,111 @@
+# HTTP API 0.2.0
+
+Alle Pfade beginnen mit `/api/mullvadrotator/`. Der native OPNsense-Controller authentifiziert die Websitzung. POST erfordert im Browser das gültige Sitzungstoken im Header `X-CSRFToken`. Die native Oberfläche setzt es über den OPNsense-AJAX-Hook. Ein bereits eingerichteter externer OPNsense-API-Client kann die native Authentifizierung nutzen. Das Plugin benötigt keinen eigenen API-Schlüssel. Kein Schlüssel gehört in Anfragekörper, Browsercode, Screenshots oder URLs. TLS-Zertifikate prüfen.
+
+## Rechte und Verben
+
+Rechte sind additiv. **R** steht für `page-mullvadrotator-read`, **K** für `page-mullvadrotator-config`, **B** für `page-mullvadrotator-operate`. Die native Berechtigung `user-config-readonly` unterbindet K- und B-Aktionen zusätzlich. R umfasst Oberfläche, sämtliche Profile, Jobausgaben, Testbefunde und Exporte. Es gibt keine Benutzertrennung innerhalb eines Profils. Betrieb und Konfiguration benötigen zusätzlich R für die Bedienung und Abfrage des Resultats. Bei K auch die Fähigkeit zur Übernahme eines Entwurfs mit realem Peer-Wechsel beachten.
+
+POST nutzt `Content-Type: application/json` und echte JSON-Zahlen und boolesche Werte. Die interne Anfrage einschließlich Aktion ist auf 65.536 Bytes begrenzt. **P** bezeichnet einen Körper mit den zwei Eigenschaften `id` (Profil-UUID) und `rev` (aktuelle 32-stellige Hex-Revision des gespeicherten Profils). Alle UUIDs sind kanonische UUIDv4 in Kleinbuchstaben. Job-Aktionen liefern unmittelbar einen Auftrag. Für Einzelheiten ist dessen Ergebnis maßgeblich.
+
+| Verb und Pfad | Recht | Eingabe | Ausgabe bzw. Job |
+|---|---|---|---|
+| GET status/index | R | – | now, inventory, defaults, catalog, profiles mit id, rev, draft, active, paused, state |
+| GET status/catalog | R | – | Katalog und Ländergruppen nach Vorgaben |
+| GET status/catalog/{id} | R | Profil-UUID | relays, summary (countries, pairs, reason, eu, europe, orphans), Rollenfehler im jeweiligen Relay nach Entwurf |
+| GET status/history/{id} | R | Profil-UUID | history, checks, records chronologisch. Die UI exportiert nur die Spalten der Historie lokal als JSON. |
+| GET status/job/{job} | R | Job-UUID | status, progress, ggf. result oder error |
+| POST status/audit | R | P | Job mit PF-Befunden zum Entwurf, fingerprint, counters, sources, probe_safe und verified |
+| POST status/preview | R | P | Job mit ranked, issues, reason, current_allowed, time, rev, version. Kein Peer-Wechsel und keine aktiven Messungen. |
+| POST settings/save | K | profile | Synchron. id oder feldbezogene Fehler. Ändert nur den Entwurf. |
+| POST settings/record | K | P und record | Job mit neu geprüftem Audit einschließlich manueller Verifikation |
+| POST settings/activate | K | P | Job zur Übernahme mit unmittelbarer Auswahl, Pfadprüfung und Commit |
+| POST settings/pause | K | P | Job pausiert die Automatik. Die vorhandene Verbindung bleibt erhalten. |
+| POST settings/resume | K | P | Job prüft Schutz, Bindung und bestehende aktive Regeln vor Freigabe |
+| POST settings/release | K | P | Job prüft die aktuelle Verbindung und gibt sie an die native Verwaltung zurück |
+| POST settings/baseline | K | P | Job zur expliziten geprüften Rückgabe der zulässigen ursprünglichen Werte |
+| POST settings/remove | K | P | Job löscht einen unverwalteten Entwurf und seine lokalen Daten |
+| POST settings/clear | K | P | Job löscht Verlauf, Proben und manuelle Belege. Neue Verifikation erforderlich. |
+| POST service/refresh | B | `{}` | Job für gemeinsamen öffentlichen Katalog. Ergebnis fetched, version und rejected |
+| POST service/measure | B | P | Job mit WAN-Entry-Proben nach Entwurf, Ergebnis nach Host gruppiert |
+| POST service/check | B | P | Job prüft die Verbindung einschließlich Ausgangsserver. Keine Reparatur. |
+| POST service/rotate | B | P | Job wechselt nach aktiven Regeln einen Server oder beide Hops |
+| POST service/manual | B | P und `entry`, bei Multihop zusätzlich `exit` (Katalog-Hostnamen) | Job prüft die aktive Richtlinie und übernimmt ausschließlich das angeforderte Ziel |
+| POST service/restore | B | P | Job für die letzte andere bestätigte, weiterhin zulässige Kombination |
+
+## Profil
+
+Beim Anlegen `status/index.defaults` kopieren. Bei einer Bearbeitung das **vollständige** Objekt `draft` zurücksenden und `id` sowie `rev` im Objekt `profile` setzen. Fehlende Felder werden durch Vorgaben ersetzt. Fehlt bei der Bearbeitung nur der Modus, bleibt der Wert aus dem gespeicherten Entwurf erhalten. Ein Minimalbeispiel mit fiktiven Referenzen für ein neues Profil folgt.
+
+```json
+{"profile":{
+  "name":"Testnetz", "server":"10000000-0000-4000-8000-000000000001",
+  "peer":"10000000-0000-4000-8000-000000000002",
+  "gateway4":"10000000-0000-4000-8000-000000000003",
+  "instance":7,"interface":"opt7","source_interfaces":["lan"],
+  "source_alias":"MULLVAD_CLIENTS","alias6":"CLIENTS6","local_alias":"MV_LOCAL",
+  "wan":"wan","uplinks":["wan","opt2"],"ipv6":"block","outer":4,"multihop":false,
+  "entry_mode":"include","entry_countries":["DE","CH"],
+  "excluded_countries":[],"schedule":false,"watchdog":false
+}}
+```
+
+- Nur `inventory.servers[].uuid`, dessen `peers` und die passenden `gateways[].uuid` verwenden. Interface-Werte sind Zuweisungsschlüssel. Aliaswerte sind Namen. Bei `ipv6=tunnel` zusätzlich `gateway6` angeben. IPv6-Transport erfordert `outer=6`.
+- `multihop` ist ein JSON-Boolean. Neue Profile verwenden `false`. Beim Lesen von Entwürfen und aktiven Richtlinien aus 0.1.0 ohne dieses Feld gilt `true`. Das Einlesen allein ändert den gespeicherten Stand nicht. Beim Speichern den gewünschten Wert explizit mitsenden. Eine Modusänderung erfordert eine neue Vorschau und Aktivierung.
+- Die Filter `entry_` bzw. `exit_` umfassen `mode` (include/exclude), `countries` (ISO groß), `cities` (Stadtcodes klein), `hosts`, `providers` (je Listen) und `owned` (any/owned/rented). Im Single-Hop gelten nur `entry_*`, `excluded_countries` und `outer` für die Serverauswahl. Der Server liefert Adresse und Schlüssel, der Port ist UDP 51820. Bei Multihop kommen die Exit-Filter und die Schalter `different_countries`, `different_providers`, `no_swap` hinzu. Siehe [Auswahl](Selection.md).
+- `schedule`, `days` (ISO 1–7), `at` und `refresh_at` (HH:MM lokal), `attempts` (1–3), `ban_minutes` (5–1440 Minuten), `target_ms` (1–5000), `retention` (1–90 Tage). `watchdog`, `interval` (1–60 min), `threshold` (1–10), `grace` (30–3600 s), `retries` (0–2), `cooldown` (1–120 min), `limit` (1–6 pro Stunde), `targets` (mindestens zwei verschiedene aus cloudflare, quad9, google).
+- `record` enthält `fingerprint` aus dem Audit, `scenario` (normal/silent/down/restored/review), `family` (4/6), `device` (A/B/C oder bei review admin), `result` (untested/passed/failed/leak), `local` und `dns` (bool), `counters` (Zählerstand vor dem Test). Ausschließlich tatsächliche eigene Befunde protokollieren. Die GUI hält ein zehnminütiges Beobachtungsfenster. Der Server prüft den aktuellen Fingerabdruck erneut. `verified` beim Audit bezeichnet die **manuelle Konfigurationsprüfung beider Familien**. Praktische Nachweise stehen einzeln in records. `verified` beim Tunnelcheck bezeichnet den geprüften Routerpfad.
+
+## Manuelle Wahl und Ergebnisformat
+
+Für `POST service/manual` zählt der aktive Modus. Bei abweichendem Entwurf wird die manuelle Wahl mit `draft_pending` gesperrt. Im Single-Hop den Schlüssel `exit` weglassen.
+Die folgenden Bezeichner sind fiktiv.
+
+```json
+{"id":"10000000-0000-4000-8000-000000000004","rev":"11111111111111111111111111111111","entry":"de-test-wg-001"}
+```
+
+Bei Multihop zwei unterschiedliche Hostnamen aus dem aktuellen Katalog übergeben.
+
+```json
+{"id":"10000000-0000-4000-8000-000000000004","rev":"11111111111111111111111111111111","entry":"de-test-wg-001","exit":"se-test-wg-002"}
+```
+
+Vorschau, aktueller Pfad und Verlauf behalten das Format für zwei Rollen.
+Bei Single-Hop enthalten `entry` und `exit` denselben Hostnamen. In Listen
+steht dieser Name an beiden Positionen. `summary.pairs` zählt dann einzelne Server.
+
+## Antworten, Wartezeiten und Fehler
+
+Beispielantworten mit synthetischen Bezeichnern für Speichern, Auftragsannahme, Zwischenstand und einen fehlgeschlagenen Wechsel.
+
+```json
+{"ok":true,"id":"10000000-0000-4000-8000-000000000004"}
+```
+```json
+{"ok":true,"job":"10000000-0000-4000-8000-000000000005"}
+```
+```json
+{"ok":true,"status":"running","progress":20}
+```
+```json
+{"ok":true,"status":"error","progress":50,"error":"external_change"}
+```
+
+`ok` beschreibt die Anfrage. Beim Polling zusätzlich `status` prüfen. Zustände sind queued, running, done und error. Bei done auch das fachliche `result` lesen, etwa `status=unverifiable` bei einer abgeschlossenen Messung. Nach Änderungen den aktuellen Stand erneut über index laden. Die GUI fragt alle 1,25 Sekunden bis zu 600 Sekunden ab. Der Worker hat 540 Sekunden Zeitbudget. Geordnete Rücknahme kann darüber hinauslaufen. Abgelaufene Aufträge und Jobs nach Neustart anhand von Historie und Journalstatus klären. Keine blinden Wiederholungen. Jobdateien werden regulär nach einer Stunde entfernt. Ein identischer Auftrag im selben Slot wird während der Ausführung und mindestens vier Sekunden ab Annahme zusammengeführt. Andere Aufträge desselben Profils erhalten busy.
+
+Die native Authentifizierung kann HTTP 401 oder 403 zurückgeben. Fachliche Ablehnungen stehen im JSON, etwa `{"ok":false,"error":"validation","fields":{"server":"invalid_uuid"}}`. Interne Ausnahmen liefern keine Konfigurationsauszüge.
+
+| Fehlercode | Abhilfe |
+|---|---|
+| invalid_request, invalid_id, post_required, get_required, validation | Typen, vollständige Daten, UUID und Verb korrigieren |
+| revision_changed, revision_conflict, catalog_changed, preview_required | Neu laden, Änderungen anderer prüfen und Vorschau wiederholen |
+| audit_required, manual_review_required, routing_conflict, source_conflict, probe_path | [Regeln](Routing.md), beide Familien und [Routerpfad](Health.md) prüfen |
+| busy, maintenance, job_missing, timeout | Jobstatus, Update und Verlauf prüfen |
+| activation_required, paused, release_first | Entwurf kontrolliert aktivieren, wiederaufnehmen oder zuerst zurückgeben |
+| catalog_missing, catalog_stale, catalog_rate_limit, catalog_network | Katalog abrufen oder Backoff abwarten |
+| unknown_peer, unsupported_core, peer_detached, admin_disabled | [Native Bindung](Adapter.md) klären |
+| blocked, no_entry, no_exit, restore_forbidden | Historie, Sperrzeit, Filter und Kandidaten prüfen |
+| server_must_change, single_server_required, distinct_relays | Im Single-Hop einen anderen zulässigen Server wählen. Bei Multihop müssen Entry und Exit verschieden sein. |
+| preflight_failed, runtime_peer, exit_mismatch, exit_unavailable | Handshake, Datenpfad und unabhängige Exit-Prüfung prüfen |
+| recovery_required, external_change, rollback_unverified, invalid_journal | [Manuelle Klärung](Operations.md) vor jedem weiteren Eingriff |

@@ -1,0 +1,233 @@
+/* Localized, text-only rendering. Use the GUI locale chosen by the logged-in user. */
+window.mvUI = (() => {
+    'use strict';
+    const de = /^de(?:$|[-_])/i.test(document.documentElement.lang);
+    const t = (en, german) => de ? german : en;
+    const unknown = t('Unknown', 'Unbekannt');
+    const codes = {
+        preflight_failed: ['Could not verify the current tunnel path before the change. Check the probe path and WireGuard.', 'Aktueller Tunnelpfad vor dem Wechsel nicht verifizierbar. Prüfpfad und WireGuard prüfen.'],
+        recovery_required: ['Recovery required. Check the native peer and the last interrupted operation.', 'Wiederherstellung erforderlich. Nativen Peer und letzten abgebrochenen Vorgang prüfen.'],
+        unfinished_transaction: ['Interrupted change awaiting recovery', 'Abgebrochene Änderung wartet auf Wiederherstellung'],
+        unsupported_core: ['Unrecognized WireGuard service. Diagnostics only.', 'Unbekannter WireGuard-Dienst. Nur Diagnose.'],
+        ha_unsupported: ['HA detected. Automatic changes blocked.', 'HA erkannt. Automatische Änderungen gesperrt.'],
+        wireguard_disabled: ['WireGuard disabled', 'WireGuard deaktiviert'],
+        admin_disabled: ['Administratively disabled', 'Administrativ deaktiviert'],
+        carp_unsupported: ['CARP role unsupported', 'CARP-Rolle nicht unterstützt'],
+        disable_routes_required: ['Enable Disable Routes on this instance.', 'Disable Routes in dieser Instanz einschalten.'],
+        instance_changed: ['Instance identity changed', 'Instanzidentität geändert'],
+        interface_assignment: ['Check assigned WG interface', 'WG-Zuweisung prüfen'],
+        interface_roles: ['Separate LAN, WAN and WG interfaces', 'LAN, WAN und WG-Interfaces trennen'],
+        wg_device_missing: ['WG device unavailable', 'WG-Gerät fehlt'],
+        wg_pending_reload: ['Pending WireGuard interface changes', 'Ausstehende WG-Interfaceänderungen'],
+        peer_detached: ['Peer no longer assigned', 'Peer nicht mehr zugeordnet'],
+        peer_shared: ['Peer shared between instances', 'Peer wird von mehreren Instanzen genutzt'],
+        dedicated_peer_required: ['Exactly one active peer required', 'Genau ein aktiver Peer erforderlich'],
+        object_missing: ['Check missing server or peer', 'Fehlende Instanz oder fehlenden Peer prüfen'],
+        unknown_peer: ['Cannot verify Mullvad IP, port and key', 'Mullvad-IP, Port und Schlüssel nicht zuordenbar'],
+        already_managed: ['Already managed by another profile', 'Bereits von anderem Profil verwaltet'],
+        external_change: ['Peer changed externally. Compare native peer and baseline manually.', 'Peer extern geändert. Nativen Peer manuell mit Baseline abgleichen.'],
+        release_first: ['Release management before editing the binding', 'Vor Änderung der Zuordnung Verwaltung abgeben'],
+        gateway_binding_4: ['Check IPv4 gateway on WG', 'IPv4-Gateway auf WG prüfen'],
+        gateway_binding_6: ['Check IPv6 gateway on WG', 'IPv6-Gateway auf WG prüfen'],
+        allowed_ips_4: ['Missing Allowed IP 0.0.0.0/0', 'Allowed IP 0.0.0.0/0 fehlt'],
+        allowed_ips_6: ['Missing Allowed IP ::/0', 'Allowed IP ::/0 fehlt'],
+        tunnel_source_4: ['Missing IPv4 tunnel address', 'IPv4-Tunneladresse fehlt'],
+        tunnel_source_6: ['Missing IPv6 tunnel address', 'IPv6-Tunneladresse fehlt'],
+        invalid_name: ['Missing or invalid name', 'Fehlender oder ungültiger Name'],
+        invalid_uuid: ['Select an existing object', 'Vorhandenes Objekt wählen'],
+        invalid_targets: ['Select at least two distinct targets', 'Mindestens zwei verschiedene Ziele wählen'],
+        invalid_days: ['Choose at least one weekday', 'Mindestens einen Wochentag wählen'],
+        invalid_time: ['Enter local time as HH:MM', 'Ortszeit als HH:MM eingeben'],
+        invalid_interface: ['Choose at least one valid interface', 'Mindestens ein gültiges Interface wählen'],
+        range: ['Outside the allowed range', 'Außerhalb des zulässigen Bereichs'],
+        uplink_required: ['Include the entry uplink', 'Entry-Uplink aufnehmen'],
+        source_conflict: ['Overlapping protected sources', 'Überlappende geschützte Quellen'],
+        revision_changed: ['Profile changed. Reload first.', 'Profil geändert. Zuerst neu laden.'],
+        revision_conflict: ['Configuration changed. Reload first.', 'Konfiguration geändert. Zuerst neu laden.'],
+        routing_conflict: ['Rule conflict or failed client test. See Routing.', 'Regelkonflikt oder Client-Test fehlgeschlagen. Routing prüfen.'],
+        routing_changed: ['Routing changed. Check rules again.', 'Routing geändert. Regeln erneut prüfen.'],
+        stale_audit: ['Evidence expired. Repeat step A.', 'Nachweis veraltet. Schritt A wiederholen.'],
+        audit_required: ['Complete the rule audit first', 'Zuerst Regelprüfung abschließen'],
+        manual_required: ['Stopped. Review native peer and recovery status manually.', 'Gestoppt. Nativen Peer und Wiederherstellung manuell prüfen.'],
+        manual_review_required: ['Record manual review for both IP families', 'Manuelle Prüfung für beide IP-Familien dokumentieren'],
+        preview_required: ['Run preview again', 'Vorschau erneut ausführen'],
+        activation_required: ['Activate the profile first', 'Profil zuerst aktivieren'],
+        catalog_missing: ['No catalogue. Fetch the server list.', 'Kein Katalog. Serverliste abrufen.'],
+        catalog_stale: ['Catalogue over 72 hours old. Selection blocked.', 'Katalog über 72 Stunden alt. Auswahl gesperrt.'],
+        catalog_rate_limit: ['Rate limited. Wait before refreshing.', 'Abruf begrenzt. Vor Aktualisierung warten.'],
+        catalog_network: ['Mullvad API connection failed', 'Mullvad-API nicht erreichbar'],
+        catalog_unusable: ['No usable catalogue data', 'Keine nutzbaren Katalogdaten'],
+        catalog_shrunk: ['Unusually small catalogue rejected', 'Ungewöhnlich kleiner Katalog abgelehnt'],
+        catalog_changed: ['Catalogue changed. Repeat preview.', 'Katalog geändert. Vorschau wiederholen.'],
+        both_hops_must_change: ['Too few relays to replace both hops', 'Zu wenige Relays für den Wechsel beider Hops'],
+        both_hops_must_change_no_swap: ['Cannot replace both hops without swapping roles', 'Beide Hops ohne Rollentausch nicht wechselbar'],
+        single_server_required: ['Select one server for single-hop', 'Für Single-Hop einen Server wählen'],
+        draft_pending: ['Apply or revert the draft before selecting a server', 'Vor der Serverwahl den Entwurf anwenden oder zurücknehmen'],
+        server_must_change: ['No other eligible server for rotation', 'Kein anderer zulässiger Server für Rotation'],
+        blocked: ['No available connection outside temporary blocks', 'Keine verfügbare Verbindung außerhalb temporärer Sperren'],
+        excluded_current: ['Active rules exclude current connection', 'Aktive Regeln schließen aktuelle Verbindung aus'],
+        rollback_forbidden: ['Previous connection is no longer allowed. Check manually.', 'Vorherige Verbindung nicht mehr zulässig. Manuell prüfen.'],
+        rollback_unverified: ['Could not verify rollback. Review WireGuard.', 'Rücknahme nicht bestätigt. WireGuard prüfen.'],
+        restore_forbidden: ['No allowed saved combination', 'Keine zulässige gespeicherte Kombination'],
+        unchanged: ['Unchanged', 'Unverändert'],
+        entry_route: ['Check route to entry over the chosen uplink', 'Route zum Entry über gewählten Uplink prüfen'],
+        wan_unknown: ['WAN availability unclear', 'WAN-Verfügbarkeit unklar'],
+        runtime_peer: ['Loaded peer differs. Check WireGuard status.', 'Geladener Peer weicht ab. WireGuard-Status prüfen.'],
+        counter_deltas: ['RX or TX did not increase', 'RX oder TX nicht angestiegen'],
+        handshake_stale: ['Handshake too old', 'Handshake zu alt'],
+        partial_loss: ['Partial packet loss', 'Teilweiser Paketverlust'],
+        icmp_filtered: ['ICMP filtered, TCP reachable', 'ICMP gefiltert, TCP erreichbar'],
+        tunnel_unresponsive: ['No tunnel response', 'Tunnel antwortet nicht'],
+        interface_down: ['Interface down', 'Interface ausgefallen'],
+        slow: ['Above latency target', 'Über Latenzziel'],
+        exit_dns: ['DNS lookup for exit check failed', 'DNS für Exit-Prüfung fehlgeschlagen'],
+        exit_unavailable: ['Exit check unavailable', 'Exit-Prüfung nicht verfügbar'],
+        exit_mismatch: ['Wrong exit reported', 'Falscher Exit gemeldet'],
+        exit_confirmed: ['Exit confirmed', 'Exit bestätigt'],
+        path_only: ['Path only', 'Nur Datenpfad'],
+        repair_limit: ['Repair limit reached', 'Reparaturlimit erreicht'],
+        repair_cooldown: ['Waiting after repair', 'Wartezeit nach Reparatur'],
+        grace: ['Grace period', 'Schonfrist'],
+        disabled: ['Disabled', 'Deaktiviert'],
+        rotate: ['Immediate rotation', 'Sofortige Rotation'],
+        repair: ['Repair', 'Reparatur'],
+        scheduled: ['Scheduled', 'Planmäßig'],
+        stopped: ['Stopped', 'Gestoppt'],
+        rejected: ['Rejected', 'Verworfen'],
+        activate: ['Activation', 'Aktivierung'],
+        baseline: ['Baseline', 'Baseline'],
+        release: ['Release', 'Rückgabe'],
+        restore: ['Restore', 'Wiederherstellung'],
+        backend_unavailable: ['Check configd and plugin installation', 'configd und Plugin-Installation prüfen'],
+        healthy: ['Healthy', 'Gesund'],
+        degraded: ['Degraded', 'Eingeschränkt'],
+        unverifiable: ['Cannot verify', 'Nicht prüfbar'],
+        failed: ['Fault', 'Gestört'],
+        cooldown: ['Cooling down', 'Abkühlzeit'],
+        repairing: ['Repair in progress', 'Reparatur läuft'],
+        paused: ['Paused', 'Pausiert'],
+        manual: ['Manual review required', 'Manuelle Prüfung nötig'],
+        confirmed: ['Confirmed', 'Bestätigt'],
+        mismatch: ['Contradiction', 'Widersprüchlich'],
+        unavailable: ['Unavailable', 'Nicht verfügbar'],
+        unchecked: ['Unchecked', 'Nicht geprüft'],
+        inactive: ['Inactive', 'Inaktiv'],
+        no_multihop_port: ['Missing multihop port', 'Multihop-Port fehlt'],
+        no_transport_ip: ['No transport address', 'Keine Transportadresse'],
+        excluded_country: ['Profile exclusion', 'Profilweiter Ausschluss'],
+        country_filter: ['Country filter', 'Länderfilter'],
+        city_filter: ['City filter', 'Stadtfilter'],
+        host_filter: ['Host filter', 'Hostfilter'],
+        provider_filter: ['Provider filter', 'Betreiberfilter'],
+        ownership_filter: ['Ownership filter', 'Eigentumsfilter'],
+        no_entry: ['No eligible entry', 'Kein zulässiger Entry'],
+        no_exit: ['No eligible exit', 'Kein zulässiger Exit'],
+        distinct_relays: ['Two different relays required', 'Zwei verschiedene Relays nötig'],
+        different_countries: ['Distinct countries required', 'Unterschiedliche Länder nötig'],
+        different_providers: ['Distinct providers required', 'Unterschiedliche Betreiber nötig'],
+        busy: ['Job already running', 'Auftrag läuft bereits'],
+        conflict: ['Concurrent change. Reload first.', 'Gleichzeitige Änderung. Zuerst neu laden.'],
+        forbidden: ['Permission denied', 'Zugriff verweigert'],
+        stale: ['Out of date. Refresh first.', 'Veraltet. Zuerst aktualisieren.'],
+        timeout: ['Time limit reached', 'Zeitlimit erreicht'],
+        queued: ['Queued', 'Eingereiht'],
+        running: ['Running', 'Läuft'],
+        done: ['Finished', 'Abgeschlossen'],
+        probe_path: ['Missing probe path', 'Prüfpfad fehlt'],
+        wan_down: ['Uplink unavailable', 'Uplink ausgefallen'],
+        invalid: ['Invalid value', 'Ungültiger Wert'],
+        required: ['Required', 'Erforderlich']
+    };
+    function explain(value) {
+        if (value == null || value === '') return unknown;
+        if (typeof value === 'boolean') return value ? t('Yes', 'Ja') : t('No', 'Nein');
+        if (Array.isArray(value)) return value.map(explain).join(', ');
+        if (Object.hasOwn(codes, value)) return t(...codes[value]);
+        if (typeof value === 'object') return explain(value.reason || value.error || value.status);
+        return ('' + value).replace(/^invalid_/, t('Invalid ', 'Ungültig · '))
+            .replace(/^duplicate_/, t('Duplicate ', 'Doppelt · ')).replaceAll('_', ' ');
+    }
+    const get = id => document.getElementById('mv_' + id);
+    function el(tag, text, css) {
+        const node = document.createElement(tag);
+        if (text != null) node.textContent = text;
+        if (css) node.className = css;
+        return node;
+    }
+    const tools = (...children) => {
+        const div = el('div', null, 'mv-tools');
+        div.append(...children);
+        return div;
+    };
+    const note = (text, kind = 'info') => el('div', text, 'alert alert-' + kind);
+    function notify(message, error = false) {
+        const msg = get('msg');
+        msg.className = 'mv-message' + (message ? ' alert alert-' + (error ? 'danger' : 'info') : '');
+        msg.textContent = message;
+        if (message) msg.scrollIntoView({block: 'nearest'});
+    }
+    function button(label, fn, css = 'default') {
+        const b = el('button', label, 'btn btn-' + css);
+        b.type = 'button';
+        b.addEventListener('click', async () => {
+            if (b.disabled) return;
+            b.disabled = true;
+            try {
+                await fn();
+            } catch (e) {
+                notify(e.message || explain(e.error), true);
+            } finally {
+                b.disabled = false;
+            }
+        });
+        return b;
+    }
+    function options(select, choices, current = '', multi = false) {
+        select.multiple = multi;
+        const values = multi ? (current || []).map(String) : [String(current ?? '')];
+        const list = choices.map(item => Array.isArray(item) ? item : [item, item]);
+        const known = new Set(list.map(item => String(item[0])));
+        for (const v of values) {
+            if (v && !known.has(v)) list.push([v, v + t(' · missing', ' · fehlt')]);
+        }
+        if (!multi && !known.has('')) list.unshift(['', '—']);
+        select.replaceChildren(...list.map(([v, label]) => {
+            const opt = el('option', label);
+            opt.value = v;
+            opt.selected = values.includes(String(v));
+            return opt;
+        }));
+    }
+    // A native select without an implicit empty option, e.g. for view filters.
+    function selector(label, choices, value, onChange) {
+        const s = el('select', null, 'form-control');
+        s.setAttribute('aria-label', label);
+        for (const [v, text] of choices) {
+            const opt = el('option', text);
+            opt.value = v;
+            opt.selected = String(v) === String(value);
+            s.append(opt);
+        }
+        s.onchange = () => onChange(s.value);
+        return s;
+    }
+    const selected = select => Array.from(select.selectedOptions, opt => opt.value);
+    function table(headers, rows, scroll = false) {
+        const wrapper = el('div', null, 'table-responsive' + (scroll ? ' mv-grid' : ''));
+        const tbl = el('table', null, 'table table-condensed table-striped');
+        const row = tbl.createTHead().insertRow();
+        for (const name of headers) {
+            const th = el('th', name);
+            th.scope = 'col';
+            row.append(th);
+        }
+        const body = tbl.createTBody();
+        for (const values of rows) {
+            const row = body.insertRow();
+            for (const value of values) row.insertCell().append(value ?? unknown);
+        }
+        wrapper.append(tbl);
+        return wrapper;
+    }
+    return {get, t, de, unknown, explain, el, tools, note, notify, button, options, selector, selected, table};
+})();

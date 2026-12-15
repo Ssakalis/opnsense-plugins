@@ -1,0 +1,173 @@
+<?php
+
+// Real CE models and validation over synthetic XML; no service or network calls.
+declare(strict_types=1);
+
+use OPNsense\Autoload\Loader;
+use OPNsense\Core\Config;
+use OPNsense\Core\Backend;
+use function MullvadRotator\{inventory, authorize, prepare, applyTarget, signaturesMatch, protectedHash};
+
+require_once __DIR__ . '/../src/opnsense/scripts/MullvadRotator/native.php';
+
+function check(bool $ok, string $test): void
+{
+    if (!$ok) {
+        throw new RuntimeException($test);
+    }
+}
+
+function denied(callable $fn, string $error): void
+{
+    try {
+        $fn();
+    } catch (MullvadRotator\Refusal $e) {
+        check($e->getMessage() === $error, $e->getMessage());
+        return;
+    }
+    throw new RuntimeException('unexpected acceptance ' . $error);
+}
+
+$core = getenv('OPNSENSE_CORE') . '/src/opnsense';
+check(signaturesMatch($core), 'Source mismatch');
+$app = $core . '/mvc/app';
+require_once $app . '/library/OPNsense/Autoload/Loader.php';
+$settings = require $app . '/config/config.php';
+$dir = sys_get_temp_dir() . '/mv-adapter-' . bin2hex(random_bytes(12));
+check(mkdir($dir, 0700), 'tmpdir');
+register_shutdown_function(static function () use ($dir) {
+    foreach (glob($dir . '/*') as $path) {
+        unlink($path);
+    }
+    rmdir($dir);
+});
+$settings->update('application.configDir', $dir);
+$settings->update('application.cacheDir', $dir);
+$settings->update('application.tempDir', $dir);
+$settings->update('globals.simulate_mode', true);
+(new Loader([$app . '/models', $app . '/library']))->register();
+
+$profile = [
+    'id' => '10101010-0000-4000-8000-000000000001', 'server' => '10101010-0000-4000-8000-000000000002',
+    'peer' => '10101010-0000-4000-8000-000000000003', 'gateway4' => '10101010-0000-4000-8000-000000000004',
+    'interface' => 'opt7', 'instance' => 7, 'outer' => 4, 'ipv6' => 'block',
+    'source_interfaces' => ['lan'], 'uplinks' => ['wan'], 'wan' => 'wan',
+];
+$primary = base64_encode(str_repeat('A', 32));
+$other = base64_encode(str_repeat('B', 32));
+$secret = base64_encode(str_repeat('K', 32));
+$fixture = <<<XML
+<opnsense>
+ <interfaces>
+  <opt7><enable>1</enable><if>wg7</if><descr>VPN</descr></opt7>
+  <lan><enable>1</enable><if>igb0</if></lan><wan><enable>1</enable><if>igb1</if></wan>
+ </interfaces>
+ <filter><rule><tracker>12345</tracker></rule></filter>
+ <nat><outbound><mode>hybrid</mode><rule><disabled>1</disabled></rule></outbound></nat>
+ <system><timezone>Europe/Berlin</timezone><skip_rules_gw_down>1</skip_rules_gw_down></system>
+ <OPNsense>
+  <Gateways><gateway_item uuid="{$profile['gateway4']}"><name>WG_GW</name><interface>opt7</interface>
+   <gateway>10.64.0.1</gateway><fargw>1</fargw><ipprotocol>inet</ipprotocol></gateway_item></Gateways>
+  <Firewall><Filter><rules><rule uuid="10101010-0000-4000-8000-000000000005"><enabled>1</enabled></rule>
+   </rules></Filter></Firewall>
+  <wireguard>
+   <general><enabled>1</enabled></general>
+   <server version="1.0.1"><servers>
+    <server uuid="{$profile['server']}"><enabled>1</enabled><name>Test7</name><instance>7</instance>
+     <privkey>{$secret}</privkey><disableroutes>1</disableroutes>
+     <tunneladdress>10.64.1.2/32</tunneladdress><peers>{$profile['peer']}</peers></server>
+    <server uuid="10101010-0000-4000-8000-000000000006"><enabled>1</enabled><name>Control</name>
+     <instance>12</instance><privkey>{$secret}</privkey><peers>10101010-0000-4000-8000-000000000007</peers></server>
+   </servers></server>
+   <client version="1.0.0" persisted_at="7"><clients>
+    <client uuid="{$profile['peer']}"><enabled>1</enabled><name>Peer</name><pubkey>{$primary}</pubkey>
+     <psk>{$secret}</psk><tunneladdress>0.0.0.0/0</tunneladdress><serveraddress>1.1.1.1</serveraddress>
+     <serverport>51820</serverport><keepalive>25</keepalive><privkey/></client>
+    <client uuid="10101010-0000-4000-8000-000000000007"><enabled>1</enabled><name>Other</name>
+     <pubkey>{$other}</pubkey><psk/><tunneladdress>10.10.0.0/24</tunneladdress><serveraddress>9.9.9.9</serveraddress>
+     <serverport>1234</serverport><keepalive/><privkey/></client>
+   </clients></client>
+  </wireguard>
+ </OPNsense>
+</opnsense>
+XML;
+file_put_contents($dir . '/config.xml', $fixture);
+$config = Config::getInstance();
+$config->lock()->lock(false);
+$read = static function () use ($config, $profile) {
+    $data = inventory($config->object(), ['wg7' => ['flags' => ['up']]], [], 'test', true, $profile['peer']);
+    // This test uses no kernel interface or status file.
+    $data['servers'][0]['current'] = true;
+    return $data;
+};
+$before = $read();
+$unrelated = $config->object()->OPNsense->wireguard->client->clients->client[1];
+$unrelated->serverport = '1235';
+check($before['revision'] === $read()['revision'], 'independent peer revision');
+$unrelated->serverport = '1234';
+check(!str_contains(json_encode($before), $secret), 'non-disclosure');
+check($before['nat_mode'] === 'hybrid' && !$before['nat'][0]['enabled'], 'legacy nat');
+check(array_column($before['rules'], 'type') === ['legacy', 'mvc'], 'rule sources');
+check($before['skip_rules'] === true, 'skip');
+$req = [
+    'op' => 'write', 'profile' => $profile, 'revision' => $before['revision'],
+    'expected' => ['serveraddress' => '1.1.1.1', 'serverport' => 51820, 'pubkey' => $primary],
+    'next' => ['serveraddress' => '8.8.8.8', 'serverport' => 3022, 'pubkey' => base64_encode(str_repeat('C', 32))],
+];
+check(authorize($before, $req) === $profile['server'], 'binding');
+$hash = protectedHash($config->object(), $profile['peer']);
+$rev = prepare($config, $req);
+check($rev !== $before['revision'], 'revision');
+check($hash === protectedHash($config->object(), $profile['peer']), 'three fields only');
+check($before['routing_hash'] === $read()['routing_hash'], 'stable routing hash');
+denied(fn() => authorize($read(), $req), 'revision_conflict');
+$req['revision'] = $rev;
+denied(fn() => authorize($read(), $req), 'peer_changed');
+$req['expected'] = $req['next'];
+check(authorize($read(), $req) === $profile['server'], 'post-write identity');
+check($before['servers'] === $read()['servers'], 'control servers unchanged');
+check($before['clients'][1] === $read()['clients'][1], 'control peer unchanged');
+check(prepare($config, $req) === $rev, 'ignored no-op');
+$req['next'] = ['serveraddress' => '9.9.9.9', 'serverport' => 1234, 'pubkey' => $other];
+denied(fn() => prepare($config, $req), 'model_validation');
+check($read()['revision'] === $rev, 'duplicate not written');
+check($settings->application->configDir === $dir, 'fixture isolation');
+$config->setRevisionContext(['username' => 'offline-test']);
+$config->save(null, false);
+$config->unlock();
+$config->forceReload($dir . '/config.xml');
+check($read()['revision'] === $rev, 'native serialization round trip');
+check($hash === protectedHash($config->object(), $profile['peer']), 'three fields after reload');
+check(str_contains(file_get_contents($dir . '/config.xml'), '<psk>' . $secret . '</psk>'), 'PSK preserved');
+
+// Intercept only the backend transport. No configd or network.
+$backend = new class extends Backend {
+    public array $calls = [];
+    public function configdpRun($event, $params = [], $detach = false, $timeout = 120, $connect_timeout = 10)
+    {
+        $this->calls[] = [$event, $params];
+        return 'OK';
+    }
+};
+$req['op'] = 'apply';
+applyTarget($req, $read, $backend);
+$req['op'] = 'repair';
+applyTarget($req, $read, $backend);
+check($backend->calls === [
+    ['template reload', ['OPNsense/Wireguard']], ['wireguard configure', [$profile['server']]],
+    ['template reload', ['OPNsense/Wireguard']], ['wireguard start', [$profile['server']]],
+], 'targeted dispatch');
+$reads = 0;
+$conflict = static function () use ($read, &$reads) {
+    $inv = $read();
+    if (++$reads > 1) {
+        $inv['revision'] = 'another administrator';
+    }
+    return $inv;
+};
+denied(fn() => applyTarget($req, $conflict, $backend), 'revision_conflict');
+check(count($backend->calls) === 5 && end($backend->calls)[0] === 'template reload', 'stale after template');
+$req['profile']['server'] = $profile['peer'];
+denied(fn() => applyTarget($req, $read, $backend), 'identity_conflict');
+check(count($backend->calls) === 5, 'no actions on conflict');
+echo "OK\n";

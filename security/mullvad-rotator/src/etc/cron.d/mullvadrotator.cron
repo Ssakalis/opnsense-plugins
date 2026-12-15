@@ -1,0 +1,2 @@
+# The worker checks enabled profiles and due times under its own lock.
+* * * * * root /usr/local/sbin/configctl -q mullvadrotator tick

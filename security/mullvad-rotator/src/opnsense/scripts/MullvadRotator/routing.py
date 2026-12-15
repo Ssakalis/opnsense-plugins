@@ -1,0 +1,437 @@
+"""Read-only, conservative PF checks. No shell, pf ruleset write or traffic generation."""
+import hashlib
+import ipaddress
+import json
+import re
+import subprocess
+from dataclasses import dataclass
+
+ALIAS = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,30}")
+LABEL = re.compile(r' label "([0-9a-fA-F-]{32,36})"')
+ADDRESS = r"(! ?)?([^ ]+)"
+
+
+def _pf(*args):
+    try:
+        completed = subprocess.run(
+            ["/sbin/pfctl", *args], stdin=subprocess.DEVNULL, capture_output=True,
+            env={"LC_ALL": "C", "PATH": "/bin:/sbin:/usr/bin:/usr/sbin"}, timeout=3, check=True,
+        )
+        if len(completed.stdout) <= 8 * 1024 * 1024:
+            return completed.stdout.decode()
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+@dataclass
+class Rule:
+    text: str
+    id: str
+    packets: int = None
+
+    def __post_init__(self):
+        # Never use a label or description as evidence of a match.
+        self.text = re.sub(r' label "[^"]*"', '', self.text)
+        self.text = re.sub(r'<(\w+):[0-9*]+>', r'<\1>', self.text)
+        selectors, arrow, target = self.text.partition(' -> ')
+        selectors = re.sub(r'\(([A-Za-z0-9._-]+(?::network|:peer|:broadcast)?):[0-9*]+\)', r'(\1)', selectors)
+        self.text = selectors + arrow + target
+        self.words = self.text.split()
+        self.kind = ' '.join(self.words[:2]) if self.words[0] == 'no' else self.words[0]
+        self.device = self.value('on')
+        self.family = 4 if 'inet' in self.words else 6 if 'inet6' in self.words else 0
+        self.src, self.dst = '', ''
+        if 'all' in self.words:
+            self.src = self.dst = 'any'
+        match = re.search(r' from ' + ADDRESS + r' to ' + ADDRESS, self.text)
+        if match:
+            a, b, c, d = match.groups()
+            self.src, self.dst = ('!' if a else '') + b, ('!' if c else '') + d
+        self.broad = bool(self.src) and not re.search(
+            r' (?:proto|port|user|group|os|received-on|!received-on|tos|probability|'
+            r'prio|fragment|once|divert-to|rtable|icmp-type|icmp6-type|! tagged|flags|nat-to|af-to|rdr-to)(?: |$)',
+            self.text.split(' -> ')[0].replace(' flags any', '').replace(' flags S/SA', ''),
+        )
+
+    def value(self, key):
+        return self.words[self.words.index(key) + 1] if key in self.words[:-1] else ''
+
+    def covers(self, direction, device, family):
+        return direction in self.words and self.device == device and self.family in (0, family)
+
+    def routes(self, device, gateway):
+        expected = f'({device} {gateway})' if gateway else device
+        return bool(device) and f' route-to {expected} ' in self.text + ' '
+
+
+def _rules(text, prefix=''):
+    result = []
+    for line in (text or '').splitlines():
+        count = re.search(r'\bPackets:\s*(\d+)', line)
+        if line.lstrip().startswith('[') and count and result:
+            result[-1].packets = int(count[1])
+        match = re.match(r'^@(\d+) (.+)$', line)
+        if match:
+            label = LABEL.search(line)
+            rule_id = prefix + '@' + match[1] + (':' + label[1] if label else '')
+            result.append(Rule(match[2], rule_id))
+    return result
+
+
+def _table(name, pf):
+    if not isinstance(name, str) or not ALIAS.fullmatch(name):
+        return None
+    content = pf('-t', name, '-T', 'show')
+    if content is None or len(content) > 65536:
+        return None
+    try:
+        nets = [ipaddress.ip_network(line.strip(), strict=False)
+                for line in content.splitlines() if line.strip()]
+        return sorted(nets, key=lambda n: (n.version, n)) if len(nets) <= 1024 else None
+    except ValueError:
+        return None
+
+
+def _index(rows, key='uuid'):
+    return {row[key]: row for row in rows}
+
+
+def _snapshot(pf):
+    enabled = bool(re.search(r'^Status:\s+Enabled\b', pf('-si') or '', re.M))
+    raw = pf('-vvsr')
+    nat = pf('-vvsn')
+
+    def parsed(lines):
+        if lines is None:
+            return False
+        return all(not line.strip() or line.lstrip().startswith(('[', '}'))
+                   or re.match(r'^@\d+ ', line) for line in lines.splitlines())
+
+    return enabled and parsed(raw), _rules(raw), _rules(nat, 'nat'), parsed(nat)
+
+
+def _contains(token, ip):
+    try:
+        return ip in ipaddress.ip_network(token, strict=False)
+    except ValueError:
+        return True  # unresolved may match, fail closed for earlier quick rules
+
+
+def _probe_path(p, inv, source, snapshot):
+    """Return whether source is protected and whether it is also policy routed."""
+    enabled, rules, nat, nat_ok = snapshot
+    interfaces = _index(inv['interfaces'], 'id')
+    family = ipaddress.ip_address(source).version
+    gw = _index(inv['gateways']).get(p.get('gateway' + str(family)), {})
+    wg = interfaces.get(p['interface'], {}).get('device')
+    if not (enabled and rules and nat_ok and p['uplinks'] and p['wan'] in p['uplinks'] and wg
+            and gw.get('enabled') and gw.get('interface') == p['interface']
+            and gw.get('family') == family and not gw.get('default')):
+        return False, False
+    known_devices = {i['device'] for i in inv['interfaces']}
+    policy = True
+    for uplink in p['uplinks']:
+        interface = interfaces.get(uplink, {})
+        dev = interface.get('device')
+        if not dev or dev == wg or not interface.get('enabled'):
+            return False, False
+        # Outbound filter sees translated addresses. Require no translation for the
+        # bound source, including for fallback if the gateway pass disappears.
+        for rule in nat:
+            if rule.family not in (0, family) or (rule.device in known_devices and rule.device != dev):
+                continue
+            if 'binat' in rule.kind or rule.kind == 'nat-anchor':
+                return False, False
+            if rule.kind not in ('nat', 'no nat') or not _contains(rule.src, ipaddress.ip_address(source)):
+                continue
+            if (rule.kind == 'no nat' and rule.device == dev and rule.broad
+                    and rule.src in (source, 'any') and rule.dst == 'any' and 'tagged' not in rule.words):
+                break
+            return False, False
+        routed, guard = False, False
+        for rule in rules:
+            if ('in' in rule.words or rule.family not in (0, family)
+                    or (rule.device in known_devices and rule.device != dev)
+                    or not _contains(rule.src, ipaddress.ip_address(source))):
+                continue
+            if rule.value('proto') == 'udp':
+                continue  # the only bound probes are ICMP echo and HTTPS/TCP
+            if rule.kind == 'anchor' or set(rule.words) & {'dup-to', 'nat-to', 'af-to', 'rdr-to'}:
+                return False, False
+            if 'quick' not in rule.words:
+                continue
+            exact = (rule.covers('out', dev, family) and rule.broad and rule.dst == 'any'
+                     and 'tagged' not in rule.words)
+            if rule.kind == 'block' and exact and rule.src in (source, 'any'):
+                guard = True
+                break
+            if rule.kind == 'pass':
+                if (not routed and exact and inv.get('skip_rules') is True and rule.src == source
+                        and rule.routes(wg, gw.get('gateway'))):
+                    routed = True
+                else:
+                    return False, False
+        if not guard:
+            return False, False
+        policy &= routed
+    return True, policy
+
+
+def probe_safe(profile, inventory, source, pf=_pf):
+    return _probe_path(profile, inventory, source, _snapshot(pf))[0]
+
+
+def probe_policy(profile, inventory, source, pf=_pf):
+    return _probe_path(profile, inventory, source, _snapshot(pf))[1]
+
+
+def audit(profile, inventory, pf=_pf):
+    """Plausibility checks on the active packet path, independent of rule editor."""
+    p, inv = profile, inventory
+    ifaces = _index(inv['interfaces'], 'id')
+    aliases = _index(inv['aliases'], 'name')
+    gateways = _index(inv['gateways'])
+    wg = ifaces.get(p['interface'], {}).get('device')
+    tag = 'MV_NO_WAN_' + p['id'].replace('-', '')[:12].upper()
+    snapshot = _snapshot(pf)
+    enabled, rules, nat, nat_ok = snapshot
+    findings, counters, sources = [], {}, []
+
+    def report(status, code, detail='', rule=None):
+        findings.append(dict(status=status, code=code, detail=detail, id=rule.id if rule else ''))
+        if rule and rule.packets is not None:
+            counters[rule.id] = rule.packets
+
+    if not enabled or not rules:
+        report('error', 'pf')
+    versions = {kind: sum(row['enabled'] and row['type'] == kind for row in inv.get('rules', []))
+                for kind in ('mvc', 'legacy')}
+    report('plausible' if sum(versions.values()) else 'unknown', 'models',
+           f"MVC {versions['mvc']} · Legacy {versions['legacy']} · NAT {inv.get('nat_mode', '?')} "
+           f"({sum(bool(x['enabled']) for x in inv.get('nat', []))})")
+    if not p['uplinks'] or p['wan'] not in p['uplinks'] or not p['source_interfaces']:
+        report('error', 'binding')
+    for gateway in gateways.values():
+        if gateway['enabled'] and gateway['default'] and gateway['interface'] not in p['uplinks']:
+            report('error', 'uplink', gateway['interface'])
+    server = _index(inv['servers']).get(p['server'], {})
+    if not (wg and server.get('interface') == wg and server.get('disableroutes')):
+        report('error', 'binding')
+    else:
+        report('plausible', 'binding', wg)
+
+    source4 = p['source_alias']
+    source6 = p.get('alias6') or source4
+    local = p['local_alias']
+    tables = {}
+    for name in sorted({source4, source6, local}):
+        alias = aliases.get(name)
+        if not alias or not alias['enabled']:
+            report('error', 'alias', name)
+        elif alias['type'] not in ('host', 'network'):
+            report('unknown', 'dynamic', name)
+        nets = _table(name, pf)
+        if not nets:
+            report('error', 'empty', name)
+        tables[name] = nets or []
+        if any(n.prefixlen == 0 for n in tables[name]):
+            report('error', 'default', name)
+    addresses = []
+    for i in ifaces.values():
+        for address in i.get('addresses', []):
+            try:
+                addresses.append(ipaddress.ip_interface(address))
+            except ValueError:
+                report('unknown', 'dynamic', i['id'])
+    if any('anchor' in r.kind for r in rules + nat):
+        report('unknown', 'anchor')
+    if any(r.device and r.device not in {i['device'] for i in ifaces.values()}
+           for r in rules):
+        report('unknown', 'groups')
+    if not inv.get('skip_rules'):
+        report('unknown', 'skip')
+    for family, name in [(4, source4), (6, source6)]:
+        context = f'IPv{family} · {name}'
+        src = f'<{name}>'
+        dst = f'!<{local}>'
+        nets = [n for n in tables[name] if n.version == family]
+        sources.extend(map(str, nets))
+        if not nets:
+            report('error', 'scope', context)
+        if not any(n.version == family for n in tables[local]):
+            report('unknown', 'local', context)
+        if any(a.ip in n for a in addresses for n in nets):
+            report('unknown', 'firewall', context)
+        if any(n.prefixlen < (24 if family == 4 else 64) for n in nets):
+            report('unknown', 'wide', context)
+        if any(n.overlaps(m) for n, m in zip(nets, nets[1:])):
+            report('unknown', 'overlap', context)
+        if nets:
+            report('unknown' if family == 6 else 'plausible', 'privacy' if family == 6 else 'scope', context)
+        tunnel = family == 4 or p['ipv6'] == 'tunnel'
+        gateway = gateways.get(p.get(f'gateway{family}'), {})
+        if tunnel:
+            if (not gateway.get('enabled') or gateway.get('interface') != p['interface']
+                    or gateway.get('family') != family or gateway.get('default')):
+                report('error', 'gateway', context)
+            elif gateway.get('monitor'):
+                report('unknown', 'monitor', gateway['monitor'])
+        for source_if in p['source_interfaces']:
+            dev = ifaces.get(source_if, {}).get('device')
+            path = context + ' · ' + source_if
+            if not dev or source_if in p['uplinks'] or dev == wg or not ifaces[source_if]['enabled']:
+                report('error', 'binding', path)
+                continue
+            incoming = [r for r in rules if r.covers('in', dev, family) and r.broad
+                        and 'quick' in r.words and r.dst == dst and r.src == src
+                        and 'tagged' not in r.words]
+            passes = [r for r in incoming if r.kind == 'pass']
+            blocks = [r for r in incoming if r.kind == 'block' and not r.value('tag')]
+            passed = passes[0] if passes else None
+            blocked_rule = blocks[0] if blocks else None
+            if tunnel:
+                valid = (passed and passed.value('tag') == tag
+                         and passed.routes(wg, gateway.get('gateway')))
+                # During skip-rules a missing pass can be intentional. The adjacent
+                # quick block still needs to win before any broad permission.
+                could_skip = (not passed and inv.get('skip_rules') and gateway.get('online') is not True
+                              and not gateway.get('monitor_disabled'))
+                report('plausible' if valid else ('unknown' if could_skip else 'error'), 'pass', path, passed)
+            elif passed and (not blocked_rule or rules.index(passed) < rules.index(blocked_rule)):
+                report('error', 'v6pass', path, passed)
+            report('plausible' if blocked_rule else 'error', 'block', path, blocked_rule)
+            if passed and blocked_rule and tunnel and rules.index(passed) > rules.index(blocked_rule):
+                report('error', 'order', path, passed)
+            for earlier in rules:
+                if earlier == blocked_rule:
+                    break
+                if (earlier != passed and earlier.kind == 'pass' and 'quick' in earlier.words
+                        and 'out' not in earlier.words and earlier.device in ('', dev)
+                        and earlier.family in (0, family) and earlier.src in (src, 'any', f'({dev}:network)')
+                        and earlier.dst in (dst, 'any')):
+                    report('error' if earlier.broad else 'unknown', 'shadow', path, earlier)
+                    break
+        if not tunnel:
+            continue
+        for uplink in p['uplinks']:
+            dev = ifaces.get(uplink, {}).get('device')
+            path = context + ' · ' + uplink
+            if not dev or dev == wg or not ifaces[uplink]['enabled']:
+                report('error', 'uplink', path)
+                continue
+            found = None
+            for r in rules:
+                if (r.kind == 'block' and r.covers('out', dev, family) and r.broad
+                        and r.src == r.dst == 'any' and 'quick' in r.words and r.value('tagged') == tag):
+                    found = r
+                    break
+                if 'in' in r.words or r.device not in ('', dev) or r.family not in (0, family):
+                    continue
+                if r.value('tag') and r.value('tag') != tag:
+                    report('unknown', 'retag', path, r)
+                if (r.kind == 'pass' and 'quick' in r.words and r.broad and r.src == r.dst == 'any'
+                        and r.value('tagged') in ('', tag)):
+                    report('error', 'shadow', path, r)
+                    break
+            report('plausible' if found else 'error', 'wan', path, found)
+        matched, ambiguous = None, False
+        for r in nat:
+            if r.device not in (wg, '') or r.family not in (0, family) or r.kind not in ('nat', 'no nat'):
+                continue
+            if r.src not in (src, 'any'):
+                if not ambiguous:
+                    report('unknown', 'nat_order', context, r)
+                ambiguous = True
+                continue
+            if r.dst in ('any', dst) and r.broad:
+                matched = r
+                break
+        trans = matched.value('->') if matched else ''
+        valid = matched and matched.kind == 'nat' and matched.device == wg and trans in (f'({wg})', f'({wg}:0)')
+        conflict = (nat_ok and family == 4 and not ambiguous
+                    and (not nat or (matched and matched.kind == 'no nat' and 'tagged' not in matched.words)))
+        report('plausible' if valid and not ambiguous else ('error' if conflict else 'unknown'),
+               'nat', context, matched)
+
+    proof, policies = {}, {}
+    for address in server.get('tunneladdress', []):
+        try:
+            ip = ipaddress.ip_interface(address).ip
+        except ValueError:
+            continue
+        if ip.version == 4 or p['ipv6'] == 'tunnel':
+            ok, policy = _probe_path(p, inv, str(ip), snapshot)
+            proof[str(ip)] = ok
+            policies[str(ip)] = policy
+            report('plausible' if ok else 'unknown', 'probe', str(ip))
+    report('unknown', 'manual')
+    relevant = {k: p.get(k) for k in ('id', 'server', 'peer', 'interface', 'wan', 'uplinks',
+                'source_interfaces', 'source_alias', 'alias6', 'local_alias', 'gateway4', 'gateway6', 'ipv6')}
+    # Do not invalidate evidence on a probe, carrier failure, rename or rotation.
+    # The native hash still invalidates it on changes to configured objects.
+    assignment = [{k: row[k] for k in ('id', 'device', 'addresses', 'enabled') if k in row}
+                  for row in inv['interfaces']]
+    binding = [{k: value for k, value in row.items() if k not in ('online', 'name')}
+               for row in inv['gateways']]
+    signature = [relevant, inv.get('routing_hash'), assignment, binding,
+                 inv.get('skip_rules'), server.get('tunneladdress'), tables]
+    policy_id = hashlib.sha256(json.dumps(signature, default=str, sort_keys=True).encode()).hexdigest()
+    signature.append([(r.id, r.text) for r in rules + nat])
+    fingerprint = hashlib.sha256(json.dumps(signature, default=str, sort_keys=True).encode()).hexdigest()
+    return dict(fingerprint=fingerprint, policy_id=policy_id, errors=any(f['status'] == 'error' for f in findings),
+                unknown=True, findings=findings, counters=counters, tag=tag, sources=sources,
+                probe_safe=bool(proof) and all(proof.values()), policy=policies)
+
+
+def record(payload, audit_result, now):
+    """Allowlist structured human observations only. Never copy free text, URLs or dumps."""
+    if not isinstance(payload, dict) or payload.get('fingerprint') != audit_result['fingerprint']:
+        raise ValueError('stale_audit')
+    review = payload.get('scenario') == 'review'
+    permitted = {
+        'scenario': ('normal', 'silent', 'down', 'restored', 'review'),
+        'device': ('admin',) if review else ('A', 'B', 'C'),
+        'family': (4, 6), 'result': ('passed', 'failed', 'leak', 'untested'),
+    }
+    if any(payload.get(k) not in choices for k, choices in permitted.items()):
+        raise ValueError('invalid_observation')
+    before = payload.get('counters', {})
+    if before == []:  # PHP encodes empty associative arrays as [].
+        before = {}
+    if not isinstance(before, dict) or len(before) > 1024:
+        raise ValueError('invalid_counters')
+    delta = {key: value - before[key] for key, value in audit_result['counters'].items()
+             if type(before.get(key)) is int and 0 <= before[key] <= value}
+    return dict(time=int(now), fingerprint=audit_result['fingerprint'], manual=True, delta=delta,
+                policy_id=audit_result.get('policy_id', audit_result['fingerprint']),
+                local=payload.get('local') is True, dns=payload.get('dns') is True,
+                **{k: payload[k] for k in permitted})
+
+
+def _latest(records, audit_result, include_runtime_changes=False):
+    latest = {}
+    for row in records:
+        if row.get('fingerprint') != audit_result['fingerprint']:
+            # Never erase a reported leak just because gateway-down removed a pass
+            # and the restored firewall loaded it again.
+            if not (include_runtime_changes and row.get('policy_id')
+                    and row['policy_id'] == audit_result.get('policy_id')):
+                continue
+        key = (row['scenario'], row['family'], row['device'])
+        # Missing evidence cannot clear a recorded fault.
+        if latest.get(key) in ('failed', 'leak') and row['result'] == 'untested':
+            continue
+        latest[key] = row['result']
+    return latest
+
+
+def blocked(records, audit_result):
+    return audit_result['errors'] or any(
+        value in ('failed', 'leak') for value in _latest(records, audit_result, True).values())
+
+
+def verified(records, audit_result):
+    latest = _latest(records, audit_result)
+    return (not blocked(records, audit_result)
+            and all(latest.get(('review', family, 'admin')) == 'passed' for family in (4, 6)))

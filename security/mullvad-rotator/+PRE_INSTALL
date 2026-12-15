@@ -1,0 +1,18 @@
+# Stop new work first, then drain any operation using the old code.
+set -eu
+umask 077
+runtime=/var/run/mullvadrotator
+[ "$(/usr/local/sbin/opnsense-version -a)" = 26.7 ] || {
+    echo 'Mullvad Rotator requires OPNsense 26.7.' >&2
+    exit 1
+}
+[ ! -L "$runtime" ] || exit 1
+if [ -e "$runtime" ]; then
+    [ -d "$runtime" ] && [ "$(stat -f %u "$runtime")" = 0 ] || exit 1
+fi
+install -d -o root -g wheel -m 0700 "$runtime"
+touch "$runtime/maintenance"
+/usr/local/bin/flock -x "$runtime/install.lock" /usr/bin/true
+# A child spawned just before maintenance may have been denied its lock.
+# Drop transient job references, preserving health records and journals.
+find "$runtime" -maxdepth 1 -type f \( -name 'job-*.json' -o -name 'queue-*.json' \) -delete

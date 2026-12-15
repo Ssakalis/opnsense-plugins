@@ -1,0 +1,79 @@
+# Selektives Routing im Beispielnetz
+
+**Die Profilauswahl routet kein Gerät.** OPNsense verwaltet Aliase, Regeln, NAT, DNS und Gateways. Der Assistent unter **VPN → Mullvad Rotator → Routing und Kill Switch** liest den gespeicherten Entwurf und erzeugt daraus die konkreten Werte. Die folgenden Adressen sind Beispiele. Für Ausfalltests gilt der [Laborplan](Lab.md).
+
+Die Regeln für A, B und C gelten ab Version 0.2.0 gleichermaßen für Single-Hop und Multihop. Beide Betriebsarten verwenden dasselbe zugewiesene WireGuard-Interface. Den WAN-Pfad im Single-Hop-Modus zur Eingangs-IP des einzigen Relays auf UDP 51820 prüfen. Bei Multihop führt der äußere Pfad zur Entry-IP auf dem Multihop-Port des Exits. Nach einem Moduswechsel die Client- und Ausfalltests wiederholen. Die externe Prüfung muss den jeweils erwarteten Exit zeigen.
+
+## 1. Quellen und Ausnahmen
+
+| Gerät | IPv4 | Kontrollierte IPv6-Adresse im Beispiel | Soll |
+| --- | --- | --- | --- |
+| A | 192.0.2.10 | 2001:db8:2::10 | Über VPN, externes IPv6 gesperrt |
+| B | 192.0.2.11 | 2001:db8:2::11 | Wie A |
+| C | 192.0.2.12 | 2001:db8:2::12 | Bisherige Route und DNS |
+| Firewall | 192.0.2.1 | 2001:db8:2::1 | Keine neue Default-Route |
+
+1. Über statische DHCP-Zuordnungen und kontrollierte Client-Konfiguration die Identitäten stabil halten. Unter **Firewall → Aliases** zwei Host-Aliase `MULLVAD_CLIENTS` und `CLIENTS6` für A und B anlegen. C, die Firewall und den Administrationsrechner ausnehmen. Unter **Firewall → Diagnostics → Aliases** den tatsächlichen Tabelleninhalt prüfen. Ein Alias mit wechselnden FQDN-Antworten ist kein verlässliches Geräteverzeichnis.
+2. Unter **Local destinations / Lokale Zielausnahmen** im Profil `MV_LOCAL` auswählen. Dieser Netzwerkalias umfasst im Beispiel das LAN 192.0.2.0/24, ein geroutetes Dienst-VLAN 198.51.100.0/24, das Verwaltungsnetz 203.0.113.0/28, die zugehörigen lokalen IPv6-Netze einschließlich ULA und globalem Präfix sowie lokal benötigte Link-Local- und Multicast-Bereiche. Bestehende VLAN-Grenzen, restriktive Regeln und Zugangsrechte erhalten. Keine Freigabe sämtlicher privaten Netzbereiche. Die Ausnahme umgeht nur die Internet-Policy. Sie erteilt keine Berechtigung.
+3. Der Alias muss sämtliche extern verwendbaren IPv6-Quellen der beiden Geräte erfassen. Bei Privacy-Adressen oder wechselndem Präfix ist ein stabiler Host-Alias oft unmöglich. In diesem Fall gilt der Schutz als unvollständig. Ein eigenes VLAN mit fest überprüfbaren Präfixen vorsehen. Neighbor Discovery, Router Advertisements, DHCPv6 und benötigte lokale Dienste müssen funktionieren. Eine gesperrte IPv4-Quelle deckt IPv6 nicht ab.
+4. VLAN-Variante für ausschließlich geschützte Geräte. Beispiel `MV_VLAN30` mit einem Netzwerkalias pro Familie, etwa 10.30.0.0/24 und fd30::/64 plus alle zugeteilten öffentlichen Präfixe. Das VLAN als Quellinterface auswählen und dort dieselbe Reihenfolge einrichten. Prüfen, ob ein Netzalias auch Router oder Management umfasst. Keine anderen LANs hinzufügen. Auf derselben Schicht 2 direkt erreichbare Geräte und fremde Router lassen sich mit Regeln dieser Firewall nicht kontrollieren.
+
+## 2. Bestehenden Tunnel prüfen
+
+Unter **VPN → WireGuard → Instances** muss die dedizierte Instanz genau einen aktiven exklusiven Peer besitzen. Im Beispiel ist `Mullvad Privat` die Instanz 7 mit Gerät `wg7`. Unter **Interfaces → Assignments** ist dieses Gerät dem aktivierten Interface `MV_WG` zugewiesen. Die tatsächliche UUID entscheidet. Im Profil Instanz, Peer, Zuweisung, Quell-LANs, Aliase, gewünschten äußeren WAN-Weg und **alle** möglichen Internet-Uplinks (hier WAN und WAN2) wählen.
+
+`Allowed IPs = 0.0.0.0/0` und optional `::/0` erlauben dem Peer alle inneren Internetziele. **Disable Routes** muss aktiv sein, damit WireGuard daraus keine Systemrouten ableitet. Die äußere IPv4-/IPv6-Transportfamilie ist unabhängig davon. Die Instanz-DNS-Einstellung nicht als Ersatz für Client-DNS befüllen.
+
+Unter **System → Gateways → Configuration** das vorhandene dedizierte IPv4-Gateway `MV_GW4` auf `MV_WG` prüfen. Keine Default- oder Fallback-Gruppe wählen. Far Gateway nur für einen geeigneten IPv4-Next-Hop außerhalb des Subnetzes verwenden. Bei IPv6 benötigt man einen erreichbaren Nachbarn im selben Netz, etwa die andere Adresse eines korrekt geplanten /127. Bestehende Tunneladressen unverändert lassen. Prüfen, ob das Monitorziel zuverlässig auf ICMP über den Tunnel antwortet. Das interne Mullvad-Gateway muss nicht pingbar sein. Eine automatische Monitor-Hostroute kann Anfragen von C, Diensten oder anderen Tunneln umleiten. Ein exklusives Monitorziel verwenden und die Routingtabelle kontrollieren. Ohne funktionierenden Monitor lässt sich die automatische Gateway-down-Folge nicht nachweisen.
+
+## 3. Lokale Dienste und DNS
+
+Nur A/B erhalten per statischem DHCP-Eintrag oder Gerätekonfiguration einen über WG erreichbaren Resolver, etwa 10.64.0.1, **wenn dieser im eigenen Tunnel als DNS bestätigt wurde**. Auf dem Quellinterface vor allgemeinen lokalen Ausnahmen TCP und UDP 53 zu diesem Ziel per WG-Gateway mit Tag zulassen. Direkt danach dieselben Pakete ohne Gateway und Tag-Bedingung sperren. Unerwünschtes direktes DNS und DoT auf 53 und 853 vor der breiten Internetfreigabe sperren. DoH über HTTPS lässt sich so nicht zuverlässig erkennen. Bei einem dedizierten lokalen Resolver dessen eigenen Internetpfad einschließlich DNS-Ausfallsperre separat über WG absichern. Ein gemeinsam genutztes Unbound kann über WAN auflösen, selbst wenn A/B im Tunnel surfen. C und globale DNS-Einstellungen bleiben unverändert.
+
+Eine enge lokale Ausnahme wäre HTTPS zur Labor-Webseite 198.51.100.5 über die normale lokale Route. Die Regel darf keine bestehende Segmentierung aushebeln. Das Management bleibt im Beispiel unerreichbar. Unerwünschte lokale Zugriffe vor einem bestehenden breiten LAN-Pass mit den bisherigen Sperren abfangen.
+
+## 4. Regelplan für das LAN
+
+Unter **Firewall → Rules** die effektive Reihenfolge je Richtung und Interface prüfen. Automatische Regeln, Floating-Regeln, Gruppen und frühere Quick-Regeln können lokale Regeln übersteuern. Das konkrete Tag aus dem Assistenten kopieren, etwa `MV_NO_WAN_1C51FC8B0FBA` für die Profil-UUID im Offline-Test. Die Vorlage kürzt es hier als TAG ab. `!` bedeutet **Invert Destination**. Alle Blöcke in der Tabelle sind Quick und haben keine Gateway-Bedingung.
+
+| Reihenfolge | Aktion | Richtung | Interface | Quelle | Ziel | Protokoll | Gateway | Tag | Wirkung |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Bestehende Einschränkungen | IN | LAN | jeweilige | jeweilige | jeweiliges | unverändert | unverändert | Segmentierung |
+| 2 | Pass Quick | IN | LAN | MULLVAD_CLIENTS | VPN-DNS | TCP/UDP 53 | MV_GW4 | Set TAG | DNS über VPN |
+| 3 | Block Quick | IN | LAN | MULLVAD_CLIENTS | VPN-DNS | TCP/UDP 53 | – | – | DNS-Ausfallsperre |
+| 4 | Block Quick | IN | LAN | beide Aliase | any | TCP/UDP 53, 853 | – | – | Andere direkte Resolver unterbinden |
+| 5 | Pass Quick | IN | LAN | MULLVAD_CLIENTS | 198.51.100.5 | TCP 443 | – | – | Erlaubter lokaler Dienst |
+| 10 | Pass Quick | IN | LAN | MULLVAD_CLIENTS | ! MV_LOCAL | IPv4 any | MV_GW4 | Set TAG | Tunnel |
+| 20 | Block Quick | IN | LAN | MULLVAD_CLIENTS | ! MV_LOCAL | IPv4 any | – | – | Ausfall |
+| 20 | Block Quick | IN | LAN | CLIENTS6 | ! MV_LOCAL | IPv6 any | – | – | Kein externes IPv6 |
+| 30 | Bestehende allgemeine Freigaben | IN | LAN | bisherige | bisherige | bisheriges | bisheriges | – | C bleibt unverändert |
+| 1 | Floating Block Quick | OUT | WAN, WAN2 | any | any | IPv4 any | – | Match TAG | Direkten Austritt verhindern |
+
+Bei vollständig getunneltem IPv6 zusätzlich dessen WireGuard-Adresse, Allowed IPs, Gateway, Pass vor dem Block, Tag, Floating-Sperre, NAT und Prüfpfad je Uplink einrichten und testen. Jede Familie benötigt positive und negative Nachweise.
+
+**Firewall → Settings → Advanced → Skip rules.** Bei aktiviertem Skip rules kann die Gateway-Pass-Regel beim Ausfall verschwinden. Ohne benachbarten Block würde die spätere breite Freigabe greifen. Bei ausgeschaltetem Skip rules kann die Pass-Regel ohne Gateway wirksam bleiben und die nächste IN-Regel überspringen. Dann muss die OUT-Regel das gesetzte Tag abfangen. Dort Quelle und Ziel auf any belassen, weil die Quelladresse bereits durch NAT verändert sein kann. Andere Regeln dürfen das Tag nicht überschreiben. Die globale Option unverändert lassen. Das Vorhandensein einer Regel allein beweist weder deren Reihenfolge noch ihre Wirkung auf vorhandene States.
+
+## 5. NAT und Routerproben
+
+Unter **Firewall → NAT → Source NAT (Outbound)** die bestehenden Übersetzungen prüfen. Nur falls erforderlich Hybrid oder Manual mit passender Priorität einrichten. Quelle `MULLVAD_CLIENTS`, Ziel any, Ausgang `MV_WG`, Übersetzung auf die Interfaceadresse. IPv6 analog, wenn die Clientpräfixe nicht durch das VPN geroutet werden. Frühere No-NAT-Regeln oder breitere Treffer können die Regel verdrängen. Keine doppelten Einträge. Fehlendes WAN-NAT ist kein Kill Switch.
+
+Routerproben benötigen zusätzlich eine unabhängige Absicherung. Für die einzelne WireGuard-Quelladresse vor jeder möglichen WAN-Übersetzung bei Bedarf eine gezielte No-NAT-Regel einrichten. Je Uplink Floating Block Quick OUT von dieser einzelnen Tunneladresse zu any vor breiten Pass-Regeln. Bei bereits aktiviertem Skip rules erlaubt der Prüfer unmittelbar davor einen Pass Quick OUT von dieser Quelle zu any über das ausgewählte WG-Gateway. Andernfalls müssen die Kernelrouten zu allen geprüften Zielen tatsächlich über WG gehen. Keine Routen setzen, die andere Clients umleiten. Details und Einschränkungen stehen in [Health.md](Health.md).
+
+## 6. Prüfung und Freigabe
+
+In **Routing und Kill Switch → A** die Prüfung starten. Sie liest das native Inventar, Regel- und NAT-Bestände aus MVC und Legacy, Filterstatus, die geladenen PF-Regeln samt Reihenfolge und verfügbaren Paketzählern, Source NAT und die aufgelösten Alias-Tabellen. Angezeigte IDs verwenden die aktive PF-Nummer und, sofern vorhanden, eine UUID oder einen hexadezimalen Regelbezeichner. Die Prüfung erwartet die expliziten Regeln aus der Tabelle. Sie interpretiert keine beliebigen PF-Programme. Beispiele für Grenzen sind verschachtelte Anker, dynamische Tabellen, verschachtelte Gruppen, andere NAT-Ausdrücke, Zustandsverfolgung und externe Router.
+
+- **Fehler** beheben. Eine Bestätigung kann den Fehler nicht überstimmen.
+- **Nicht prüfbar** erfordert eigene Prüfung. Alias- und PF-Grenzen, DNS, IPv6-Privacy, Routing und bestehende States manuell prüfen. Bei unklarem Probenpfad bleibt die Automatik gesperrt.
+- **Plausibel** bezieht sich ausschließlich auf das jeweilige statische Merkmal.
+
+Unter **Firewall → Diagnostics → States** nach Quelle, Ziel und Port der Laborverbindung suchen. Bei Bedarf ausschließlich betroffene Verbindungen kontrolliert beenden. Kein globaler State-Flush. Für jedes neue Szenario mit frischen Verbindungen prüfen.
+
+Vor Aktivierung die [Laborprüfungen B und C](Lab.md) vornehmen. Im lokalen Protokoll die manuelle Konfigurationsprüfung für IPv4 und IPv6 jeweils einzeln dokumentieren. Eine manuelle Bestätigung ist kein bestandener Praxistest. Für den gewählten Entwurf danach Vorschau prüfen und erst bei ausreichendem Nachweis explizit aktivieren. Vor jedem kontrollierten Eingriff werden die Regeln neu gelesen. Bei geänderten Aliasen, Uplinks, Zuweisungen oder Regeln sind die Nachweise erneut zu erbringen. Die Belege unterliegen der lokalen Aufbewahrungsfrist und der Grenze von 200 Einträgen. Auch nach Ablauf oder Löschung ist vor weiteren Änderungen eine neue Prüfung nötig.
+
+## Geprüfte Primärquellen
+
+- OPNsense [WireGuard selective routing](https://docs.opnsense.org/manual/how-tos/wireguard-selective-routing.html), insbesondere Gateway, lokale Dienste, DNS, IPv6 und Kill Switch.
+- OPNsense [Firewall rules](https://docs.opnsense.org/manual/firewall.html), [Gateway Monitoring / Skip rules](https://docs.opnsense.org/manual/firewall_settings.html#skip-rules) und [Source NAT](https://docs.opnsense.org/manual/nat.html).
+- Core 26.7 [FilterRule](https://github.com/opnsense/core/blob/532c909592b6baa3dc690ca6c2f8fcdbdf91862b/src/opnsense/mvc/app/library/OPNsense/Firewall/FilterRule.php), [Gateway-Auflösung](https://github.com/opnsense/core/blob/532c909592b6baa3dc690ca6c2f8fcdbdf91862b/src/opnsense/mvc/app/library/OPNsense/Firewall/Plugin.php) und [SNatRule](https://github.com/opnsense/core/blob/532c909592b6baa3dc690ca6c2f8fcdbdf91862b/src/opnsense/mvc/app/library/OPNsense/Firewall/SNatRule.php).
+- OPNsense [pfctl-Ausgabe und Parser](https://github.com/opnsense/src/tree/stable/26.7/sbin/pfctl) mit `pfctl.c`, `pfctl_parser.c` und `pf_print_state.c`. Die Tests verwenden synthetisches Material nach diesem Ausgabeformat.

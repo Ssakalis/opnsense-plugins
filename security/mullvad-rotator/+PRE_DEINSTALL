@@ -1,0 +1,11 @@
+# pkg also calls this hook when replacing an older version.
+set -eu
+umask 077
+runtime=/var/run/mullvadrotator
+[ ! -L "$runtime" ] || exit 1
+if [ -e "$runtime" ]; then
+    [ -d "$runtime" ] && [ "$(stat -f %u "$runtime")" = 0 ] || exit 1
+fi
+install -d -o root -g wheel -m 0700 "$runtime"
+touch "$runtime/maintenance"
+/usr/local/bin/flock -x "$runtime/install.lock" /usr/bin/true

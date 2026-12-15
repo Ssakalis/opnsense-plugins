@@ -1,0 +1,332 @@
+<?php
+
+// SPDX-License-Identifier: BSD-2-Clause
+declare(strict_types=1);
+
+namespace MullvadRotator;
+
+use OPNsense\Core\AppConfig;
+use OPNsense\Core\Backend;
+use OPNsense\Core\Config;
+use OPNsense\Firewall\Alias;
+use OPNsense\Firewall\Filter;
+use OPNsense\Routing\Gateways;
+use OPNsense\Wireguard\Client;
+use OPNsense\Wireguard\General;
+use OPNsense\Wireguard\Server;
+
+require_once __DIR__ . '/guards.php';
+
+// CE stable/26.7, core 532c909592b6baa3dc690ca6c2f8fcdbdf91862b.
+// Unexpected action wrappers or a changed UUID parser must fail closed.
+const CORE_FILES = [
+    'scripts/wireguard/wg-service-control.php' => [
+        '53d762c402a7a5459d57b16554c5dae7c704dee5f0ba6b0c1024fd3d0dd505b5',
+        '65997d6962d4ec237e3a176174cb2d8bb074c3a30268e92deb0bda80aff6e1a8', // 26.7.11
+    ],
+    'mvc/app/models/OPNsense/Wireguard/Client.xml' => '80c1621f6fbf829a1dd0921905580754bc8ee7263983b6366e0de355d519fd03',
+    'mvc/app/models/OPNsense/Wireguard/Server.xml' => '0f13d9b7a0baa1b83ce518f1835b0008bcb76743f8f39916abb16169450f2293',
+    'mvc/app/models/OPNsense/Wireguard/General.xml' => '905d679b0e53ff75894119d33a9ef6d11623b6f9dfae22e48b6ae806a3b7ad39',
+    'mvc/app/models/OPNsense/Wireguard/FieldTypes/ServerField.php' =>
+        '36c6dd68fbb0bae11045cdaf346f35cea93c72787bf8ccdba2bc81292ce1f74f',
+    'mvc/app/models/OPNsense/Wireguard/FieldTypes/ClientField.php' =>
+        '42a11ec580101eb2cae523b158afa443c5aa279d388b8ae761b0cb9e28ccfbaa',
+    'service/conf/actions.d/actions_wireguard.conf' => '748d8b1042e81dfdcaf4c50a897564d5538cd15e2d1774af2a84c7400e5c76f4',
+    'service/templates/OPNsense/Wireguard/+TARGETS' => '23093e9b434adc25ed19eaab512b93ed766426352a46069807afa73930bf211a',
+    'service/templates/OPNsense/Wireguard/wireguard-server.conf' =>
+        '32ca5238b8b0d7356a09307ee1650646ecbaff70d5a69b8ed1de710464d8bb16',
+];
+
+function signaturesMatch(string $base): bool
+{
+    foreach (CORE_FILES as $suffix => $expected) {
+        if (!in_array(@hash_file('sha256', $base . '/' . $suffix), (array)$expected, true)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** Hash only applicable configuration. Exclude runtime data, profile and unrelated MVC revisions. */
+function digest(\SimpleXMLElement $root, string $xpath): string
+{
+    $ctx = hash_init('sha256');
+    foreach ($root->xpath($xpath) as $node) {
+        hash_update($ctx, dom_import_simplexml($node)->C14N());
+    }
+    return hash_final($ctx);
+}
+
+function routingHash(\SimpleXMLElement $root): string
+{
+    return digest($root, implode('|', [
+        'interfaces', 'ifgroups', 'virtualip', 'vlans', 'nat', 'filter', 'gateways',
+        'staticroutes', 'system/skip_rules_gw_down', 'OPNsense/Firewall', 'OPNsense/Gateways',
+        'bridges', 'laggs', 'gifs', 'gres', 'wireless', 'OPNsense/Interfaces',
+    ]));
+}
+
+function revision(\SimpleXMLElement $root, string $routingHash, ?string $peer): string
+{
+    // Concurrent rotations on separate instances change the client container's
+    // timestamp. Bind to the selected client, all assignments and the routing
+    // configuration. The native write still validates uniqueness across clients.
+    $client = uuid($peer) ? 'client/clients/client[@uuid="' . $peer . '"]' : 'client';
+    return hash('sha256', $routingHash . digest(
+        $root,
+        'OPNsense/wireguard/general|OPNsense/wireguard/server|hasync|OPNsense/wireguard/' . $client
+    ));
+}
+
+function interfaceHashCurrent(object $node): bool
+{
+    $number = (string)$node->instance;
+    if (!preg_match('/\A(?:0|[1-9][0-9]{0,8})\z/', $number)) {
+        return false;
+    }
+    $stat = '/usr/local/etc/wireguard/wg' . $number . '.stat';
+    if ((string)$node->statFilename !== $stat || is_link($stat) || !is_file($stat)) {
+        return false;
+    }
+    $parts = explode('|', (string)@file_get_contents($stat, false, null, 0, 100));
+    // Compare the second component used by core wg_reconfigure_hash(). The
+    // first legitimately changes during an apply or power-loss recovery.
+    return ($parts[1] ?? '') === md5(sprintf('%s|%s|%s', $node->tunneladdress, $node->mtu, $node->gateway));
+}
+
+function interfaces(\SimpleXMLElement $root, array $live): array
+{
+    $items = [];
+    foreach ($root->xpath('interfaces/*') as $node) {
+        $device = (string)$node->if;
+        $details = $live[$device] ?? [];
+        $addresses = [];
+        foreach (array_merge($details['ipv4'] ?? [], $details['ipv6'] ?? []) as $addr) {
+            if (empty($addr['tentative']) && empty($addr['detached']) && empty($addr['deprecated'])) {
+                $addresses[] = $addr['ipaddr'] . '/' . $addr['subnetbits'];
+            }
+        }
+        $items[] = [
+            'id' => $node->getName(), 'name' => (string)$node->descr ?: $node->getName(),
+            'device' => $device, 'addresses' => $addresses, 'enabled' => isset($node->enable) &&
+                (string)$node->enable !== '0', 'up' => in_array('up', $details['flags'] ?? [], true),
+        ];
+    }
+    return $items;
+}
+
+function rules(\SimpleXMLElement $root, string $legacyPath, object $mvcRules): array
+{
+    $items = [];
+    foreach ($root->xpath($legacyPath) as $index => $node) {
+        $id = (string)($node['uuid'] ?? $node->tracker ?? '');
+        $items[] = [
+            'id' => uuid($id) || preg_match('/\A[0-9]{1,14}\z/', $id) ? $id : 'legacy-' . ($index + 1),
+            'type' => 'legacy', 'enabled' => !isset($node->disabled) || (string)$node->disabled === '0',
+        ];
+    }
+    foreach ($mvcRules->iterateItems() as $id => $node) {
+        $items[] = ['id' => $id, 'type' => 'mvc', 'enabled' => (string)$node->enabled === '1'];
+    }
+    return $items;
+}
+
+function inventory(
+    \SimpleXMLElement $root,
+    array $live,
+    array $status,
+    string $version,
+    bool $supported,
+    ?string $peer = null
+): array
+{
+    $servers = $clients = $gateways = $aliases = [];
+    foreach ((new Server())->servers->server->iterateItems() as $id => $node) {
+        $servers[] = [
+            'uuid' => $id, 'name' => (string)$node->name, 'enabled' => (string)$node->enabled === '1',
+            'instance' => (int)(string)$node->instance, 'interface' => (string)$node->interface,
+            'disableroutes' => (string)$node->disableroutes === '1', 'carp' => (string)$node->carp_depend_on !== '',
+            'peers' => $node->peers->getValues(), 'tunneladdress' => $node->tunneladdress->getValues(),
+            'present' => isset($live[(string)$node->interface]), 'current' => interfaceHashCurrent($node),
+        ];
+    }
+    foreach ((new Client())->clients->client->iterateItems() as $id => $node) {
+        $clients[] = [
+            'uuid' => $id, 'name' => (string)$node->name, 'enabled' => (string)$node->enabled === '1',
+            'tunneladdress' => $node->tunneladdress->getValues(), 'pubkey' => (string)$node->pubkey,
+            'serveraddress' => (string)$node->serveraddress, 'serverport' => (int)(string)$node->serverport,
+        ];
+    }
+    foreach ((new Gateways())->gateway_item->iterateItems() as $id => $node) {
+        $name = (string)$node->name;
+        $report = $status[$name] ?? [];
+        $online = match ($report['status'] ?? '') {
+            'none' => ($report['delay'] ?? '~') !== '~' && (string)$node->monitor_disable !== '1' ? true : null,
+            'down', 'force_down' => false,
+            default => null,
+        };
+        $gateways[] = [
+            'uuid' => $id, 'name' => $name, 'interface' => (string)$node->interface,
+            'family' => (string)$node->ipprotocol === 'inet' ? 4 : 6,
+            'gateway' => (string)$node->gateway, 'enabled' => (string)$node->disabled !== '1' &&
+                (string)$node->force_down !== '1', 'monitor' => (string)$node->monitor,
+            'monitor_disabled' => (string)$node->monitor_disable === '1',
+            'monitor_noroute' => (string)$node->monitor_noroute === '1', 'online' => $online,
+            'default' => (string)$node->defaultgw === '1', 'far' => (string)$node->fargw === '1',
+        ];
+    }
+    foreach ((new Alias())->aliases->alias->iterateItems() as $id => $node) {
+        $aliases[] = [
+            'uuid' => $id, 'name' => (string)$node->name, 'type' => (string)$node->type,
+            'enabled' => (string)$node->enabled === '1',
+        ];
+    }
+    $filter = new Filter();
+    $hash = routingHash($root);
+    $ha = !empty($root->hasync->synchronizetoip) || !empty($root->hasync->pfsyncinterface)
+        || !empty($root->hasync->pfsyncpeerip) || !empty($root->xpath('virtualip/vip[mode="carp"]'))
+        || count(array_filter($live, static fn($d) => !empty($d['carp']))) > 0;
+    return [
+        'ok' => true, 'revision' => revision($root, $hash, $peer), 'routing_hash' => $hash,
+        'version' => $version, 'supported' => $supported,
+        'timezone' => (string)$root->system->timezone ?: 'UTC',
+        'enabled' => (string)(new General())->enabled === '1', 'ha' => $ha,
+        'servers' => $servers, 'clients' => $clients, 'gateways' => $gateways,
+        'gateway_groups' => array_map('strval', $root->xpath('gateways/gateway_group/name')),
+        'aliases' => $aliases, 'interfaces' => interfaces($root, $live),
+        'nat_mode' => (string)$filter->general->snat_mode,
+        'rules' => rules($root, 'filter/rule', $filter->rules->rule),
+        'nat' => rules($root, 'nat/outbound/rule', $filter->snatrules->rule),
+        'skip_rules' => !empty($root->system->skip_rules_gw_down),
+    ];
+}
+
+/** Abort before save if serialization would incidentally change any other peer field. */
+function protectedHash(\SimpleXMLElement $root, string $target): string
+{
+    $nodes = $root->xpath('OPNsense/wireguard/client');
+    if (count($nodes) !== 1 || !uuid($target)) {
+        throw new Refusal('model_inconsistent');
+    }
+    $copy = clone $nodes[0];
+    unset($copy["persisted_at"], $copy["description"]);
+    $matches = $copy->xpath('clients/client[@uuid="' . $target . '"]');
+    if (count($matches) !== 1) {
+        throw new Refusal('peer_ambiguous');
+    }
+    unset($matches[0]->serveraddress, $matches[0]->serverport, $matches[0]->pubkey);
+    return hash('sha256', dom_import_simplexml($copy)->C14N());
+}
+
+/** Called only under the native configuration lock, after authorize(). */
+function prepare(Config $cfg, array $req): string
+{
+    $id = $req['profile']['peer'];
+    $next = triple($req['next']);
+    $expected = triple($req['expected']);
+    if ($expected === $next) {
+        return $req['revision'];
+    }
+    $before = protectedHash($cfg->object(), $id);
+    $model = new Client();
+    $peer = $model->getNodeByReference('clients.client.' . $id);
+    if (!$peer) {
+        throw new Refusal('object_missing');
+    }
+    foreach ($expected as $field => $value) {
+        if ((string)$peer->$field !== (string)$value) {
+            throw new Refusal('peer_changed');
+        }
+    }
+    foreach ($next as $field => $value) {
+        $peer->$field = (string)$value;
+    }
+    if ($model->validate() || !$model->serializeToConfig()) {
+        throw new Refusal('model_validation');
+    }
+    if ($before !== protectedHash($cfg->object(), $id)) {
+        throw new Refusal('model_side_effect');
+    }
+    return revision($cfg->object(), routingHash($cfg->object()), $id);
+}
+
+function inspect(array $request, bool $write = false): array
+{
+    $cfg = Config::getInstance();
+    $live = legacy_interfaces_details();
+    $status = in_array($request['op'], ['check', 'inventory'], true) ? return_gateways_status() : [];
+    $platform = \product::getInstance();
+    $supported = PHP_OS === 'FreeBSD' && $platform->id() === 'opnsense' && $platform->series() === '26.7'
+        && signaturesMatch('/usr/local/opnsense');
+    // 26.7 lock() reloads under flock(LOCK_SH). Reacquire exclusive and
+    // detect an intervening writer during lock conversion, even within one second.
+    $cfg->lock();
+    try {
+        $path = (new AppConfig())->application->configDir . '/config.xml';
+        if ($write) {
+            $checksum = hash_file('sha256', $path);
+            $cfg->lock(false);
+            if (!$checksum || $checksum !== hash_file('sha256', $path)) {
+                throw new Refusal('revision_conflict');
+            }
+        }
+        $inv = inventory(
+            $cfg->object(),
+            $live,
+            $status,
+            (string)$platform->version(),
+            $supported,
+            $request['profile']['peer'] ?? null
+        );
+        if (!$write) {
+            return $inv;
+        }
+        authorize($inv, $request);
+        $revision = prepare($cfg, $request);
+        if ($revision !== $inv['revision']) {
+            if ($cfg->hasChanged() || $checksum !== hash_file('sha256', $path)) {
+                throw new Refusal('revision_conflict');
+            }
+            $cfg->save(['description' => 'Mullvad Rotator: update WireGuard peer']);
+        }
+        return ['ok' => true, 'revision' => $revision];
+    } finally {
+        $cfg->unlock();
+    }
+}
+
+function applyTarget(array $req, callable $inspect, Backend $backend): array
+{
+    $target = authorize($inspect($req), $req);
+    if (trim($backend->configdpRun('template reload', ['OPNsense/Wireguard'], false, 10, 2)) !== 'OK') {
+        throw new Refusal('template_failed');
+    }
+    // Never use ServiceController::reconfigureAction, which configures all instances.
+    if (!uuid($target) || authorize($inspect($req), $req) !== $target) {
+        throw new Refusal('target_changed');
+    }
+    $action = $req['op'] === 'repair' ? 'wireguard start' : 'wireguard configure';
+    if (trim($backend->configdpRun($action, [$target], false, 15, 2)) !== 'OK') {
+        throw new Refusal('apply_failed');
+    }
+    authorize($inspect($req), $req);
+    return ['ok' => true];
+}
+
+function dispatch(array $req): array
+{
+    if ($req['op'] === 'write') {
+        return inspect($req, true);
+    }
+    if (in_array($req['op'], ['apply', 'repair'], true)) {
+        return applyTarget($req, __NAMESPACE__ . '\\inspect', new Backend());
+    }
+    if (!in_array($req['op'], ['inventory', 'check'], true)) {
+        throw new Refusal('invalid_action');
+    }
+    $inventory = inspect($req);
+    if ($req['op'] === 'check') {
+        $inventory['issues'] = bindings($inventory, $req['profile']);
+    }
+    return $inventory;
+}

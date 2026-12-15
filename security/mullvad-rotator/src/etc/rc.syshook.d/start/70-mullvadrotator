@@ -1,0 +1,3 @@
+#!/bin/sh
+# Recover pending transactions before OPNsense starts cron at priority 90.
+exec /usr/local/sbin/configctl -w 10 -q mullvadrotator recover

@@ -1,0 +1,90 @@
+# Prüfpfad, Zeitplan und Watchdog
+
+## Betriebsart und erwarteter Exit ab Version 0.2.0
+
+Multihop ist optional. Bei gespeicherten Profilständen aus 0.1.0 ohne das Feld `multihop` bleibt Multihop aktiv. Der Watchdog wechselt bei einem Ausfall nie selbstständig die Betriebsart.
+
+| Profil | Auswahl und geladener Peer | Erwarteter Host beim Exit-Check |
+| --- | --- | --- |
+| Single-Hop (`multihop=false`) | Manuell nur den Entry wählen. Für die Serverauswahl gelten die Filter `entry_*`, die globalen Länderausschlüsse und die äußere IP-Familie `outer`. Adresse und Public Key stammen vom gewählten Server, der UDP-Port ist 51820. | Derselbe Server. Der interne Eintrag `(host, host)` steht für ein einziges Relay. |
+| Multihop (`multihop=true`) | Zwei verschiedene Relays wählen. Die Adresse stammt vom Entry, der Multihop-Port und der Public Key vom Exit. | Der gewählte Exit. Den Entry über die geladene Endpoint-Adresse kontrollieren. |
+
+In beiden Betriebsarten prüft der Dienst den WAN-Weg zum Entry und den Datenweg durch den Tunnel getrennt. Auch im Single-Hop-Modus kann die öffentliche Ausgangs-IP von der Eingangs-IP des Servers abweichen. Nach einem Wechsel der Betriebsart im Labor den geladenen Peer und die externe Bestätigung prüfen und den Client-Ausfalltest wiederholen. Die Prüfung beider Betriebsarten auf einer OPNsense-VM steht aus.
+
+## Voraussetzungen auf der Firewall
+
+Die Client-Policy und der Weg eines lokal gestarteten Tests sind zwei getrennte Dinge. Der Dienst liest die erste geeignete Adresse jeder benötigten Familie aus **VPN → WireGuard → Instances → Tunnel Address**. Die Adresse muss im Laufzeitinventar eindeutig der gewählten Schnittstelle gehören. Er bindet ICMP, TCP und den Exit-Check an diese Quellen. Vor jeder Gruppe von Proben müssen die Kernelroute und die geladenen PF-Regeln einen zulässigen Weg ergeben. Die Quelle allein erzwingt auf FreeBSD keine Ausgangsschnittstelle.
+
+1. Das WAN für den äußeren Transport muss im Profil stehen und Teil der vollständigen Uplink-Liste sein. Die Kernelroute zur öffentlichen Entry-IP muss über dieses reale Gerät führen. Das gilt auch bei IPv6-Transport eines reinen IPv4-Tunnels. Der Monitor des WAN darf keinen Ausfall melden.
+2. Für Routerverkehr aus jeder benutzten Tunnel-IP eine eigene ausgehende Regelgruppe planen. Je direktem Uplink und Familie muss die übersetzungsfreie Quelle erhalten bleiben. Eine frühere passende WAN-NAT-Regel verhindert diesen Nachweis. Vor dem Anlegen einer spezifischen No-NAT-Ausnahme die wirksame Reihenfolge prüfen. Kein pauschales Ausschalten von NAT.
+3. Im üblichen Fall zeigt die Kernelroute zum Testziel auf einen Internet-Uplink. Dann auf **jedem** möglichen direkten Uplink Floating Pass Quick OUT, Quelle die einzelne Tunnel-IP, Ziel any, alle Protokolle mit dem dedizierten WG-Gateway der Familie einrichten. Die aktive Regel muss ein eindeutiges `route-to` mit dem WG-Gerät und seiner Gateway-Adresse enthalten. Direkt darunter Floating Block Quick OUT derselben Quelle zu any ohne Gateway. Bei einer fehlenden Pass-Regel muss die Sperre greifen. Wenn die Pass-Regel bei Gateway-Ausfall ohne Gateway aktiv bleiben könnte, sperrt der Prüfer diese Variante. Keine Änderung der globalen Option „Skip rules“ durch das Plugin. Für solche Installationen eine andere überprüfbare Routing-Variante im Labor planen.
+4. Eine bereits über das ausgewählte WG-Gerät laufende Kernelroute kann den Nachweis der ausgehenden Gatewayregel für das konkrete Ziel ersetzen. Die WAN-Sperren und NAT-Prüfungen bleiben erforderlich. Keine allgemeine Route zu den Testzielen erzwingen. Eine solche Route kann den Zugang anderer Clients oder Dienste verändern. Vorher besonders DNS-Ziele und Gateway-Monitorrouten prüfen.
+5. „Nur prüfen“ ausführen. Bei `probe_path` die Stufe A und die aktiven Regeln durchgehen. Nicht auflösbare frühere Regeln, Anker oder NAT-Konflikte können die Prüfung verhindern. Eine manuelle Bestätigung ersetzt die Sicherheitsprüfung für die Proben nicht. Bei einer Änderung der Routing- oder Firewallkonfiguration die Labortests wiederholen. Regel-Snapshot, Verbindungsaufbau und Auswertung sind keine atomare Operation. Während der Prüfung keine Regeln, States oder Routen bearbeiten.
+
+Die Routergruppe schützt ausschließlich Proben der Firewall. Für die ausgewählten Clients sind die **zusätzlichen** Regeln aus dem Einrichtungsassistenten nötig. Weder ein erfolgreicher Router-Ping noch ein von Mullvad bestätigter Exit beweisen den Kill Switch der Clients.
+
+## Feste externe Ziele
+
+| Zweck | Ziele | Umfang und Weg |
+| --- | --- | --- |
+| Entry-Messung | Validierte aktive, zulässige Entry-Adressen aus dem Katalog | Je Ziel 3 ICMP-Echos über die geprüfte WAN-Route, gebunden an eine WAN-Adresse. Maximal 24 Entries und 4 parallele Prozesse, 45 Sekunden Budget. Die zuerst besuchten Länder und Hosts rotieren tageweise in UTC. |
+| WAN-Gegenprobe | Geladener Entry | Bei negativem Befund ohne bestätigtes aktives WAN-Monitoring bis zu 2 ICMP-Echos über WAN. Keine Antwort bedeutet fehlende Gewissheit. |
+| Cloudflare | `1.1.1.1`, `2606:4700:4700::1111` | Im Tunnel, standardmäßig ausgewählt |
+| Quad9 | `9.9.9.9`, `2620:fe::fe` | Im Tunnel, standardmäßig ausgewählt |
+| Google | `8.8.8.8`, `2001:4860:4860::8888` | Im Tunnel, optional |
+| Exit-Bestätigung | `https://am.i.mullvad.net/json` | Über IPv4 im Tunnel. Die feste Domain wird vom Systemresolver aufgelöst. Dessen Anfrage kann gemäß lokaler DNS-Konfiguration WAN nutzen. Die Verbindungsadresse muss öffentlich und der Prüfpfad für sie nachweisbar sein. TLS mit Zertifikatsprüfung und festem Servernamen, keine Redirects oder Proxy-Umgebungsvariablen, Antwort bis 16 KiB. |
+
+Pro konfigurierter innerer Familie und ausgewähltem Ziel laufen drei ICMP-Echos. Erst bei komplett ausbleibenden Antworten derselben Familie folgt je Ziel ein TCP-Verbindungsversuch an Port 443 ohne HTTP-Nutzdaten. Es werden mindestens zwei verschiedene Anbieter gewählt. Bei unklarem oder negativem Ergebnis greifen die konfigurierten Wiederholungen mit 2 Sekunden Abstand. Wiederholungen innerhalb eines Zyklus zählen für die Schwelle zusammen als ein Befund. Normale Watchdog-Zyklen senden keine laufenden Exit-Abfragen.
+
+Latenz ist der Median der beantworteten Echos in Millisekunden. Schwankung ist die mediane absolute Abweichung davon. Verlust ist die Zahl unbeantworteter Echos geteilt durch alle gesendeten Echos in Prozent. Ein fehlender Ping-Median bleibt unbekannt. TCP-Antworten liefern keine künstlichen ICMP-Laufzeiten. Eine verfehlte Präferenz von beispielsweise 50 ms kennzeichnet einen langsamen Tunnel und löst keine Reparatur aus.
+
+Die Betreiber der Ziele können jeweils die öffentliche Quell-IP und den Abrufzeitpunkt sehen. Beim Katalog und der Entry-Messung ist dies typischerweise die WAN-IP, bei funktionierendem Prüfpfad für Tunnelverkehr ist es die Exit-IP. Die externe IP des Check-Dienstes wird weder gespeichert noch als Relay-Identität verwendet.
+
+## Befunde und Reaktion
+
+| Code | Bedeutung und nächster Schritt |
+| --- | --- |
+| `ok` | Geladener Key, Endpoint und Port passen. Aktive Antworten, ansteigende RX- und TX-Zähler und aktueller Handshake sind vorhanden. |
+| `partial_loss`, `icmp_filtered`, `slow` | Datenweg belegt, einzelne Antworten fehlen, nur TCP antwortet oder Latenz liegt über der Präferenz. Keine automatische Reparatur. |
+| `admin_disabled`, `identity`, `runtime_peer` | Konfiguration, Zuordnung und aktiven Peer überprüfen. Manuelle Deaktivierung respektieren. Bei einer abweichenden geladenen Konfiguration die Ursache vor jedem erneuten Versuch klären. |
+| `wan_down`, `wan_unknown`, `entry_route` | Uplink, Monitor und Route zum Entry überprüfen. Ohne belastbare WAN-Gegenprobe keine automatische Störungsdiagnose. |
+| `probe_path`, `no_source`, `ping_unavailable` | Regeln, Schnittstellenadressen und lokale Systemwerkzeuge prüfen. Keine ersatzweise VPN-Probe über WAN. |
+| `handshake_stale`, `counter_deltas`, `counter_reset` | Handshake oder Zähler erlauben keinen vollständigen Nachweis. Ein alter Handshake bei ansonsten funktionierendem Tunnel reicht für eine Reparatur nicht aus. |
+| `family_unreachable`, `targets_unreachable` | Nur eine Familie gestört oder Gegenindizien beim Peer. Routing, Sperren und Zielauswahl je Familie prüfen. |
+| `interface_down`, `tunnel_unresponsive` | Administrativ aktive, aber heruntergefahrene Laufzeitschnittstelle oder alle ICMP- und TCP-Proben negativ bei ausbleibendem Empfang, altem oder fehlendem Handshake und bestätigtem WAN. Die separaten Modell- und Sicherheitssperren bleiben wirksam. |
+| `exit_dns`, `exit_unavailable` | DNS-Fehler, Dienst nicht erreichbar, Format unbrauchbar, Host fehlt oder kein zusätzlicher Übertragungsnachweis. Ein neuer Wechsel wird ohne notwendige Bestätigung nicht übernommen. |
+| `exit_mismatch` | Der Dienst bestätigt keinen Mullvad-Exit oder meldet einen anderen eindeutigen WireGuard-Host. Wiederherstellung und tatsächlich geladenen Peer prüfen. |
+| `grace`, `repair_cooldown`, `repair_limit` | Schonfrist, wachsende Sperrzeit oder Stundenlimit. Weiter beobachten. Bei erreichter Grenze Ursachen manuell prüfen. |
+
+Der Worker liest für genau das ausgewählte Gerät `wg show wgN endpoints`, `latest-handshakes` und `transfer`. Er fordert keinen Schlüssel-Dump an. Die Deltas werden am geladenen Peer vor und nach den Proben bestimmt. Der Handshake darf höchstens 180 Sekunden alt sein. Bei einem neuen Peer-Key muss der Zeitstempel außerdem mindestens die Sekunde des Wechsels erreichen. Bei einem reinen Endpoint-Wechsel mit unverändertem Schlüssel darf WireGuard die Sitzung weiterverwenden. Der Altersgrenzwert, der geladene Endpoint, die Datenpfadprüfung und die Exit-Bestätigung gelten weiterhin. Eine zweite Momentaufnahme nach der Exit-Abfrage muss erneut RX- und TX-Zuwachs zeigen. Paralleler Nutzverkehr kann Zähler verändern. Zähler sind ergänzende Indizien und ersetzen weder die Pfadprüfung noch die positiven Antworten.
+
+Beim [Mullvad Connection Check](https://mullvad.net/en/check) prüft der Worker `mullvad_exit_ip` als echten booleschen Wert. Er vergleicht den erwarteten Host mit `mullvad_exit_ip_hostname`, sofern vorhanden, und akzeptiert auch das Suffix `.relays.mullvad.net`. Ein positiver Dienstbefund ohne eindeutig zuordenbaren Host belegt keine konkrete Exit-Auswahl. Der Dienst kann den Entry nicht bestätigen. Der Online-Schematest prüft genau den öffentlichen Vertrag ohne echte Firewall und ohne Mullvad-Zugang. Die Variante mit bestätigtem Host bleibt ein VM-Test.
+
+## Zeit und Grenzen
+
+Die lokale OPNsense-Zeitzone bestimmt Kalendertag und Wochentage. Eine durch Sommerzeit übersprungene Uhrzeit wird zur nächsten existierenden Minute desselben Tages fällig. In einer doppelten Stunde gilt die erste Gelegenheit. Ein gespeicherter bereits ausgeführter oder zukünftiger Kalendertag verhindert eine Wiederholung nach Neustart oder Uhrkorrektur. Ältere Tage werden ausgelassen. Bei spätem Start kann der heutige Termin noch fällig sein.
+
+Der Watchdog ist separat aktivierbar. Standardwerte sind 5 Minuten, 3 aufeinanderfolgende eindeutig negative Zyklen, eine Wiederholung, 120 Sekunden Schonfrist, 15 Minuten Mindestabstand und 3 Reparaturvorgänge pro rollender Stunde. Bei wiederholten erfolglosen Reparaturen verdoppelt sich die Wartezeit bis höchstens 24 Stunden. Ein positiver gesunder Zyklus setzt die Serie zurück. Ein unklarer Zwischenbefund unterbricht die Fehlerfolge. Die nächste Prüfung und die Reparatursperre sind getrennte Zeitpunkte. Ein unveränderter WireGuard-Hash kann den gezielten Configure-Aufruf wirkungslos machen. Ausschlaggebend bleibt der danach erneut gemessene Datenweg.
+
+## Reproduzieren
+
+Im Plugin-Verzeichnis mit Python 3 und installierter IANA-Zeitzonendatenbank ausführen.
+
+```sh
+python3 -m unittest discover -s tests -p test_probes.py -v
+MULLVAD_ONLINE=1 python3 -m unittest discover -s tests -p test_probes_live.py -v
+```
+
+Der zweite Befehl erzeugt genau eine öffentliche HTTPS-Anfrage aus dem Testsystem. Er verwendet dessen normale HTTPS-Umgebung, ohne einen Tunnel anzunehmen. Er meldet nur Status und Feldverfügbarkeit. Er ist keine Abnahme des produktiven, an eine Tunnelquelle gebundenen Clients.
+
+## English operator summary
+
+Starting with 0.2.0, set `multihop=false` to select a single relay. Choose only the entry for a manual change. Single-hop selection uses the `entry_*` filters, global country exclusions and the outer IP family. The selected relay provides the endpoint address, public key and expected exit hostname. The port is UDP 51820. Internally `(host, host)` denotes one relay. With Multihop enabled, verify the entry address separately from the exit's key, port and hostname. Saved 0.1.0 policies without the flag retain Multihop. The watchdog never changes mode to recover connectivity. Verify each mode in an isolated VM and repeat client failover tests after changing modes.
+
+Use the selected WireGuard source address for local probes. For each direct Internet uplink keep that source untranslated, enforce an unambiguous outbound quick policy through the dedicated WireGuard gateway and place an unconditional outbound quick block for the source immediately below. The checker requires the policy rule to disappear on gateway failure. An actual kernel route through the selected tunnel can independently prove the selected path to a particular destination. WAN protection is still required. Existing client protections must stay in place separately.
+
+Probe traffic uses the fixed addresses above. DNS for the connection check uses the system resolver. A negative decision requires independent evidence of a working WAN. A quiet peer, an isolated target outage and unavailable exit-check infrastructure cannot by themselves trigger repair. A new peer key requires a fresh handshake, correct loaded endpoint and peer, active responses, growing counters and explicit attribution to the expected exit. A healthy path above the latency target stays in use. The local calendar avoids duplicate fall-back rotations and uses the next valid minute in a spring-forward gap. Run the offline command above for fixture coverage and the opt-in command for an external schema check. Neither command verifies any client's kill switch.
+
+## Quellstand für die Systemaufrufe
+
+Die Formatannahmen wurden im Zweig `opnsense/src stable/26.7` gegen [ifconfig -l -u](https://github.com/opnsense/src/blob/stable/26.7/sbin/ifconfig/ifconfig.c), [route get](https://github.com/opnsense/src/blob/stable/26.7/sbin/route/route.c), [Netlink-Ausgabe von route](https://github.com/opnsense/src/blob/stable/26.7/sbin/route/route_netlink.c), [Ping-Statistik](https://github.com/opnsense/src/blob/stable/26.7/sbin/ping/main.c) sowie die Programme für [IPv4](https://github.com/opnsense/src/blob/stable/26.7/sbin/ping/ping.c) und [IPv6](https://github.com/opnsense/src/blob/stable/26.7/sbin/ping/ping6.c) geprüft. Der [WireGuard-Dienst](https://github.com/opnsense/core/blob/532c909592b6baa3dc690ca6c2f8fcdbdf91862b/src/opnsense/scripts/wireguard/wg-service-control.php) verwendet `/usr/bin/wg`. Die Tests liefern synthetische Antworten auf dieselben Kommandos. Die Ausführung auf der konkreten Appliance steht aus.

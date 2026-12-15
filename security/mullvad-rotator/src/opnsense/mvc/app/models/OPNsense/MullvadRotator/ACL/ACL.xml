@@ -1,0 +1,17 @@
+<acl>
+    <page-mullvadrotator-read>
+        <name>VPN: Mullvad Rotator: Status and diagnostics</name>
+        <patterns>
+            <pattern>ui/mullvadrotator/*</pattern>
+            <pattern>api/mullvadrotator/status/*</pattern>
+        </patterns>
+    </page-mullvadrotator-read>
+    <page-mullvadrotator-config>
+        <name>VPN: Mullvad Rotator: Configuration and activation</name>
+        <patterns><pattern>api/mullvadrotator/settings/*</pattern></patterns>
+    </page-mullvadrotator-config>
+    <page-mullvadrotator-operate>
+        <name>VPN: Mullvad Rotator: Operate</name>
+        <patterns><pattern>api/mullvadrotator/service/*</pattern></patterns>
+    </page-mullvadrotator-operate>
+</acl>

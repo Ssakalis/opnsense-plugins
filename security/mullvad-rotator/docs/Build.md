@@ -1,0 +1,111 @@
+# Build and test os-mullvad-rotator
+
+Version 0.2.0 is a development build. Its target is **OPNsense Community 26.7**.
+The [release notes](https://github.com/opnsense/changelog/blob/master/community/26.7/26.7)
+and [build settings](https://github.com/opnsense/tools/blob/master/config/26.7/build.conf)
+specify FreeBSD 15.1, PHP 8.5 and Python 3.13. Check the actual patch levels
+on the lab system before testing.
+
+```sh
+opnsense-version -a
+opnsense-version -v
+freebsd-version -ku
+php -v
+python3 -V
+```
+
+[Core 26.7](https://github.com/opnsense/core/blob/532c909592b6baa3dc690ca6c2f8fcdbdf91862b/Mk/version.mk)
+already supplies configd, PHP/Phalcon, Python, the flock utility and
+[WireGuard integration](https://github.com/opnsense/core/blob/532c909592b6baa3dc690ca6c2f8fcdbdf91862b/src/opnsense/service/conf/actions.d/actions_wireguard.conf).
+The plugin requires no additional daemon, pip installation or legacy
+`os-wireguard` package. Use the same architecture for builder and lab firewall.
+
+## Create the package
+
+Use a disposable OPNsense 26.7 build VM with Git and the native tools.
+Run the build as root so that the package files have the correct ownership.
+Start in `security/mullvad-rotator`. The following example uses a fresh
+checkout of the [plugins framework](https://github.com/opnsense/plugins/blob/79dbe8caaa0445850861a360923566638a10ec7f/Mk/plugins.mk).
+The commit is pinned for repeatability.
+
+```sh
+git clone --branch stable/26.7 --single-branch https://github.com/opnsense/plugins.git /usr/plugins-rotator
+git -C /usr/plugins-rotator checkout --detach 79dbe8caaa0445850861a360923566638a10ec7f
+python3 -B tests/test_package.py -v
+sh tools/build.sh /usr/plugins-rotator
+pkg info -l -F work/pkg/os-mullvad-rotator-0.2.0.pkg
+```
+
+The helper stages a copy under the framework's `security` directory,
+excludes Python bytecode, runs `make package`, inspects the archive and
+prints its SHA-256 digest. It does not install the package or start services.
+Build only from a reviewed, clean source tree. **Every regular file under
+`src/` can enter the package**, including locally created files. Keep
+configuration exports, test data and credentials outside that directory.
+
+With the plugin already in a clean `opnsense/plugins` checkout at
+`security/mullvad-rotator`, the native equivalent is `make package` from that
+directory. The framework generates the manifest, file list, version file
+and registration hooks. The `install` target alone only copies files and
+skips package registration. For a full distribution build see
+[opnsense/tools](https://github.com/opnsense/tools).
+
+## Exercise the lifecycle in an isolated VM
+
+Take a VM snapshot and an encrypted configuration backup. Keep console
+access independent of the test tunnel. Transfer the locally built package
+to the VM, compare its digest with the builder output and inspect its contents.
+Local packages are unsigned. Confirm their provenance before installing.
+
+```sh
+sha256 ./os-mullvad-rotator-0.2.0.pkg
+pkg info -l -F ./os-mullvad-rotator-0.2.0.pkg
+pkg add ./os-mullvad-rotator-0.2.0.pkg
+pkg info -l os-mullvad-rotator
+configctl configd actions | grep mullvadrotator
+```
+
+1. On a clean configuration, check **VPN → Mullvad Rotator** and the three
+   privileges under **System → Access**. Verify there are no active
+   profiles and that the existing WireGuard peers have not changed.
+2. Check that `/usr/local/etc/cron.d/mullvadrotator.cron` contains one
+   root invocation per minute. [FreeBSD cron](https://github.com/opnsense/src/blob/stable/26.7/usr.sbin/cron/cron/database.c)
+   picks up file additions and removals. Each tick checks the enabled state
+   and due time internally. Pausing all profiles leaves this single idle
+   check. No per-profile jobs, user cron entries or crontab edits are needed.
+3. On the first test with **no profiles**, run `configctl mullvadrotator tick`
+   twice and verify no rotation or WireGuard reload. On a configured system
+   this command can perform real work. The startup hook invokes
+   `configctl mullvadrotator recover` before the core starts cron.
+4. To test an upgrade, start from a separate 0.1.0 snapshot. Pause all
+   profiles, confirm there is no pending recovery and install the reviewed
+   package with `pkg add -f ./os-mullvad-rotator-0.2.0.pkg`. Verify that
+   legacy drafts and active policies without the `multihop` field still use
+   multihop. A new draft should default to single-hop on UDP 51820.
+   Compare the live peer with its pre-upgrade values and check that one
+   cron entry, the expected actions and all three privileges remain.
+   Repeat the install to check idempotence. Test an explicit mode change
+   using [the lab plan](Lab.md) before resuming scheduled changes.
+5. Before removal, pause all profiles, finish recovery and restore any
+   desired WireGuard baseline explicitly. Run `pkg delete os-mullvad-rotator`.
+   Confirm the cron file, startup hook, configd actions, UI and volatile
+   job directory have disappeared. Existing WireGuard settings remain as
+   last applied.
+
+The pre-install and pre-deinstall hooks create a maintenance marker and
+wait for the exclusive lock on `/var/run/mullvadrotator/install.lock`.
+The worker holds that lock in shared mode while executing. After the workers
+drain, an upgrade discards transient job handles and queue entries so that
+a child blocked at startup cannot leave a stale job behind. The framework
+restarts configd, runs model migrations and refreshes plugin caches before
+the post-install hook reopens the gate. If the upgrade is interrupted,
+verify the package files and complete the installation before resuming work.
+Avoid killing an active worker or bypassing the gate.
+
+Removal retains the OPNsense model and the root-only recovery data in
+`/conf/mullvadrotator`. Treat both as sensitive. Reinstallation may load
+existing profiles. Review their state before reconnecting the lab network.
+To revert the entire test environment, restore the pre-test snapshot,
+including both configuration and recovery data.
+
+See [upstream review notes](Upstream.md) before proposing a contribution.

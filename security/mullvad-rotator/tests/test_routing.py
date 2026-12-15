@@ -1,0 +1,292 @@
+"""Synthetic pfctl -vv output following FreeBSD 15 print_rule/print_fromto.
+No privileged commands or external network access. The TLS harness uses loopback.
+"""
+import os
+from pathlib import Path
+import shlex
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+BASE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BASE / 'src/opnsense/scripts/MullvadRotator'))
+import routing
+
+LABEL = '1c51fc8b-0fba-4631-922c-928951797e9c'
+TAG = 'MV_NO_WAN_1C51FC8B0FBA'
+SRC = '10.67.9.4'
+PASS = (f'pass in quick on igb1 route-to (wg7 10.64.0.1) inet from <MULLVAD_CLIENTS:2> '
+        f'to ! <LOCAL:2> flags S/SA keep state label "{LABEL}" tag {TAG}')
+BLOCK = 'block drop in log quick on igb1 inet from <MULLVAD_CLIENTS:2> to ! <LOCAL:2>'
+V6 = 'block return in quick on igb1 inet6 from <CLIENTS6:2> to ! <LOCAL:2>'
+WAN = f'block drop out quick on igb0 inet all tagged {TAG}'
+WAN2 = WAN.replace('igb0', 'igb2')
+NAT = 'nat on wg7 inet from <MULLVAD_CLIENTS:2> to any -> (wg7:0) port 1024:65535'
+POLICY = f'pass out quick on igb0 route-to (wg7 10.64.0.1) inet from {SRC} to any flags any keep state'
+GUARD = f'block drop out quick on igb0 inet from {SRC} to any'
+NO_NAT = f'no nat on igb0 inet from {SRC} to any'
+
+
+def verbose(lines, packets):
+    return ''.join(f'@{n} {line}\n  [ Evaluations: 44  Packets: {packets+n}  Bytes: 75  States: 0 ]\n'
+                   '  [ Inserted: uid 0 pid 512  State Creations: 0 ]\n' for n, line in enumerate(lines))
+
+
+class StaticChecks(unittest.TestCase):
+    def setUp(self):
+        self.p = dict(id=LABEL, server='s', peer='p', source_alias='MULLVAD_CLIENTS', alias6='CLIENTS6',
+                      local_alias='LOCAL', interface='opt7', gateway4='g', gateway6='', wan='wan',
+                      uplinks=['wan', 'wan2'], source_interfaces=['lan'], ipv6='block')
+        self.tables = {'MULLVAD_CLIENTS': '192.0.2.10\n192.0.2.11\n',
+                       'CLIENTS6': '2001:db8:2::10\n2001:db8:2::11\n',
+                       'LOCAL': '192.0.2.0/24\n2001:db8:2::/64\n'}
+        self.inv = dict(
+            interfaces=[dict(id=k, device=v, name=k, enabled=True, up=True, addresses=[])
+                        for k, v in [('wan', 'igb0'), ('wan2', 'igb2'), ('lan', 'igb1'), ('opt7', 'wg7')]],
+            gateways=[dict(uuid='g', enabled=True, family=4, interface='opt7', gateway='10.64.0.1',
+                           monitor='1.1.1.1', default=False, online=True)],
+            servers=[dict(uuid='s', interface='wg7', disableroutes=True, tunneladdress=[SRC + '/32'])],
+            aliases=[dict(name=k, type='host', enabled=True) for k in self.tables],
+            rules=[dict(id='128', type='legacy', enabled=True), dict(id=LABEL, type='mvc', enabled=True)],
+            nat=[dict(id='123', type='legacy', enabled=True)], skip_rules=True, routing_hash='test')
+        self.lines = [WAN, WAN2, PASS, BLOCK, V6, POLICY, GUARD,
+                      POLICY.replace('igb0', 'igb2'), GUARD.replace('igb0', 'igb2')]
+        self.nat = [NAT, NO_NAT, NO_NAT.replace('igb0', 'igb2'), 'nat on igb0 inet all -> (igb0:0)']
+        self.packets = 10
+
+    def pf(self, *args):
+        if args == ('-si',):
+            return 'Status: Enabled for 2 days'
+        if args == ('-vvsr',):
+            return verbose(self.lines, self.packets)
+        if args == ('-vvsn',):
+            return verbose(self.nat, self.packets)
+        if args[0] == '-t' and args[2:] == ('-T', 'show'):
+            return self.tables[args[1]]
+        self.fail('unexpected pfctl command')
+
+    def check(self):
+        return routing.audit(self.p, self.inv, self.pf)
+
+    def test_clients_ab_c_scope_nat_mvc_legacy_counters(self):
+        a = self.check()
+        self.assertFalse(a['errors'])
+        self.assertTrue(a['unknown'])
+        self.assertEqual(a['sources'][:2], ['192.0.2.10/32', '192.0.2.11/32'])
+        self.assertNotIn('192.0.2.12/32', a['sources'])
+        self.assertEqual(a['counters']['@2:' + LABEL], 12)
+        self.assertIn('MVC 1 · Legacy 1', a['findings'][0]['detail'])
+        self.assertIn('nat', {x['code'] for x in a['findings'] if x['status'] == 'plausible'})
+        self.assertFalse(routing.verified([], a))
+
+    def test_second_wan_and_both_skip_behaviors(self):
+        for skip in [True, False]:
+            self.inv['skip_rules'] = skip
+            for line in (WAN, WAN2, BLOCK):
+                with self.subTest(skip=skip, line=line):
+                    i = self.lines.index(line)
+                    self.lines.pop(i)
+                    self.assertTrue(self.check()['errors'])
+                    self.lines.insert(i, line)
+        self.lines.remove(PASS)
+        self.assertTrue(self.check()['errors'])
+        self.inv['skip_rules'] = True
+        self.assertTrue(self.check()['errors'])
+        self.inv['gateways'][0]['online'] = False
+        result = self.check()
+        self.assertFalse(result['errors'])
+        self.assertIn('pass', [r['code'] for r in result['findings'] if r['status'] == 'unknown'])
+
+    def test_gateway_down_reported_leak_survives_rule_reload(self):
+        normal = self.check()
+        self.lines.remove(PASS)
+        self.inv['gateways'][0]['online'] = False
+        down = self.check()
+        self.assertEqual(normal['policy_id'], down['policy_id'])
+        self.assertNotEqual(normal['fingerprint'], down['fingerprint'])
+        leak = routing.record(dict(fingerprint=down['fingerprint'], family=4, device='A',
+                                   scenario='down', result='leak'), down, 13)
+        self.assertTrue(routing.blocked([leak], normal))
+
+    def test_reject_wrong_tag_protocol_gateway_inversion_and_shadow(self):
+        for old, new in [(WAN, WAN.replace('tagged', '! tagged')), (WAN, WAN.replace('inet', 'inet proto tcp')),
+                         (BLOCK, BLOCK + ' tagged ' + TAG), (PASS, PASS.replace('wg7', 'igb0')),
+                         (BLOCK, BLOCK.replace('! ', '')), (PASS, PASS.replace(TAG, 'OTHER'))]:
+            i = self.lines.index(old)
+            self.lines[i] = new
+            self.assertTrue(self.check()['errors'], new)
+            self.lines[i] = old
+        for rule in ['pass out quick on igb0 all', 'pass in quick on igb1 inet from (igb1:network:1) to any']:
+            self.lines.insert(0, rule)
+            self.assertTrue(self.check()['errors'])
+            self.lines.pop(0)
+
+    def test_ipv6_privacy_dynamic_vlan_and_default_network(self):
+        self.assertTrue(any(f['code'] == 'privacy' for f in self.check()['findings']))
+        self.tables['CLIENTS6'] = ''
+        self.assertTrue(self.check()['errors'])
+        self.tables['CLIENTS6'] = '::/0'
+        self.assertTrue(self.check()['errors'])
+        self.tables['CLIENTS6'] = '2001:db8:2::/64'
+        self.assertFalse(self.check()['errors'])
+        self.p['ipv6'] = 'tunnel'
+        self.assertTrue(self.check()['errors'])
+
+    def test_nat_order_tag_override_and_empty_alias(self):
+        self.nat.insert(0, 'no nat on wg7 inet from <MULLVAD_CLIENTS> to any')
+        self.lines.insert(0, 'match out on igb2 all tag OTHER')
+        findings = [f['code'] for f in self.check()['findings'] if f['status'] == 'unknown']
+        self.assertIn('nat', [r['code'] for r in self.check()['findings'] if r['status'] == 'error'])
+        self.assertIn('retag', findings)
+        self.tables['MULLVAD_CLIENTS'] = ''
+        self.assertTrue(self.check()['errors'])
+
+    def test_reject_commands_and_label_false_positive(self):
+        self.assertIsNone(routing._table('foo; touch /tmp/foo', self.fail))
+        self.lines[0] = 'block drop out quick on igb0 inet all label "tagged ' + TAG + '"'
+        self.assertTrue(self.check()['errors'])
+        self.assertTrue(routing.audit(self.p, self.inv, lambda *args: None)['errors'])
+        self.assertFalse(routing.probe_safe(self.p, self.inv, SRC, lambda *args: None))
+
+    def test_policy_requires_skip_and_no_nat_and_all_guards(self):
+        self.lines.insert(0, 'pass out quick on igb0 inet proto udp from any port = 68 to any port = 67')
+        self.assertTrue(routing.probe_safe(self.p, self.inv, SRC, self.pf))
+        self.assertTrue(routing.probe_policy(self.p, self.inv, SRC, self.pf))
+        self.inv['skip_rules'] = False
+        self.assertFalse(routing.probe_safe(self.p, self.inv, SRC, self.pf))
+        self.inv['skip_rules'] = True
+        self.nat.remove(NO_NAT)
+        self.assertFalse(routing.probe_safe(self.p, self.inv, SRC, self.pf))
+        self.nat.insert(0, NO_NAT)
+        self.lines.remove(GUARD)
+        self.assertFalse(routing.probe_safe(self.p, self.inv, SRC, self.pf))
+
+    def test_no_evidence_on_shadowed_or_unknown_probe_path(self):
+        self.lines.remove(POLICY)
+        self.assertTrue(routing.probe_safe(self.p, self.inv, SRC, self.pf))
+        self.assertFalse(routing.probe_policy(self.p, self.inv, SRC, self.pf))
+        for rule in ['pass out quick on igb0 inet all', 'anchor "test" out all',
+                     'match out on igb0 all nat-to (igb0)']:
+            self.lines.insert(0, rule)
+            self.assertFalse(routing.probe_safe(self.p, self.inv, SRC, self.pf))
+            self.lines.pop(0)
+
+    def test_review_each_family_invalidation_and_absent_evidence(self):
+        a = self.check()
+        raw = dict(fingerprint=a['fingerprint'], family=4, device='admin', scenario='review',
+                   result='passed', counters=a['counters'], secret='do not store me')
+        self.inv['gateways'][0].update(online=False, name='new')
+        self.inv['interfaces'][3].update(up=False, name='other')
+        self.packets += 23
+        b = self.check()
+        self.assertEqual(a['fingerprint'], b['fingerprint'])
+        records = [routing.record(raw, b, 5)]
+        self.assertNotIn('secret', records[0])
+        self.assertEqual(set(records[0]['delta'].values()), {23})
+        self.assertFalse(routing.verified(records, b))
+        records.append(routing.record(dict(raw, family=6), b, 7))
+        self.assertTrue(routing.verified(records, b))
+        for scenario in ('normal', 'silent', 'down', 'restored'):
+            for device in ('A', 'B', 'C'):
+                for family in (4, 6):
+                    payload = dict(raw, scenario=scenario, family=family, device=device)
+                    for result in ('leak', 'untested', 'passed'):
+                        records.append(routing.record(dict(payload, result=result), b, 9))
+                        self.assertEqual(routing.blocked(records, b), result != 'passed')
+        self.tables['MULLVAD_CLIENTS'] += '192.0.2.12\n'
+        c = self.check()
+        self.assertFalse(routing.verified(records, c))
+        with self.assertRaisesRegex(ValueError, 'stale_audit'):
+            routing.record(raw, c, 10)
+        with self.assertRaisesRegex(ValueError, 'invalid_observation'):
+            routing.record(dict(raw, device='XXX'), b, 10)
+
+
+class TestHTTP(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header('Content-Length', str(len(self.path.encode())))
+        self.end_headers()
+        self.wfile.write(self.path.encode())
+
+    def log_message(self, fmt, *args):
+        pass
+
+
+@unittest.skipUnless(all(shutil.which(x) for x in ('node', 'openssl', 'curl')), 'needs node, openssl and curl')
+class ClientCommands(unittest.TestCase):
+    def commands(self, windows):
+        source = str(BASE / 'src/opnsense/www/js/mullvadrotator/routing.js')
+        body = 'global.window={}; require(process.argv[1]); console.log(window.mvClientCommands(' + str(windows).lower() + '));'
+        return subprocess.check_output(['node', '-e', body, source], text=True).splitlines()
+
+    def test_curl_no_proxy_and_verified_tls_loopback(self):
+        # Keep each command's TLS name and family, replace network with a private
+        # certificate and loopback listener. No lookup or public packet required.
+        with tempfile.TemporaryDirectory() as td:
+            cert, key = str(Path(td) / 'cert.pem'), str(Path(td) / 'key.pem')
+            subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+                            '-subj', '/CN=am.i.mullvad.net', '-keyout', key, '-out', cert, '-addext',
+                            'subjectAltName=DNS:am.i.mullvad.net,DNS:one.one.one.one'],
+                           check=True, capture_output=True)
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(cert, key)
+            linux, windows = self.commands(False), self.commands(True)
+            self.assertEqual(linux[:4], [x.replace('curl.exe', 'curl') for x in windows[:4]])
+            subprocess.run(['/bin/sh', '-n'], input='\n'.join(linux), text=True, check=True)
+            # Stub the resolver command. No live DNS should leave this unit test.
+            dig = Path(td) / 'dig'
+            dig.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+            dig.chmod(0o700)
+            env = dict(os.environ, PATH=td + os.pathsep + os.environ['PATH'])
+            output = subprocess.check_output(['/bin/sh', '-c', linux[-1]], env=env, text=True).splitlines()
+            self.assertEqual(output[:2], ['+time=3', '+tries=1'])
+            self.assertRegex(output[2], r'^mv-[0-9]+-[0-9]+\.example\.org\.$')
+            self.assertEqual(output[3:], ['A'])
+            for cmd in linux[:4]:
+                args = shlex.split(cmd)
+                self.assertEqual(args[1:4], ['-q', '--noproxy', '*'])
+                six = '-6' in args
+                ip = '::1' if six else '127.0.0.1'
+                class Loopback(HTTPServer):
+                    address_family = socket.AF_INET6 if six else socket.AF_INET
+                with Loopback((ip, 0), TestHTTP) as server:
+                    server.socket = ctx.wrap_socket(server.socket, server_side=True)
+                    server.timeout = 6
+                    worker = threading.Thread(target=server.handle_request, daemon=True)
+                    worker.start()
+                    hostname = args[-1].split('/')[2]
+                    if '--resolve' in args:
+                        self.assertEqual(args[-2], 'one.one.one.one:443:' +
+                                         ('[2606:4700:4700::1111]' if six else '1.1.1.1'))
+                        args = args[:-3] + [args[-1]]
+                    port = str(server.server_port)
+                    args[-1] = args[-1].replace(hostname, hostname + ':' + port)
+                    addr = '[' + ip + ']' if six else ip
+                    args.extend(['--resolve', hostname + ':' + port + ':' + addr, '--cacert', cert])
+                    out = subprocess.check_output(args, timeout=9, text=True)
+                    self.assertEqual(out, '/json' if hostname.startswith('am.') else '/cdn-cgi/trace')
+                    worker.join(8)
+                    self.assertFalse(worker.is_alive())
+
+    @unittest.skipUnless(shutil.which('pwsh'), 'requires PowerShell Core for native argument parsing')
+    def test_powershell_argv_and_dns_stub(self):
+        # No Windows APIs required: record PowerShell's native arguments locally.
+        with tempfile.TemporaryDirectory() as td:
+            shim = Path(td) / 'curl.exe'
+            shim.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+            shim.chmod(0o700)
+            commands = self.commands(True)
+            script = "function Resolve-DnsName { param($Name,$Type,[switch]$DnsOnly,[switch]$QuickTimeout) $Name }\n"
+            script += '\n'.join(commands)
+            env = dict(os.environ, PATH=td + os.pathsep + os.environ['PATH'], POWERSHELL_TELEMETRY_OPTOUT='1')
+            output = subprocess.check_output(['pwsh', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+                                             env=env, text=True, timeout=15).splitlines()
+            self.assertEqual(output[:-1], [arg for cmd in commands[:4] for arg in shlex.split(cmd)[1:]])
+            self.assertRegex(output[-1], r'^mv-[a-f0-9]{32}\.example\.org\.$')

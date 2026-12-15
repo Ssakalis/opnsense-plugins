@@ -1,0 +1,2 @@
+# Keep the maintenance gate closed if registration or migration fails.
+set -e

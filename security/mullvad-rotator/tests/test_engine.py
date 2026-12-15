@@ -1,0 +1,559 @@
+"""Inject faults between native operations, preserving only durable state on restart."""
+import copy
+import json
+import random
+import shutil
+import stat
+import tempfile
+import unittest
+import uuid
+from pathlib import Path
+from unittest.mock import patch
+
+from test_selection import row, A, B, C, D
+import catalog
+import health
+import profiles
+import selection
+from engine import Engine
+from main import Service
+from storage import Store
+
+SERVER, PEER, GATEWAY, OTHER = (str(uuid.uuid4()) for _ in range(4))
+ALL = catalog.parse([row(i, cc) for i, cc in enumerate(('de', 'de', 'ch', 'at', 'gb', 'fr', 'se', 'fi'), 1)])
+BASE = dict(serveraddress=ALL[0]['ipv4_addr_in'], serverport=51820, pubkey=ALL[0]['pubkey'])
+PROFILE = dict(name='Büro', server=SERVER, peer=PEER, instance=7, interface='opt7', source_interfaces=['lan'],
+               gateway4=GATEWAY, source_alias='CLIENTS', local_alias='LOCAL', wan='wan', uplinks=['wan', 'wan2'])
+
+
+class Crash(BaseException):
+    pass
+
+
+class Lab:
+    """Synthetic native model and probe implementation, never contacts an IP."""
+    def __init__(self):
+        self.rows, self.actions, self.attempts = {}, [], []
+        self.now, self.version, self.stale, self.fail, self.issues = 1782583200, 'abc', False, [], []
+        self.values, self.rev, self.crash = BASE.copy(), 1, None
+        self.fingerprint = 'lab'
+        self.routed = True
+
+    def audit(self, p, inv):
+        return dict(fingerprint=self.fingerprint, probe_safe=True, errors=False, counters={},
+                    sources=['10.0.0.2/32', 'fe80::2/128'])
+
+    def load(self, now, allow_stale=False):
+        if self.stale and not allow_stale:
+            raise ValueError('catalog_stale')
+        return dict(fetched=self.now, version=self.version, relays=copy.deepcopy(ALL))
+
+    def native(self, op, **args):
+        if op == 'list':
+            return dict(profiles=copy.deepcopy(list(self.rows.values())))
+        if op in ('put', 'remove'):
+            key = args['id']
+            if args['rev'] != self.rows.get(key, {}).get('rev', ''):
+                raise ValueError('revision_changed')
+            if op == 'put':
+                args['rev'] = args.pop('next_rev')
+                self.rows[key] = copy.deepcopy(args)
+            else:
+                del self.rows[key]
+            if self.crash == op:
+                raise Crash()
+            return {}
+        if op in ('inventory', 'check'):
+            return dict(revision=self.rev, issues=self.issues, timezone='Europe/Berlin',
+                        servers=[], gateways=[], aliases=[], interfaces=[],
+                        clients=[dict(self.values, uuid=PEER, psk='NEVER', privkey='NEVER')])
+        if self.rev != args['revision'] or args['expected'] != self.values:
+            raise ValueError('revision_conflict')
+        assert args['profile']['server'] == SERVER
+        self.actions.append(op)
+        if op == 'write':
+            self.values = args['next']
+            self.rev += 1
+            self.attempts.append(self.values)
+        if self.crash == op:
+            raise Crash()
+        return dict(revision=self.rev)
+
+    def route(self, *args):
+        return self.routed
+
+    def measure(self, *args):
+        return {}
+
+    def snapshot(self, *args):
+        return {'matches': True}
+
+    def check(self, p, inv, values, host, before=None, since=None, verify_exit=False):
+        if not verify_exit and not p['watchdog'] and since is None:
+            return dict(verified=self.routed and not getattr(self, 'bad_path', False),
+                        exit_status='unchecked', time=self.now, status='healthy', reason='ok')
+        if self.crash == 'probe':
+            raise Crash()
+        if self.fail:
+            code = self.fail.pop(0)
+            if code == 'admin':
+                self.values = dict(values, serverport=3333)
+            if code == 'timeout':
+                raise TimeoutError
+            if code:
+                return dict(verified=False, status='failed', reason=code, time=self.now, exit_status='unchecked')
+        return dict(verified=True, exit_status='confirmed' if verify_exit else 'unchecked',
+                    exit_host=host, status='healthy', reason='ok', time=self.now, ms=40, loss=0, jitter=1)
+
+
+class Transaction(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root, self.lab, self.jobs = Path(tmp.name), Lab(), []
+        self.restart()
+        self.key = self.service.save(dict(PROFILE, multihop=True))['id']
+
+    def restart(self):
+        shutil.rmtree(self.root / 'run', ignore_errors=True)
+        self.store = Store(self.root / 'conf', self.root / 'run')
+        self.service = Service(self.store, self.lab.native, self.lab, self.lab, lambda: self.lab.now,
+                               self.jobs.append, audit=self.lab.audit, rng=random.Random(12), alert=lambda *_: None)
+
+    def eng(self):
+        return self.service.engine(self.service.row(self.key))
+
+    def act(self, action, **args):
+        eng = self.eng()
+        return eng.run(action, dict(rev=eng.row['rev'], **args))
+
+    def setup_review(self):
+        self.act('audit')
+        for family in (4, 6):
+            self.act('record', record=dict(fingerprint='lab', family=family, result='passed',
+                                           scenario='review', device='admin'))
+        self.act('preview')
+
+    def activate(self):
+        self.setup_review()
+        self.act('activate')
+
+    def edit(self, **args):
+        row = self.eng().row
+        return self.service.save(dict(row['draft'], rev=row['rev'], **args))
+
+    def test_default_single_and_lazy_upgrade_of_both_legacy_snapshots(self):
+        created, errors = profiles.draft(PROFILE, {})
+        self.assertFalse(errors)
+        self.assertIs(created['draft']['multihop'], False)
+        self.assertIs(self.service.index()['defaults']['multihop'], False)
+        for value in (1, 'false', None):
+            self.assertIn('multihop', self.edit(multihop=value)['fields'])
+        self.activate()
+        stored = self.lab.rows[self.key]
+        for key in ('draft', 'active'):
+            stored[key] = stored[key].copy()
+            del stored[key]['multihop']
+        self.restart()
+        row = self.eng().row
+        for key in ('draft', 'active'):
+            self.assertIs(row[key]['multihop'], True)
+            self.assertNotIn('multihop', stored[key])
+        self.service.save(dict(stored['draft'], rev=stored['rev'], name='Neu'))
+        self.assertTrue(self.eng().row['draft']['multihop'])
+        self.assertTrue(self.eng().row['active']['multihop'])
+
+    def test_single_manual_job_scheduled_rotation_and_restore(self):
+        self.edit(multihop=False, entry_countries=['DE'], exit_countries=[], different_providers=True)
+        self.activate()
+        first = self.lab.values
+        host, _ = selection.identify(ALL, first)
+        other = B if host == A else A
+        with self.assertRaisesRegex(ValueError, 'single_server_required'):
+            self.act('manual', entry=other, exit=C)
+        self.assertEqual(self.lab.values, first)
+        args = dict(id=self.key, rev=self.eng().row['rev'], entry=other)
+        job = self.service.request('manual', args)['job']
+        self.service.worker(job)
+        self.assertEqual(self.service.job(job)['status'], 'done')
+        expected = next(r for r in ALL if r['hostname'] == other)
+        second = dict(serveraddress=expected['ipv4_addr_in'], serverport=51820, pubkey=expected['pubkey'])
+        self.assertEqual(self.lab.values, second)
+        self.lab.now += 86400
+        self.act('scheduled')
+        self.assertEqual(self.lab.values, first)
+        self.act('restore')
+        self.assertEqual(self.lab.values, second)
+        self.assertTrue(all(v['serverport'] == 51820 for v in self.lab.attempts))
+
+    def test_single_no_second_server_no_fallback(self):
+        self.edit(multihop=False, entry_hosts=[B])
+        self.activate()
+        with self.assertRaisesRegex(ValueError, 'server_must_change'):
+            self.act('rotate')
+        self.assertEqual(len(self.lab.attempts), 1)
+        self.assertEqual(selection.identify(ALL, self.lab.values), (B, B))
+
+    def test_single_watchdog_repair_and_replacement_use_active_mode(self):
+        self.edit(multihop=False, watchdog=True, threshold=1, exit_countries=[])
+        self.activate()
+        self.edit(multihop=True, exit_countries=['CH'])
+        first = self.lab.values
+        self.lab.now += 600
+        self.lab.fail = ['tunnel_unresponsive'] * 3
+        self.act('watchdog')
+        self.assertEqual(self.lab.actions[-3:], ['repair', 'write', 'apply'])
+        self.assertNotEqual(first, self.lab.values)
+        self.assertEqual(self.lab.values['serverport'], 51820)
+        self.assertFalse(self.eng().row['active']['multihop'])
+
+    def test_failed_switch_restores_active_multihop_and_keeps_single_draft(self):
+        self.edit(entry_hosts=[B], exit_hosts=[C])
+        self.activate()
+        old = self.lab.values
+        self.edit(multihop=False, entry_hosts=[D], exit_countries=[])
+        self.setup_review()
+        self.lab.fail = ['exit_unavailable']
+        with self.assertRaisesRegex(ValueError, 'exit_unavailable'):
+            self.act('activate')
+        self.assertEqual(self.lab.attempts[-2]['serverport'], 51820)
+        self.assertEqual(self.lab.values, old)
+        self.assertTrue(self.eng().row['active']['multihop'])
+        self.assertFalse(self.eng().row['draft']['multihop'])
+        self.assertFalse(self.eng().state.get('critical'))
+
+    def test_restore_cannot_switch_modes_but_explicit_baseline_can(self):
+        self.edit(multihop=False, entry_hosts=[B])
+        self.activate()
+        self.edit(multihop=True, entry_hosts=[A, B], exit_hosts=[C])
+        self.activate()
+        old = self.lab.values
+        self.assertEqual(old['serverport'], ALL[2]['multihop_port'])
+        with self.assertRaisesRegex(ValueError, 'restore_forbidden'):
+            self.act('restore')
+        self.assertEqual(self.lab.values, old)
+        self.act('baseline')
+        self.assertEqual(self.lab.values, BASE)
+        self.assertIsNone(self.eng().row['active'])
+
+    def test_measure_honours_single_draft_without_changing_active_peer(self):
+        self.activate()
+        old = self.lab.values
+        self.edit(multihop=False, entry_hosts=[B], exit_countries=[])
+        with patch.object(self.lab, 'measure', return_value={}) as measure:
+            self.act('measure')
+            self.assertEqual([r['hostname'] for r in measure.call_args.args[2]], [B])
+        self.assertEqual(old, self.lab.values)
+        self.assertTrue(self.eng().row['active']['multihop'])
+
+    def test_pending_mode_blocks_manual_job_and_preview_checks_outer_family(self):
+        self.edit(multihop=False, entry_hosts=[B])
+        self.activate()
+        self.edit(outer=6)
+        self.assertFalse(self.act('preview')['current_allowed'])
+        self.edit(multihop=True)
+        with self.assertRaisesRegex(ValueError, 'draft_pending'):
+            self.act('manual', entry=B, exit=C)
+        self.assertEqual(selection.identify(ALL, self.lab.values), (B, B))
+
+    def test_endpoint_only_mode_switch_keeps_session_and_rechecks_exit(self):
+        self.edit(entry_hosts=[C], exit_hosts=[A])
+        with patch.object(self.lab, 'check', wraps=self.lab.check) as check:
+            self.activate()
+            self.assertIsNone(check.call_args.kwargs['since'])
+            self.assertTrue(check.call_args.kwargs['verify_exit'])
+            self.assertEqual(selection.identify(ALL, self.lab.values), (C, A))
+            self.edit(multihop=False, entry_hosts=[C])
+            self.activate()
+            self.assertEqual(check.call_args.kwargs['since'], self.lab.now)
+            self.assertEqual(selection.identify(ALL, self.lab.values), (C, C))
+
+    def test_passive_preview_audit_only(self):
+        self.service.tick()
+        self.assertFalse(self.jobs)
+        with self.assertRaisesRegex(ValueError, 'preview_required'):
+            self.act('activate')
+        self.act('preview')
+        with self.assertRaisesRegex(ValueError, 'audit_required'):
+            self.act('activate')
+        self.act('check')
+        self.assertFalse(self.lab.actions)
+        self.assertFalse(self.eng().state.get('day'))
+        self.assertIsNone(self.eng().row['active'])
+
+    def test_preflight_required(self):
+        self.setup_review()
+        self.lab.bad_path = True
+        with self.assertRaisesRegex(ValueError, 'preflight_failed'):
+            self.act('activate')
+        self.assertFalse(self.lab.actions)
+
+    def test_versions_invalidate_plan(self):
+        self.setup_review()
+        self.lab.version = 'def'
+        with self.assertRaisesRegex(ValueError, 'preview_required'):
+            self.act('activate')
+        self.act('preview')
+        self.lab.rev += 1
+        with self.assertRaisesRegex(ValueError, 'preview_required'):
+            self.act('activate')
+        self.assertFalse(self.lab.actions)
+
+    def test_activation_rotation_previous_and_release(self):
+        self.activate()
+        first = self.lab.values
+        self.assertEqual(self.eng().state['baseline'], BASE)
+        self.act('rotate')
+        second = self.lab.values
+        self.assertFalse(set(selection.identify(ALL, first)) & set(selection.identify(ALL, second)))
+        self.act('restore')
+        self.assertEqual(first, self.lab.values)
+        self.act('pause')
+        with self.assertRaisesRegex(ValueError, 'paused'):
+            self.act('rotate')
+        self.act('resume')
+        with self.assertRaisesRegex(ValueError, 'release_first'):
+            self.act('remove')
+        self.act('release')
+        self.act('remove')
+        self.assertEqual(first, self.lab.values)
+        self.assertFalse(self.lab.rows)
+
+    def test_baseline_explicit(self):
+        self.activate()
+        self.act('baseline')
+        self.assertEqual(BASE, self.lab.values)
+        self.assertIsNone(self.eng().row['active'])
+
+    def test_timeout_remains_draft(self):
+        self.activate()
+        old = self.lab.values
+        self.edit(entry_countries=['AT'], exit_countries=['CH'])
+        self.setup_review()
+        self.lab.fail = ['timeout']
+        with self.assertRaises(TimeoutError):
+            self.act('activate')
+        self.assertEqual(self.lab.values, old)
+        self.assertNotEqual(self.eng().row['active'], self.eng().row['draft'])
+
+    def test_no_retry_on_exit_outage(self):
+        self.setup_review()
+        self.lab.fail = ['exit_unavailable']
+        with self.assertRaisesRegex(ValueError, 'exit_unavailable'):
+            self.act('activate')
+        self.assertEqual(self.lab.attempts, [self.lab.attempts[0], BASE])
+        self.assertIsNone(self.eng().row['active'])
+
+    def test_retry_uses_only_new_draft(self):
+        self.activate()
+        self.edit(entry_countries=['AT'], exit_countries=['CH', 'GB', 'FR'])
+        self.setup_review()
+        self.lab.fail = ['exit_mismatch', None]
+        self.act('activate')
+        self.assertEqual(selection.identify(ALL, self.lab.values)[0], D)
+        self.assertEqual(self.eng().row['active']['entry_countries'], ['AT'])
+
+    def test_committed_while_policy_changed_or_cache_expired(self):
+        self.activate()
+        self.edit(entry_countries=[], exit_countries=[])
+        self.setup_review()
+        before = self.lab.values
+        with self.assertRaisesRegex(ValueError, 'no_entry'):
+            self.act('activate')
+        self.assertEqual(self.lab.values, before)
+        self.assertNotEqual(self.eng().row['active'], self.eng().row['draft'])
+
+    def test_retention_purged_when_paused(self):
+        self.activate()
+        self.act('pause')
+        self.lab.now += 31 * 86400
+        self.service.tick()
+        state = self.store.read(self.key)
+        self.assertEqual(state['history'], [])
+        self.assertEqual(state['records'], [])
+        self.assertEqual(state['baseline'], BASE)
+        self.assertFalse(self.jobs)
+
+    def test_block_illegal_manual_and_old_baseline(self):
+        self.edit(excluded_countries=['DE'])
+        self.activate()
+        prior = self.lab.values
+        with self.assertRaisesRegex(ValueError, 'excluded_country'):
+            self.act('manual', entry=A, exit=C)
+        with self.assertRaisesRegex(ValueError, 'restore_forbidden'):
+            self.act('baseline')
+        self.assertEqual(self.lab.values, prior)
+
+    def test_clean_job_output_and_queued_timeout(self):
+        args = dict(id=self.key, rev=self.eng().row['rev'])
+        submitted = self.service.request('audit', args)
+        self.lab.now += 601
+        self.assertEqual(self.service.request('job', submitted)['error'], 'timeout')
+        second = self.service.request('audit', args)
+        self.assertNotEqual(submitted, second)
+        self.service.worker(second['job'])
+        self.assertEqual(set(self.service.request('job', second)), {'ok', 'result', 'progress', 'status'})
+
+    def test_wrong_exit_three_attempts(self):
+        self.setup_review()
+        self.lab.fail = ['exit_mismatch', None] * 3
+        with self.assertRaisesRegex(ValueError, 'exit_mismatch'):
+            self.act('activate')
+        self.assertEqual(len(self.lab.attempts), 6)
+        self.assertEqual(len(self.eng().state['blocked']), 3)
+        self.assertFalse(self.eng().state['success'])
+        self.assertEqual(self.lab.values, BASE)
+
+    def test_no_write_when_safety_inconclusive(self):
+        self.setup_review()
+        for code in ('admin_disabled', 'ha_unsupported', 'gateway_binding_4', 'wg_pending_reload'):
+            self.lab.issues = [code]
+            with self.assertRaisesRegex(ValueError, code):
+                self.act('activate')
+        self.lab.issues = []
+        self.lab.fingerprint = 'new'
+        with self.assertRaisesRegex(ValueError, 'manual_review'):
+            self.act('activate')
+        self.assertFalse(self.lab.actions)
+
+    def test_no_blind_rollback(self):
+        self.setup_review()
+        self.lab.fail = ['admin']
+        with self.assertRaisesRegex(ValueError, 'external_change'):
+            self.act('activate')
+        self.assertEqual(3333, self.lab.values['serverport'])
+        self.assertEqual(self.eng().state['critical'], 'external_change')
+        self.assertEqual(len(self.lab.attempts), 1)
+
+    def test_unverified_rollback_critical(self):
+        self.setup_review()
+        self.lab.fail = ['exit_mismatch', 'tunnel_unresponsive']
+        with self.assertRaisesRegex(ValueError, 'rollback_unverified'):
+            self.act('activate')
+        self.assertEqual(self.eng().state['critical'], 'rollback_unverified')
+
+    def test_power_loss_after_native_actions(self):
+        for fault in ('write', 'apply', 'probe', 'put'):
+            with self.subTest(fault=fault):
+                self.setUp()
+                self.setup_review()
+                self.lab.crash = fault
+                with self.assertRaises(Crash):
+                    self.act('activate')
+                self.lab.crash = None
+                self.restart()
+                for action in ('preview', 'audit', 'check'):
+                    with self.assertRaisesRegex(ValueError, 'recovery_required'):
+                        self.act(action)
+                self.service.tick(boot=True)
+                self.service.worker(self.jobs[0])
+                self.assertEqual(self.service.job(self.jobs[0])['status'], 'done')
+                self.assertFalse(self.store.read(self.eng().journal))
+                self.assertEqual(self.lab.values == BASE, fault != 'put')
+                self.assertEqual(bool(self.eng().row['active']), fault == 'put')
+
+    def test_loss_after_each_journal_boundary(self):
+        real = Engine.stage
+        for stage in ('prepared', 'written', 'applied', 'verified', 'rollback', 'reverted'):
+            with self.subTest(stage=stage):
+                self.setUp()
+                self.setup_review()
+                if stage in ('rollback', 'reverted'):
+                    self.lab.fail = ['exit_unavailable']
+
+                def fault(engine, job, phase):
+                    real(engine, job, phase)
+                    if phase == stage:
+                        raise Crash()
+
+                with patch.object(Engine, 'stage', fault), self.assertRaises(Crash):
+                    self.act('activate')
+                self.restart()
+                self.eng().recover()
+                self.assertEqual(self.lab.values == BASE, stage != 'verified')
+                self.assertFalse(self.store.read(self.eng().journal))
+                self.assertEqual(bool(self.eng().row['active']), stage == 'verified')
+
+    def test_bad_journal(self):
+        self.store.write(self.eng().journal, {'payload': {}, 'digest': 'bad'})
+        with self.assertRaisesRegex(ValueError, 'invalid_journal'):
+            self.eng().recover()
+        self.assertFalse(self.lab.actions)
+
+    def test_stale_catalog_keeps_checking(self):
+        self.activate()
+        self.lab.stale = True
+        self.assertTrue(self.act('check')['verified'])
+        with self.assertRaisesRegex(ValueError, 'catalog_stale'):
+            self.act('rotate')
+
+    def test_job_dedup_tick_and_ui(self):
+        self.activate()
+        self.lab.now += 86400
+        self.service.tick()
+        self.service.tick()
+        self.assertEqual(len(self.jobs), 2)  # refresh and scheduled
+        args = dict(id=self.key, rev=self.eng().row['rev'])
+        with self.assertRaisesRegex(ValueError, 'busy'):
+            self.service.request('rotate', args)
+        self.service.worker(self.jobs[-1])
+        self.assertEqual(self.service.job(self.jobs[-1])['status'], 'done')
+        self.service.tick()
+        self.assertEqual(len(self.jobs), 2)
+        first = self.service.request('check', args)
+        self.assertEqual(first, self.service.request('check', args))
+        self.assertEqual(len(self.jobs), 3)
+        with self.store.lock(self.key):
+            self.service.worker(first['job'])
+            self.assertEqual(self.service.job(first['job'])['error'], 'busy')
+
+    def test_same_pair_repair_and_manual_check(self):
+        self.edit(watchdog=True, threshold=1)
+        self.activate()
+        self.lab.now += 600
+        self.lab.fail = ['tunnel_unresponsive'] * 3
+        self.act('check')
+        self.assertNotIn('repair', self.lab.actions)
+        old = self.lab.values
+        self.act('watchdog')
+        self.assertEqual(self.lab.actions[-1], 'repair')
+        self.assertEqual(old, self.lab.values)
+        self.assertEqual(len(self.eng().state['success']), 1)
+
+    def test_repair_replacement_and_no_repair_if_ambiguous(self):
+        self.edit(watchdog=True, threshold=1)
+        self.activate()
+        self.lab.now += 600
+        self.lab.fail = ['tunnel_unresponsive', None]
+        self.act('watchdog')
+        self.assertNotIn('repair', self.lab.actions)
+        self.lab.now += 600
+        self.lab.fail = ['tunnel_unresponsive'] * 3
+        self.act('watchdog')
+        self.assertEqual(self.lab.actions[-3:], ['repair', 'write', 'apply'])
+        self.assertEqual(len(self.eng().state['success']), 2)
+
+    def test_input_rejection_exclusivity_and_history(self):
+        for k, v in [('server', ''), ('server', '0'), ('wan', '../x'), ('source_alias', 'bad|name'),
+                     ('retention', -1), ('at', '25:00'), ('attempts', True), ('name', '<script>')]:
+            self.assertIn(k, self.edit(**{k: v})['fields'])
+        self.assertIn('peer', self.service.save(PROFILE)['fields'])
+        self.assertTrue(profiles.overlap(['10.0.0.0/24'], ['10.0.0.25/32']))
+        self.assertFalse(profiles.overlap(['10.0.0.0/24'], ['10.0.1.25/32']))
+        with self.assertRaisesRegex(ValueError, 'invalid_id'):
+            self.service.request('job', {'job': '../../etc'})
+        with self.assertRaisesRegex(ValueError, 'invalid_action'):
+            self.service.request('scheduled', {})
+        self.activate()
+        for payload in (self.service.index(), self.service.request('catalog', {'id': self.key}),
+                        self.service.request('history', {'id': self.key})):
+            self.assertNotRegex(json.dumps(payload), 'NEVER|pubkey|privkey|"psk"')
+        path = self.store.path(self.key, False)
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertNotIn('NEVER', path.read_text())
+        self.act('clear')
+        self.assertFalse(self.eng().state['history'])
+
+
+if __name__ == '__main__':
+    unittest.main()

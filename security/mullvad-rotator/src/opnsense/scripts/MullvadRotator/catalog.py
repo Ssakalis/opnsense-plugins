@@ -1,0 +1,281 @@
+"""Read-only Mullvad public relay protocol and last-known-valid cache."""
+import base64
+import collections
+import email.utils
+import fcntl
+import hashlib
+import http.client
+import ipaddress
+import json
+import os
+import re
+import ssl
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import zlib
+from pathlib import Path
+
+URL = 'https://api.mullvad.net/www/relays/all'
+WIRE_LIMIT = 4 * 1024**2
+DATA_LIMIT = 8 * 1024**2
+MAX_AGE = 72 * 3600
+MAX_RELAYS = 2048
+LABEL = r"[\w ,.'&()+-]{1,80}"
+
+
+def public_ip(value, family):
+    """Only direct unicast literals. In particular no names, scopes, 6to4 or mapped v4."""
+    if not isinstance(value, str) or '%' in value:
+        raise ValueError('invalid_ip')
+    ip = ipaddress.ip_address(value)
+    if ip.version != family or not ip.is_global or ip.is_multicast or ip.is_reserved:
+        raise ValueError('invalid_ip')
+    if family == 6 and (ip.ipv4_mapped or ip.sixtofour or ip.teredo or ip.is_site_local):
+        raise ValueError('invalid_ip')
+    return str(ip)
+
+
+def _coordinate(value):
+    return (int.from_bytes(base64.b64decode(value), 'little') & (2**255 - 1)) % (2**255 - 19)
+
+
+def valid_key(value):
+    if not isinstance(value, str) or len(value) != 44:
+        return False
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except ValueError:
+        return False
+    if len(raw) != 32 or base64.b64encode(raw).decode() != value:
+        return False
+    # Public Montgomery u-coordinate. Three doublings exclude low order points
+    # whose cofactor multiple is infinity (RFC 7748, X25519).
+    prime = 2**255 - 19
+    x, z = _coordinate(value), 1
+    for _ in range(3):
+        a, b = (x + z)**2 % prime, (x - z)**2 % prime
+        x, z = a * b % prime, (a - b) * (a + 121665 * (a - b)) % prime
+    return z != 0
+
+
+def _relay(raw):
+    errors = []
+
+    def label(field, pattern=LABEL, required=False):
+        val = raw.get(field)
+        if val is None and not required:
+            return None
+        if not isinstance(val, str) or not re.fullmatch(pattern, val):
+            errors.append('invalid_' + field)
+            return None
+        return val
+
+    def boolean(field, required=False):
+        val = raw.get(field)
+        if type(val) is bool or (val is None and not required):
+            return val
+        errors.append('invalid_' + field)
+        return None
+
+    record = {
+        'type': 'wireguard', 'hostname': label('hostname', r'[a-z0-9][a-z0-9-]{0,62}', True),
+        'country_code': (label('country_code', r'[a-zA-Z]{2}', True) or '').upper(),
+        'city_code': label('city_code', r'[a-z0-9-]{1,16}'),
+        'country_name': label('country_name'), 'city_name': label('city_name'),
+        'provider': label('provider'), 'active': boolean('active', True), 'owned': boolean('owned'),
+        'multihop_port': raw.get('multihop_port'), 'pubkey': raw.get('pubkey'), 'errors': errors
+    }
+    port = record['multihop_port']
+    if port is not None and (type(port) is not int or not 1 <= port <= 65535):
+        errors.append('invalid_multihop_port')
+        record['multihop_port'] = None
+    if not valid_key(record['pubkey']):
+        errors.append('invalid_pubkey')
+        record['pubkey'] = None
+    for family in (4, 6):
+        field = f'ipv{family}_addr_in'
+        record[field] = None
+        if raw.get(field) is not None:
+            try:
+                record[field] = public_ip(raw[field], family)
+            except ValueError:
+                errors.append('invalid_' + field)
+    if not (record['ipv4_addr_in'] or record['ipv6_addr_in']):
+        errors.append('invalid_addresses')
+    return record
+
+
+def parse(data):
+    """Keep inactive and damaged rows visible, but quarantine identity conflicts."""
+    if not isinstance(data, list):
+        raise ValueError('catalog_schema')
+    rows = []
+    for raw in data:
+        if not isinstance(raw, dict) or not isinstance(raw.get('type'), str):
+            raise ValueError('catalog_schema')
+        if raw['type'] == 'wireguard':
+            if len(rows) >= MAX_RELAYS:
+                raise ValueError('catalog_size')
+            rows.append(_relay(raw))
+    if not rows:
+        raise ValueError('catalog_empty')
+    for field in ('hostname', 'pubkey', 'ipv4_addr_in', 'ipv6_addr_in', 'multihop_port'):
+        values = [r[field] for r in rows]
+        if field == 'pubkey':
+            # X25519 ignores the top bit and reduces u modulo the field prime.
+            values = [_coordinate(v) if v else None for v in values]
+        counts = collections.Counter(v for v in values if v is not None)
+        for row, value in zip(rows, values):
+            if counts[value] > 1:
+                row['errors'].append('duplicate_' + field)
+    return rows
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def _read(response, deadline):
+    encoding = response.headers.get('Content-Encoding', 'identity').lower()
+    if encoding not in ('identity', 'gzip'):
+        raise ValueError('catalog_encoding')
+    length = response.headers.get('Content-Length')
+    if length is not None and (not re.fullmatch('[0-9]{1,10}', length) or int(length) > WIRE_LIMIT):
+        raise ValueError('catalog_size')
+    wire, contents = 0, bytearray()
+    decoder = zlib.decompressobj(16 + zlib.MAX_WBITS) if encoding == 'gzip' else None
+    while True:
+        chunk = response.read1(65536)
+        if time.monotonic() > deadline:
+            raise TimeoutError
+        if not chunk:
+            break
+        wire += len(chunk)
+        if wire > WIRE_LIMIT:
+            raise ValueError('catalog_size')
+        contents.extend(decoder.decompress(chunk, DATA_LIMIT + 1 - len(contents)) if decoder else chunk)
+        if len(contents) > DATA_LIMIT:
+            raise ValueError('catalog_size')
+    if length is not None and int(length) != wire:
+        raise ValueError('catalog_size')
+    if decoder and (not decoder.eof or decoder.unused_data):
+        raise ValueError('catalog_encoding')
+    return contents
+
+
+def _atomic(path, content):
+    fd, tmp = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        directory = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+def _delay(headers, now):
+    retry = headers.get('Retry-After', '900')
+    try:
+        delay = int(retry)
+    except ValueError:
+        try:
+            delay = int(email.utils.parsedate_to_datetime(retry).timestamp()) - now
+        except (OverflowError, TypeError, ValueError):
+            delay = 900
+    return int(now + max(60, delay))
+
+
+def _version(rows):
+    return hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+
+
+class Catalog:
+    def __init__(self, directory, opener=None):
+        self.directory = Path(directory)
+        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.cache = self.directory / 'relays.json'
+        self.backoff = self.directory / 'retry'
+        self.opener = opener
+
+    def load(self, now, allow_stale=False):
+        try:
+            if self.cache.stat().st_size > DATA_LIMIT * 2:
+                raise ValueError
+            result = json.loads(self.cache.read_bytes())
+            age = now - result['fetched']
+            if result['version'] != _version(result['relays']):
+                raise ValueError
+        except FileNotFoundError:
+            raise ValueError('catalog_missing') from None
+        except (ValueError, KeyError, TypeError, RecursionError):
+            raise ValueError('catalog_corrupt') from None
+        if not allow_stale and not 0 <= age <= MAX_AGE:
+            raise ValueError('catalog_stale')
+        return result
+
+    def _download(self, now):
+        request = urllib.request.Request(URL, headers={'Accept-Encoding': 'gzip'})
+        opener = self.opener or urllib.request.build_opener(
+            _NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+        deadline = time.monotonic() + 20
+        try:
+            with opener.open(request, timeout=10) as response:
+                if response.status == 429:
+                    _atomic(self.backoff, str(_delay(response.headers, now)).encode())
+                    raise ValueError('catalog_rate_limit')
+                if response.status != 200 or response.geturl() != URL:
+                    raise ValueError('catalog_http')
+                content = _read(response, deadline)
+        except urllib.error.HTTPError as err:
+            with err:
+                if err.code == 429:
+                    _atomic(self.backoff, str(_delay(err.headers, now)).encode())
+                    raise ValueError('catalog_rate_limit') from None
+                raise ValueError('catalog_http') from None
+        except (OSError, http.client.HTTPException, zlib.error):
+            raise ValueError('catalog_network') from None
+        try:
+            return parse(json.loads(content))
+        except (json.JSONDecodeError, UnicodeError, RecursionError):
+            raise ValueError('catalog_schema') from None
+
+    def refresh(self, now):
+        with (self.directory / 'catalog.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if self.backoff.exists() and int(self.backoff.read_text()) > now:
+                raise ValueError('catalog_rate_limit')
+            rows = self._download(now)
+            active = [r for r in rows if not r['errors'] and r['active']]
+            rejected = sum(bool(r['errors']) for r in rows)
+            # A first snapshot can support single-hop even without any published
+            # exit ports. Preserve the exit pool contraction guard on updates.
+            if not active:
+                raise ValueError('catalog_unusable')
+            if self.cache.exists():
+                try:
+                    old = self.load(now, allow_stale=True)
+                except ValueError:
+                    old = None
+                if old:
+                    if rejected:
+                        raise ValueError('catalog_invalid_rows')
+                    previous = old['relays']
+                    for check in (lambda r: True, lambda r: r['active'],
+                                  lambda r: r['active'] and r['multihop_port'] is not None):
+                        before = sum(1 for r in previous if check(r))
+                        after = sum(1 for r in rows if check(r))
+                        if after < 0.8 * before:
+                            raise ValueError('catalog_shrunk')
+            result = {'fetched': int(now), 'version': _version(rows), 'rejected': rejected, 'relays': rows}
+            _atomic(self.cache, json.dumps(result).encode())
+            return result

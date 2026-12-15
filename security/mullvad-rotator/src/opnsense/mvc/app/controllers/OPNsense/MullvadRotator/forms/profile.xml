@@ -1,0 +1,90 @@
+<form>
+    <field>
+        <id>mv_name</id>
+        <type>text</type>
+        <label>Profile name</label>
+    </field>
+    <field>
+        <id>mv_multihop</id>
+        <type>checkbox</type>
+        <label>Multihop</label>
+    </field>
+    <field>
+        <id>mv_server</id>
+        <type>dropdown</type>
+        <style>form-control</style>
+        <label>WireGuard instance</label>
+    </field>
+    <field>
+        <id>mv_peer</id>
+        <type>dropdown</type>
+        <style>form-control</style>
+        <label>Peer</label>
+    </field>
+    <field>
+        <id>mv_interface</id>
+        <type>dropdown</type>
+        <style>form-control</style>
+        <label>Assigned interface</label>
+    </field>
+    <field>
+        <id>mv_outer</id>
+        <type>dropdown</type>
+        <style>form-control</style>
+        <label>Outer transport</label>
+    </field>
+    <field>
+        <id>mv_wan</id>
+        <type>dropdown</type>
+        <style>form-control</style>
+        <label>Uplink to relay</label>
+    </field>
+    <field>
+        <id>mv_uplinks</id>
+        <type>select_multiple</type>
+        <style>form-control</style>
+        <label>All direct Internet uplinks</label>
+    </field>
+    <field>
+        <id>mv_source_interfaces</id>
+        <type>select_multiple</type>
+        <style>form-control</style>
+        <label>Source LANs and VLANs</label>
+    </field>
+    <field>
+        <id>mv_source_alias</id>
+        <type>dropdown</type>
+        <style>form-control</style>
+        <label>Source alias</label>
+    </field>
+    <field>
+        <id>mv_local_alias</id>
+        <type>dropdown</type>
+        <style>form-control</style>
+        <label>Local destinations</label>
+    </field>
+    <field>
+        <id>mv_gateway4</id>
+        <type>dropdown</type>
+        <style>form-control</style>
+        <label>IPv4 gateway</label>
+    </field>
+    <field>
+        <id>mv_ipv6</id>
+        <type>dropdown</type>
+        <style>form-control</style>
+        <label>IPv6 policy</label>
+    </field>
+    <field>
+        <id>mv_alias6</id>
+        <type>dropdown</type>
+        <style>form-control</style>
+        <label>IPv6 source alias</label>
+    </field>
+    <field>
+        <id>mv_gateway6</id>
+        <type>dropdown</type>
+        <style>form-control</style>
+        <label>IPv6 gateway</label>
+    </field>
+</form>

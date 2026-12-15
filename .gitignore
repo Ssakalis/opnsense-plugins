@@ -1,0 +1,16 @@
+# Local workspaces and builds
+/library-files/
+/shared/
+/scratch/
+**/work/
+*.pkg
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Keep local credentials and configuration exports out of commits
+.env
+.env.*
+*.key
+*.p12
+config.xml
