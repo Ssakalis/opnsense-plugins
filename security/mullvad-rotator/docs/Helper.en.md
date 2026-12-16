@@ -2,7 +2,7 @@
 
 **Standard rotation works without the helper, including multihop.** `mullvad-rotator-pq` is a separate program developed by this community project. It negotiates additional keys for experimental quantum resistance. The feature is off by default. Use an isolated lab for testing.
 
-**In 0.6.0**, one switch enables ML-KEM-1024 and HQC-256 together. The helper combines both results into an additional key for each relay, following the [Mullvad app protocol](https://github.com/mullvad/mullvadvpn-app/tree/main/talpid-tunnel-config-client). If a relay returns only one of the two required values, the helper aborts the exchange. An existing 0.5.x connection needs a fresh negotiation.
+**Since 0.6.0**, one switch enables ML-KEM-1024 and HQC-256 together. The helper combines both results into an additional key for each relay, following the [Mullvad app protocol](https://github.com/mullvad/mullvadvpn-app/tree/main/talpid-tunnel-config-client). If a relay returns only one of the two required values, the helper aborts the exchange. An existing 0.5.x connection needs a fresh negotiation.
 
 [0.6.0 source](https://github.com/Ssakalis/opnsense-plugins/tree/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/pq) · [Stable 0.6.0](https://github.com/Ssakalis/opnsense-plugins/releases/tag/opnsense-stable-c92eb359cdeb3d1001972b1021ecf8cd2dd90e31) · [Test report](Tests.md) · [Deutsch](Helper.md)
 
@@ -10,7 +10,7 @@
 
 After you confirm, the Rotator downloads the matching package from the signed repository. It checks the version, platform, source revision and file list. The package contains the executable `/usr/local/libexec/mullvad-rotator-pq` and license notices for the [project code](../LICENSE) and bundled components in `NOTICES.txt`. It adds no startup service. Installation leaves your profile and running tunnel unchanged.
 
-To finish installation through the profile, the Rotator runs the helper as root with `version`. Opening the overview can repeat this check even with quantum resistance off. In 0.6.0, this call prints the interface identifier `mvr-pq-2` without reading a private key or opening a network connection.
+To finish installation through the profile, the Rotator runs the helper as root with `version`. Opening the overview can repeat this check even with quantum resistance off. Since 0.6.0, this call prints the interface identifier `mvr-pq-2` without reading a private key or opening a network connection.
 
 ## Why does it need root?
 
@@ -21,9 +21,13 @@ To establish a session with quantum resistance enabled, the helper reads the sel
 - **Single hop.** The helper exits after handing the keys to WireGuard.
 - **Multihop.** The helper reaches the exit through the entry. Each relay negotiates a separate additional key. Both see the same public device and session keys and can correlate requests. The helper stays active for the session, forwarding encrypted WireGuard packets over a local UDP connection on `127.0.0.1`.
 
+Since 0.6.1, the Rotator adjusts the running tunnel's MTU to 1280 bytes for quantum-resistant multihop. The MTU saved in WireGuard stays unchanged.
+
 A failed activation can leave the test client without internet access. Before removing the helper, disable quantum resistance on each affected profile, apply the change and verify regular WireGuard connectivity. [Setup and recovery](../README.en.md#experimental-quantum-resistance)
 
 ## How can I verify it?
+
+Use the [release](https://github.com/Ssakalis/opnsense-plugins/releases) matching your package version and commit. The following example and checksums apply only to Stable 0.6.0.
 
 For the exact 0.6.0 code, open the source archive attached to the [release](https://github.com/Ssakalis/opnsense-plugins/releases/tag/opnsense-stable-c92eb359cdeb3d1001972b1021ecf8cd2dd90e31) containing `mullvad-rotator-pq-0.6.0.pkg`. Look under `security/mullvad-rotator/pq`. The current [exchange code](https://github.com/Ssakalis/opnsense-plugins/blob/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/pq/exchange.go) uses Go’s `crypto/mlkem` and the [bundled PQClean HQC code](https://github.com/Ssakalis/opnsense-plugins/tree/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/pq/internal/hqc). You can also inspect the [installer](https://github.com/Ssakalis/opnsense-plugins/blob/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/src/opnsense/scripts/MullvadRotator/companion.py), the [Rotator integration](https://github.com/Ssakalis/opnsense-plugins/blob/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/src/opnsense/scripts/MullvadRotator/quantum.py) and the [WireGuard handoff](https://github.com/Ssakalis/opnsense-plugins/blob/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/pq/main.go). The source links point to the exact 0.6.0 release commit.
 

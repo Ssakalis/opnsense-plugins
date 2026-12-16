@@ -241,7 +241,8 @@ class Probes:
         runtime = {"handshake": None, "rx": None, "tx": None, "loaded_endpoint": None,
                    "matches": False, "interface_up": None}
         try:
-            device = _server(profile, inventory)["interface"]
+            server = _server(profile, inventory)
+            device = server["interface"]
             listing = self.command(["/sbin/ifconfig", "-l", "-u"], 2)
             if listing is None:
                 return runtime
@@ -251,6 +252,8 @@ class Probes:
 
             binding = None
             if profile.get("quantum"):
+                if profile["multihop"] and server.get("runtime_mtu") != quantum.MULTIHOP_MTU:
+                    return runtime
                 binding = quantum.session(profile, fields, self.command)
                 if not binding:
                     return runtime

@@ -147,6 +147,22 @@ class Engine:
         return self.result(self.probes.check(self.p, inv, values, host, before=before,
                                              since=since, verify_exit=exit_check))
 
+    def check_mtu(self, inv, job, *, adjust=False, rollback=False):
+        # A core configure/start can reset the effective MTU without changing
+        # config.xml. Only set it after that operation, under the same lock.
+        binding = job.get('mtu')
+        if not binding:
+            return
+        _, current = quantum.mtu_binding(self.p, inv, binding)
+        wanted = quantum.MULTIHOP_MTU if quantum.multihop(self.p) else binding['original']
+        if rollback:
+            wanted = job['before_mtu']
+        if current != wanted:
+            require(adjust, 'quantum_mtu')
+            reply = self.native('mtu', profile=self.p, revision=inv['revision'], expected=fields(inv, self.p),
+                                before=current, after=wanted)
+            require(reply.get('runtime_mtu') == wanted, 'quantum_mtu')
+
     def install_peer(self, inv, expected, target, job, *, block=False):
         """One short serialized model/template section. Never hold it during probes."""
         with self.store.lock('publication', shared=True, wait=True), self.store.lock('config', wait=True):
@@ -160,9 +176,12 @@ class Engine:
                 self.stage(job, 'reverted' if job['phase'] == 'rollback' else 'written')
             self.native('repair' if block or job['trigger'] == 'repair' else 'apply',
                         profile=self.p, revision=revision, expected=target)
-            if job.get('disable') and target == job['target'] and job['new'][1] == job['current'][1]:
+            clear = job.get('disable') and target == job['target'] and job['new'][1] == job['current'][1]
+            if clear or job.get('mtu'):
                 updated = self.inspect()
                 require(updated['revision'] == revision and fields(updated, self.p) == target, 'revision_conflict')
+                self.check_mtu(updated, job, adjust=True, rollback=block and job['phase'] != 'verified')
+            if clear:
                 quantum.clear_session_key(self.p, updated, target)
             return revision
 
@@ -181,6 +200,7 @@ class Engine:
             def recheck():
                 updated = self.inspect()
                 require(updated['revision'] == revision, 'revision_conflict')
+                self.check_mtu(updated, job)
                 require(self.catalog.load(self.now())['version'] == catalog['version'], 'catalog_changed')
                 self.guard(updated, job['fingerprint'], expected=target, recovering=recovering)
 
@@ -206,6 +226,11 @@ class Engine:
         if self.state.get('commit') != job['next_rev']:
             self.state.update(commit=job['next_rev'], error='', critical='')
             self.state.pop('quantum_pending', None)
+            if job.get('mtu'):
+                if quantum.multihop(self.p):
+                    self.state['mtu'] = job['mtu']
+                else:
+                    self.state.pop('mtu', None)
             if trigger in ('baseline', 'release'):
                 self.state['released'] = True
                 for field in ('managed', 'baseline', 'good', 'previous'):
@@ -325,7 +350,10 @@ class Engine:
                     quantum.preflight(self.p, inv, self.row.get('guard'))
                     require(self.probes.route(self.p, inv, job['target']), 'entry_route')
                     self.apply(inv, job['target'], job['target'], job)
+                    inv = self.inspect()
+                    require(fields(inv, self.p) == job['target'], 'external_change')
                 try:
+                    self.check_mtu(inv, job)
                     require(self.verify(inv, job['target'], job['new'][1])['verified'], 'commit_unverified')
                 except Exception:
                     if self.p['quantum']:
@@ -361,9 +389,12 @@ class Engine:
                    protect=bool(trigger == 'activate' and self.p['quantum'] and (not origin['quantum'] or pending)),
                    disable=bool(trigger == 'activate' and not self.p['quantum'] and (origin['quantum'] or pending)),
                    fingerprint=fingerprint, time=self.now(), day=health.day(self.now(), inv['timezone']))
+        binding, current_mtu = quantum.mtu_binding(self.p, fresh, self.state.get('mtu'))
+        if binding:
+            job.update(mtu=binding, before_mtu=current_mtu)
         self.stage(job, 'prepared')
         try:
-            if old != target or trigger == 'repair' or self.p['quantum']:
+            if old != target or trigger == 'repair' or self.p['quantum'] or binding:
                 self.apply(inv, old, target, job)
             self.stage(job, 'applied')
             inv = self.inspect()
@@ -376,6 +407,7 @@ class Engine:
                     self.state['blocked']['|'.join(pair)] = self.now() + 60 * self.p['ban_minutes']
                 raise ValueError(check['reason'])
             latest = self.inspect()
+            self.check_mtu(latest, job)
             require(fields(latest, self.p) == target, 'external_change')
             require(latest['revision'] == inv['revision'], 'revision_conflict')
             require(self.audit(self.p, latest)['fingerprint'] == fingerprint, 'routing_changed')
@@ -417,6 +449,8 @@ class Engine:
         try:
             if self.p['quantum'] and not issues:
                 quantum.preflight(self.p, inv, self.row.get('guard'))
+            if not issues:
+                quantum.mtu_binding(self.p, inv, self.state.get('mtu'))
             old = fields(inv, self.p)
             current = selection.identify(relays, old)
             if not self.replacing_quantum() and not self.probes.route(self.origin(old), inv, old):
@@ -449,6 +483,7 @@ class Engine:
         elif self.replacing_quantum():
             require(not any(c.get('has_psk', True) for c in inv['clients'] if c['uuid'] == self.p['peer']),
                     'quantum_conflict')
+        quantum.mtu_binding(self.p, inv, self.state.get('mtu'))
         fingerprint = self.guard(inv)
         # The inert peer can have a different address family or no route at all.
         # An explicit replacement still validates its target in transact().

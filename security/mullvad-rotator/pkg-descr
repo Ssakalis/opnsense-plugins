@@ -11,6 +11,11 @@ quantum resistance is off by default and intended for lab use only.
 Plugin Changelog
 ================
 
+0.6.1
+
+* Set the running WireGuard interface MTU to 1280 for quantum-resistant
+  multihop and restore its original value when leaving that mode.
+
 0.6.0
 
 * Negotiate ML-KEM-1024 and HQC-256 together on every protected hop.

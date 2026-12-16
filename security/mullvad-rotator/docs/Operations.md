@@ -14,7 +14,9 @@ In neuen Profilen ist **Multihop** ausgeschaltet. Ein einzelner Server liefert d
 
 ## Quantenresistenz ab 0.5.0
 
-**Update von 0.5.x auf 0.6.0 bei aktiver Quantenresistenz.** Eine laufende Sitzung aus 0.5.x verwendet nur ML-KEM-1024. Für den Wechsel ein Wartungsfenster mit unabhängigem Verwaltungszugang einplanen.
+**Automatische MTU ab 0.6.1.** Für Multihop mit Quantenresistenz merkt sich der Rotator die ursprüngliche Tunnel-MTU und verwendet 1280 Byte. Bei einem fehlgeschlagenen Wechsel stellt er die MTU vor dem Versuch wieder her, sofern er das sicher tun kann. Die Rücknahme der MTU allein gibt den Verkehr nicht frei. Bei `quantum_mtu` die Automatik pausieren und die [tatsächliche MTU](Lab.md#automatische-mtu-ab-061), die Zuordnung der Instanz und offene Änderungen in WireGuard prüfen.
+
+**Update von 0.5.x auf 0.6.x bei aktiver Quantenresistenz.** Eine laufende Sitzung aus 0.5.x verwendet nur ML-KEM-1024. Für den Wechsel ein Wartungsfenster mit unabhängigem Verwaltungszugang einplanen.
 
 1. Alle Profile pausieren und laufende Aufträge abschließen. Plugin und Helfer aus demselben Release aktualisieren.
 2. Das Routing prüfen, unter **Rotation** eine neue **Vorschau** erstellen und **Erneut anwenden und wechseln** bestätigen. Das kann bestehende Verbindungen unterbrechen und setzt die Automatik für dieses Profil fort.

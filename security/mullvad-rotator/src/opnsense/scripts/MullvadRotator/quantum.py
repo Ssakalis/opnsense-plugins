@@ -15,6 +15,7 @@ from catalog import valid_key
 from storage import require
 
 SUITE = 'ML-KEM-1024 + HQC-256'
+MULTIHOP_MTU = 1280
 HELPER = Path('/usr/local/libexec/mullvad-rotator-pq')
 RUN = Path('/var/run/mullvadrotator')
 
@@ -37,6 +38,24 @@ def available():
         return False
 
 
+def multihop(p):
+    return p['quantum'] and p['multihop']
+
+
+def mtu_binding(p, inv, saved):
+    """Keep the original across rotations. Never adopt a new server or a third MTU."""
+    if saved is None and not multihop(p):
+        return None, None
+    server, = [r for r in inv['servers'] if r['uuid'] == p['server']]
+    current = server.get('runtime_mtu')
+    original = current if saved is None else saved['original']
+    binding = dict(server=p['server'], instance=p['instance'], configured=server.get('mtu'), original=original)
+    require(type(original) is int and MULTIHOP_MTU <= original <= 9300
+            and binding['configured'] in (0, original) and current in (original, MULTIHOP_MTU)
+            and (saved is None or saved == binding), 'quantum_mtu')
+    return binding, current
+
+
 def preflight(p, inv, guard):
     require(available(), 'quantum_unavailable')
     require(guard and guard.get('managed'), 'quantum_guard')
@@ -44,8 +63,6 @@ def preflight(p, inv, guard):
     server, = [r for r in inv['servers'] if r['uuid'] == p['server']]
     require(not peer.get('has_psk', True) and set(peer['tunneladdress']) <= {'0.0.0.0/0', '::/0'},
             'quantum_conflict')
-    if p['multihop']:
-        require(0 < server.get('mtu', 0) <= (1320 if p['outer'] == 4 else 1300), 'quantum_mtu')
     source = [str(ipaddress.ip_interface(addr).ip) for addr in server['tunneladdress'] if ':' not in addr]
     require(len(source) == 1 and source[0].startswith('10.') and source[0] != '10.64.0.1', 'quantum_conflict')
     return source[0]

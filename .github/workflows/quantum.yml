@@ -89,13 +89,19 @@ jobs:
             exec "$1" -test.v -test.run "^TestFreeBSDKernelHandoff$" -test.timeout=180s
           ' sh "$PWD/pq.test"
           rm pq.test
-      - name: Build both packages and exercise installation from a disposable signed feed
-        shell: cpa.sh {0} --sync-files vm-to-runner
+      - name: Build both packages and test the automatic MTU on a FreeBSD WireGuard interface
+        shell: cpa.sh {0} --sync-files none
         run: |
           set -eu
           sudo -n /bin/sh ci/build-manual.sh "$(cat source.version)"
           sudo -n /bin/sh security/mullvad-rotator/pq/package.sh out "$(cat source.version)" "$(cat source.commit)" "$(cat source.tree)" "$PWD"
           sudo -n /usr/local/sbin/pkg install -y python313
+          sudo -n /usr/sbin/jail -c name=mvr-mtu path=/ host.hostname=mvr-mtu vnet \
+            command=/usr/local/bin/python3.13 -I -B "$PWD/ci/mtu-freebsd.py" --disposable-guest
+      - name: Exercise installation from a disposable signed feed
+        shell: cpa.sh {0} --sync-files vm-to-runner
+        run: |
+          set -eu
           sudo -n /usr/local/bin/python3.13 -I -B ci/companion-freebsd.py --disposable-guest
       - name: Verify the tested pair and manifest after transfer from FreeBSD
         id: verify

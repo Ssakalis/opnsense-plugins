@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1 · automatic tunnel MTU
+
+- Set the running tunnel's MTU to 1280 bytes for quantum-resistant multihop. Keep the saved WireGuard MTU unchanged.
+- Restore the original MTU when switching to a single hop or disabling quantum resistance. On failure, roll back the MTU change and stop if a conflicting edit prevents safe recovery.
+
 ## 0.6.0 · hybrid key exchange
 
 - Keep the existing **Quantum resistance** switch off by default. When enabled, require both ML-KEM-1024 and HQC-256 on each hop. A missing component stops the exchange.

@@ -10,7 +10,7 @@
 
 Nach deiner Bestätigung lädt der Rotator das passende Paket aus der signierten Quelle. Er prüft unter anderem Version, Plattform, Quellstand und Dateiliste. Das Paket enthält die ausführbare Datei `/usr/local/libexec/mullvad-rotator-pq` und die Lizenzhinweise für den [Projektcode](../LICENSE) und die eingebundenen Komponenten in `NOTICES.txt`. Es richtet keinen eigenen Autostart ein. Die Installation lässt das Profil und den laufenden Tunnel unverändert.
 
-Zum Abschluss der Installation über das Profil startet der Rotator den Helfer als root mit `version`. Beim Öffnen der Übersicht kann er diese Prüfung wiederholen, auch bei ausgeschalteter Quantenresistenz. In 0.6.0 gibt dieser Aufruf nur die Schnittstellenkennung `mvr-pq-2` aus. Er liest keinen privaten Schlüssel und öffnet keine Netzwerkverbindung.
+Zum Abschluss der Installation über das Profil startet der Rotator den Helfer als root mit `version`. Beim Öffnen der Übersicht kann er diese Prüfung wiederholen, auch bei ausgeschalteter Quantenresistenz. Seit 0.6.0 gibt dieser Aufruf nur die Schnittstellenkennung `mvr-pq-2` aus. Er liest keinen privaten Schlüssel und öffnet keine Netzwerkverbindung.
 
 ## Warum benötigt es root?
 
@@ -21,9 +21,13 @@ Erst für den Verbindungsaufbau mit aktivierter Option liest der Helfer die loka
 - **Ein Server.** Nach der Übergabe der Schlüssel beendet sich der Helfer.
 - **Multihop.** Der Helfer erreicht den Ausstieg über den Einstieg. Jeder Server erhält einen eigenen zusätzlichen Schlüssel. Beide sehen dieselben öffentlichen Geräte- und Sitzungsschlüssel und können die Anfragen einander zuordnen. Der Helfer bleibt für die Sitzung aktiv und leitet verschlüsselte WireGuard-Pakete über eine lokale UDP-Verbindung auf `127.0.0.1` weiter.
 
+Ab 0.6.1 stellt der Rotator bei Multihop mit Quantenresistenz die MTU des laufenden Tunnels auf 1280 Byte. Die in WireGuard gespeicherte MTU bleibt unverändert.
+
 Bei einem Fehler kann der Internetzugang des Testgeräts gesperrt bleiben. Vor dem Entfernen des Helfers die Option in allen betroffenen Profilen ausschalten, die Änderung übernehmen und die normale Verbindung prüfen. [Einrichtung und Rückkehr zu WireGuard](GUI.md#quantenresistenz-im-labor)
 
 ## Wie kann ich das prüfen?
+
+Wähle das [Release](https://github.com/Ssakalis/opnsense-plugins/releases) mit derselben Paketversion und demselben Commit wie deine Installation. Das folgende Beispiel und die Prüfsummen gelten nur für Stable 0.6.0.
 
 Den genauen Quellstand findest du im Quellarchiv des [Stable 0.6.0](https://github.com/Ssakalis/opnsense-plugins/releases/tag/opnsense-stable-c92eb359cdeb3d1001972b1021ecf8cd2dd90e31) mit dem Paket `mullvad-rotator-pq-0.6.0.pkg` unter `security/mullvad-rotator/pq`. Für den [Schlüsselaustausch](https://github.com/Ssakalis/opnsense-plugins/blob/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/pq/exchange.go) nutzt der Helfer Go mit `crypto/mlkem` und den [mitgelieferten HQC-Code von PQClean](https://github.com/Ssakalis/opnsense-plugins/tree/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/pq/internal/hqc). Außerdem kannst du die [Paketinstallation](https://github.com/Ssakalis/opnsense-plugins/blob/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/src/opnsense/scripts/MullvadRotator/companion.py), den [Aufruf durch den Rotator](https://github.com/Ssakalis/opnsense-plugins/blob/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/src/opnsense/scripts/MullvadRotator/quantum.py) und die [Übergabe an WireGuard](https://github.com/Ssakalis/opnsense-plugins/blob/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/pq/main.go) prüfen. Die Links zeigen auf den genauen Quellstand von 0.6.0.
 

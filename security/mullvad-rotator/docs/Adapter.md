@@ -60,6 +60,8 @@ Das separate Hilfsprogramm liest nach ausdrücklicher Aktivierung den ursprüngl
 
 Bei Single-Hop läuft die Nutzverbindung direkt über WireGuard im Kernel. Bei Multihop verwenden beide Server denselben temporären öffentlichen Geräteschlüssel. Für jeden Server handelt das Hilfsprogramm ein eigenes gemeinsames Geheimnis aus. Der Kernel verbindet sich für den Exit über einen lokalen UDP-Endpunkt mit dem Hilfsprogramm, das den Entry-Tunnel im Userspace betreibt. Ein lokaler Endpoint in der Laufzeitansicht ist hier beabsichtigt. Ein gewöhnlicher WireGuard-Handshake oder eine bestätigte Exit-IP allein belegt den zusätzlichen Schlüsselaustausch nicht.
 
+Ab 0.6.1 speichert der Rotator bei Multihop mit Quantenresistenz die ursprüngliche MTU des laufenden WireGuard-Interfaces und setzt sie für diesen Modus auf 1280 Byte. Die zusätzliche Kapselung braucht Platz. Die MTU im nativen Instanzmodell bleibt unverändert. Bei einem Wiederaufbau setzt der Rotator die MTU erneut. Beim Wechsel zu Single-Hop oder zum normalen WireGuard stellt er den ursprünglichen Wert wieder her.
+
 Die [Mullvad-Architektur](https://github.com/mullvad/mullvadvpn-app/blob/main/docs/architecture.md#quantum-resistant-tunnels--multihop) beschreibt die beiden Aushandlungen. Der [Testbericht](Tests.md) dokumentiert die geprüften Versionen und Szenarien.
 
 ## Was die native Schnittstelle tatsächlich macht

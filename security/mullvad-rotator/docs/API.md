@@ -1,4 +1,4 @@
-# HTTP API 0.6.0
+# HTTP API 0.6.1
 
 Alle Pfade beginnen mit `/api/mullvadrotator/`. Der native OPNsense-Controller authentifiziert die Websitzung. POST erfordert im Browser das gültige Sitzungstoken im Header `X-CSRFToken`. Die native Oberfläche setzt es über den OPNsense-AJAX-Hook. Ein bereits eingerichteter externer OPNsense-API-Client kann die native Authentifizierung nutzen. Das Plugin benötigt keinen eigenen API-Schlüssel. Kein Schlüssel gehört in Anfragekörper, Browsercode, Screenshots oder URLs. TLS-Zertifikate prüfen.
 
@@ -116,6 +116,8 @@ Beim Anlegen `status/index.defaults` kopieren. Bei einer Bearbeitung das **volls
 
 ## Quantenresistenz
 
+Bei `quantum=true` und `multihop=true` setzt der Rotator ab 0.6.1 die MTU des laufenden Tunnels beim Anwenden auf 1280 Byte. Beim Verlassen dieser Kombination stellt er die ursprüngliche MTU wieder her. Dafür gibt es kein zusätzliches Profilfeld. Speichern und Vorschau ändern die MTU nicht.
+
 `GET status/index` meldet mit `quantum_available` die lokale Verfügbarkeit des Hilfsprogramms. Nur wenn das Programm fehlt und `quantum_installable=true` ist, bietet die Oberfläche die [Installation](GUI.md#hilfsprogramm-installieren) an. Sie erfordert zusätzlich zu K das Recht `page-system-firmware-manualupdate`.
 
 Nach ausdrücklicher Bestätigung ausschließlich `{"confirm":true}` an `POST settings/installhelper` senden. Der Auftrag prüft das Paket im signierten Repository `SsakalisPlugins` auf Übereinstimmung mit Version und Commit des installierten Plugins. Paketname, URL, Profil und weitere Felder sind keine zulässigen Eingaben. Den Auftrag mit `GET status/job/{job}` verfolgen und bei `done` die Verfügbarkeit mit `GET status/index` prüfen. Die Installation ändert keine Profile.
@@ -131,7 +133,7 @@ Nach [Einrichtung](GUI.md#quantenresistenz-im-labor) die Änderung mit `settings
 | `quantum_install` | Installation des Pakets fehlgeschlagen. Paketstatus prüfen. |
 | `quantum_guard` | Vollständiger verwalteter IPv4-Kill Switch und geladene Regeln |
 | `quantum_conflict` | Bei der Installation vorhandene Datei prüfen. Beim Tunnel Zuordnung, Allowed IPs und fremden PSK prüfen. |
-| `quantum_mtu` | Ausdrücklich konfigurierte MTU bei Multihop |
+| `quantum_mtu` | Sichere Anpassung der Tunnel-MTU nicht möglich. Aktuellen Wert und offene Änderungen in WireGuard prüfen. |
 | `quantum_failed`, `quantum_runtime` | Schlüsselaustausch oder Sitzungszuordnung unbestätigt. Tunnel und Verlauf prüfen. |
 | `quantum_required` | Erst die Quantenresistenz ausschalten und den Entwurf übernehmen. |
 

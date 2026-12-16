@@ -233,7 +233,8 @@ class RuntimeTests(unittest.TestCase):
 
     def test_hybrid_suite_requires_current_session_and_loaded_endpoint(self):
         lab = self.lab
-        profile = dict(lab.p, quantum=True)
+        profile = dict(lab.p, quantum=True, multihop=True)
+        lab.inv["servers"][0]["runtime_mtu"] = 1280
         binding = dict(suite="ML-KEM-1024 + HQC-256", peer=lab.key, endpoint=lab.endpoint, local="SENSITIVE")
         for session in (None, dict(binding, endpoint="127.0.0.1:12345"), binding):
             with patch("quantum.session", return_value=session):
@@ -245,6 +246,11 @@ class RuntimeTests(unittest.TestCase):
             else:
                 self.assertNotIn("quantum_suite", result)
         self.assertNotIn("quantum_suite", lab.probes.snapshot(lab.p, lab.inv, FIELDS))
+        lab.inv["servers"][0]["runtime_mtu"] = 1420
+        with patch("quantum.session", return_value=binding):
+            self.assertFalse(lab.probes.snapshot(profile, lab.inv, FIELDS)["matches"])
+            single = dict(profile, multihop=False)
+            self.assertTrue(lab.probes.snapshot(single, lab.inv, FIELDS)["quantum"])
 
     def test_endpoint_key_port_and_same_second_confirmed(self):
         for key, endpoint in (("other", f"{ENDPOINT}:3012"), ("public", f"{ENDPOINT}:3013"),

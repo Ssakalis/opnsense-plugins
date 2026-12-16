@@ -146,6 +146,7 @@ function inventory(
             'uuid' => $id, 'name' => (string)$node->name, 'enabled' => (string)$node->enabled === '1',
             'instance' => (int)(string)$node->instance, 'interface' => (string)$node->interface,
             'gateway' => (string)$node->gateway, 'mtu' => (int)(string)$node->mtu,
+            'runtime_mtu' => (int)($live[(string)$node->interface]['mtu'] ?? 0),
             'disableroutes' => (string)$node->disableroutes === '1', 'carp' => (string)$node->carp_depend_on !== '',
             'peers' => $node->peers->getValues(), 'tunneladdress' => $node->tunneladdress->getValues(),
             'present' => isset($live[(string)$node->interface]), 'current' => interfaceHashCurrent($node),
@@ -263,6 +264,40 @@ function prepare(Config $cfg, array $req): string
     return revision($cfg->object(), routingHash($cfg->object()), $id);
 }
 
+/** Runtime only. Serialize with CE's wg_start, which may reapply the configured MTU. */
+function setRuntimeMtu(array $inv, array $req, string $directory = '/usr/local/etc/wireguard'): array
+{
+    $server = uniqueRow($inv['servers'], 'uuid', authorize($inv, $req));
+    $before = $req['before'] ?? null;
+    $after = $req['after'] ?? null;
+    if (
+        !is_int($before) || !is_int($after) || $before === $after ||
+        min($before, $after) !== 1280 || max($before, $after) > 9300 ||
+        $server['runtime_mtu'] !== $before
+    ) {
+        throw new Refusal('quantum_mtu');
+    }
+    $device = $server['interface'];
+    $path = $directory . '/' . $device . '.stat';
+    $lock = !is_link($path) && is_file($path) ? @fopen($path, 're') : false;
+    if (!$lock) {
+        throw new Refusal('quantum_mtu');
+    }
+    try {
+        if (
+            !flock($lock, LOCK_EX | LOCK_NB) ||
+            (int)(legacy_interfaces_details($device)[$device]['mtu'] ?? 0) !== $before ||
+            mwexecfm('/sbin/ifconfig %s mtu %s', [$device, (string)$after]) !== 0 ||
+            (int)(legacy_interfaces_details($device)[$device]['mtu'] ?? 0) !== $after
+        ) {
+            throw new Refusal('quantum_mtu');
+        }
+        return ['ok' => true, 'runtime_mtu' => $after];
+    } finally {
+        fclose($lock);
+    }
+}
+
 function inspect(array $request, bool $write = false): array
 {
     $cfg = Config::getInstance();
@@ -293,6 +328,9 @@ function inspect(array $request, bool $write = false): array
         );
         if (!$write) {
             return $inv;
+        }
+        if ($request['op'] === 'mtu') {
+            return setRuntimeMtu($inv, $request);
         }
         authorize($inv, $request);
         $revision = prepare($cfg, $request);
@@ -334,7 +372,7 @@ function dispatch(array $req): array
         }
         return ['ok' => true];
     }
-    if ($req['op'] === 'write') {
+    if (in_array($req['op'], ['write', 'mtu'], true)) {
         return inspect($req, true);
     }
     if (in_array($req['op'], ['apply', 'repair'], true)) {

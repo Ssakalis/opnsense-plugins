@@ -589,6 +589,7 @@ test('Quantum resistance is optional, requires the helper and edits only the dra
         checkbox.click();
         assert.match(get('overview').textContent,/Draft mode.*Quantum resistance required/);
         assert.ok(get('quantum_hint').textContent.includes(hybrid.quantum_suite));
+        assert.equal(get('quantum_hint').textContent.includes('1280 bytes'),variant === 'multi');
         assert.ok(!get('overview').textContent.includes(hybrid.quantum_suite));
         assert.match(get('catalog').textContent,/Save to compute eligibility/);
         assert.match(get('profiles').textContent,/experimental/i);
@@ -599,6 +600,7 @@ test('Quantum resistance is optional, requires the helper and edits only the dra
         assert.deepEqual(posts.map(r=>r.endpoint),['settings/save']);
         assert.equal(posts[0].body.profile.quantum,true);
         assert.equal(posts[0].body.profile.multihop,variant === 'multi');
+        assert.ok(!('mtu' in posts[0].body.profile));
     }
 });
 
@@ -718,6 +720,7 @@ test('Quantum activation checks prerequisites and confirms the consequences befo
         } else {
             assert.match(prompt,/Multihop.*Quantenresistenz/);
             assert.match(prompt,/gesperrt/);
+            assert.match(prompt,/MTU.*1280 Byte/);
         }
         assert.ok(!requests.some(r=>r.method === 'POST'));
     }
@@ -746,7 +749,26 @@ test('Missing helper preserves requested protection and still allows an explicit
     ui.w.confirm = text => {prompt=text;return false;};
     ui.get('apply').click();
     assert.match(prompt,/Disable quantum resistance/);
+    assert.match(prompt,/original tunnel MTU/);
     assert.ok(!ui.requests.some(r=>r.method==='POST'));
+});
+
+test('Leaving protected multihop explains MTU restoration without changing the tunnel',async t => {
+    const row = quantumRow(true,true);
+    row.state.pending = true;
+    row.draft.multihop = false;
+    const {w,get,requests} = await page('de',false,false,'multi',{profiles:[row],quantum_available:true});
+    t.after(() => w.close());
+    let prompt;
+    w.confirm = text => {prompt=text;return false;};
+    get('apply').click();
+    assert.match(prompt,/ursprüngliche Tunnel-MTU/);
+    assert.doesNotMatch(prompt,/1280/);
+    get('multihop').click();
+    assert.match(get('quantum_hint').textContent,/MTU.*1280 Byte/);
+    get('quantum').click();
+    assert.match(get('quantum_hint').textContent,/ursprüngliche Tunnel-MTU/);
+    assert.ok(!requests.some(r=>r.method==='POST'));
 });
 
 test('Reapply a paused quantum profile only with a fresh preview and explicit resume',async t => {

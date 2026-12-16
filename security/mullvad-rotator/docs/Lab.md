@@ -52,11 +52,25 @@ Zuerst die beiden Betriebsarten mit der Standardeinstellung aus der Tabelle prü
 
 Für den [Installationstest](GUI.md#hilfsprogramm-installieren) eine VM ohne Hilfsprogramm und ein signiertes Labor-Repository vorbereiten. Ohne Firmware-Rechte darf es keine Installationsmöglichkeit geben. Mit den passenden Rechten zuerst abbrechen, dann ein Paket mit abweichendem Commit und anschließend das passende Paket testen. Nur der letzte Versuch darf das Hilfsprogramm installieren. Ungespeicherte Eingaben, Schalterstellung und laufende Tunnel vor und nach jedem Versuch vergleichen.
 
-1. Fehlendes Hilfsprogramm, alten Helfer aus 0.5.x, unvollständigen Kill Switch, statischen PSK und zu große Multihop-MTU jeweils einzeln nachstellen. Ohne erfüllte Voraussetzungen darf die Aktivierung keine Peer-Werte ändern.
+1. Fehlendes Hilfsprogramm, alten Helfer aus 0.5.x, unvollständigen Kill Switch und statischen PSK jeweils einzeln nachstellen. Ohne erfüllte Voraussetzungen darf die Aktivierung weder die Peer-Werte noch die MTU ändern.
 2. Bei simulierten Gegenstellen verkürzte oder fehlende Antworten für jedes Verfahren und jeden Hop einzeln testen. Die Sitzung darf dabei keine Bestätigung für ML-KEM-1024 + HQC-256 erhalten. Nach erfolgreicher Aushandlung den [Platzhalter im gespeicherten Peer](Adapter.md#quantenresistenz), die Zuordnung der laufenden Sitzung, Handshake, Datenzuwachs und bestätigten Exit getrennt prüfen. Bei Multihop den lokalen UDP-Endpunkt zum Hilfsprogramm und den verschlüsselten Transport zum Entry kontrollieren. Die Schritte mit einem anderen Server bzw. Serverpaar wiederholen.
 3. Die erste Aushandlung nach der nativen Speicherung abbrechen. Die Automatik muss bis zur ausdrücklichen erneuten Aktivierung gesperrt bleiben. Die Ausfallmatrix mit frischen Verbindungen wiederholen. Keine direkte WAN-Verbindung aus dem geschützten Bereich und keine automatische Rückkehr zu normalem WireGuard zulassen.
 4. Bei einer bestätigten Sitzung WireGuard neu laden und die VM neu starten. Den Wiederaufbau jeweils bei laufendem Profil und die ausbleibende Automatik bei Pause prüfen. Zusätzlich bei Multihop den Ausfall des Hilfsprogramms simulieren.
 5. Die Option ausdrücklich ausschalten und den Wechsel bestätigen. Die normale Zuordnung laut Tabelle und die Schutzregeln erneut prüfen. Erst dann den Tunnel zurückgeben.
+
+### Automatische MTU ab 0.6.1
+
+Vor dem ersten Wechsel die MTU unter **VPN → WireGuard** und die tatsächliche MTU mit `ifconfig wgN` notieren. Für `wgN` die geprüfte Instanz einsetzen. Einen Ausgangswert ungleich 1280 verwenden, damit die Rückkehr messbar ist. Nach jedem Schritt die MTU beider Tunnel prüfen. Die gespeicherten Werte und der Kontrolltunnel müssen unverändert bleiben.
+
+| Schritt | Erwartete MTU am Testtunnel |
+|---|---|
+| Entwurf speichern und Vorschau starten | Unverändert |
+| Multihop mit Quantenresistenz übernehmen, rotieren und neu verbinden | Jeweils 1280 Byte |
+| Zu Single-Hop wechseln und Quantenresistenz eingeschaltet lassen | Ursprünglicher Wert |
+| Erneut Multihop mit Quantenresistenz übernehmen, anschließend Quantenresistenz ausschalten und übernehmen | Erst 1280 Byte, dann ursprünglicher Wert |
+| Wechsel im Labor nach der MTU-Anpassung abbrechen und Wiederherstellung prüfen | Wert unmittelbar vor dem Versuch. Die Verbindung kann gesperrt bleiben. |
+
+Zusätzlich in einer VM-Kopie die MTU bei laufendem Betrieb extern ändern. Bei einem Konflikt muss der Rotator den Vorgang stoppen und die fremde Änderung erhalten.
 
 ## A · Bestandsaufnahme und statische Prüfung
 

@@ -6,7 +6,7 @@ declare(strict_types=1);
 use OPNsense\Autoload\Loader;
 use OPNsense\Core\Config;
 use OPNsense\Core\Backend;
-use function MullvadRotator\{inventory, authorize, prepare, applyTarget, signaturesMatch, protectedHash};
+use function MullvadRotator\{inventory, authorize, prepare, applyTarget, setRuntimeMtu, signaturesMatch, protectedHash};
 
 require_once __DIR__ . '/../src/opnsense/scripts/MullvadRotator/native.php';
 
@@ -95,7 +95,8 @@ file_put_contents($dir . '/config.xml', $fixture);
 $config = Config::getInstance();
 $config->lock()->lock(false);
 $read = static function () use ($config, $profile) {
-    $data = inventory($config->object(), ['wg7' => ['flags' => ['up']]], [], 'test', true, $profile['peer']);
+    $live = ['wg7' => ['flags' => ['up'], 'mtu' => '1420']];
+    $data = inventory($config->object(), $live, [], 'test', true, $profile['peer']);
     // This test uses no kernel interface or status file.
     $data['servers'][0]['current'] = true;
     return $data;
@@ -116,6 +117,63 @@ $req = [
     'next' => ['serveraddress' => '8.8.8.8', 'serverport' => 3022, 'pubkey' => base64_encode(str_repeat('C', 32))],
 ];
 check(authorize($before, $req) === $profile['server'], 'binding');
+check(array_column($before['servers'], 'runtime_mtu') === [1420, 0], 'runtime MTU independent of XML');
+
+// Intercept ifconfig reads and writes, using a local status file to exercise the CE lock.
+function legacy_interfaces_details(string $device): array
+{
+    global $mtu;
+    check($device === 'wg7', 'read only selected interface');
+    return [$device => ['mtu' => (string)$mtu]];
+}
+
+function mwexecfm(string $format, array $args): int
+{
+    global $mtu, $commands, $mode;
+    $commands[] = [$format, $args];
+    if ($mode === 'ok') {
+        $mtu = (int)$args[1];
+    }
+    return (int)($mode === 'fail');
+}
+
+$mtu = 1420;
+$mode = 'ok';
+$commands = [];
+$lower = array_replace($req, ['op' => 'mtu', 'before' => 1420, 'after' => 1280]);
+$restore = array_replace($lower, ['before' => 1280, 'after' => 1420]);
+$status = $dir . '/wg7.stat';
+denied(fn() => setRuntimeMtu($before, $lower, $dir), 'quantum_mtu');
+$lock = fopen($status, 'w');
+flock($lock, LOCK_EX);
+denied(fn() => setRuntimeMtu($before, $lower, $dir), 'quantum_mtu');
+fclose($lock);
+foreach (['1280', 1280.5, 1200, 1420, 1330, null] as $bad) {
+    denied(fn() => setRuntimeMtu($before, array_replace($lower, ['after' => $bad]), $dir), 'quantum_mtu');
+}
+denied(fn() => setRuntimeMtu($before, array_replace($lower, ['revision' => 'changed']), $dir), 'revision_conflict');
+denied(fn() => setRuntimeMtu($before, array_replace($lower, ['expected' => $req['next']]), $dir), 'peer_changed');
+$mtu = 1376;
+denied(fn() => setRuntimeMtu($before, $lower, $dir), 'quantum_mtu');
+check(!$commands, 'refuse before invoking ifconfig');
+$mtu = 1420;
+check(setRuntimeMtu($before, $lower, $dir)['runtime_mtu'] === 1280, 'lower MTU');
+$running = $before;
+$running['servers'][0]['runtime_mtu'] = 1280;
+denied(fn() => setRuntimeMtu($before, $restore, $dir), 'quantum_mtu');
+foreach ([1280, 9301] as $bad) {
+    denied(fn() => setRuntimeMtu($running, array_replace($restore, ['after' => $bad]), $dir), 'quantum_mtu');
+}
+check(setRuntimeMtu($running, $restore, $dir)['runtime_mtu'] === 1420, 'restore MTU');
+check($commands === [
+    ['/sbin/ifconfig %s mtu %s', ['wg7', '1280']],
+    ['/sbin/ifconfig %s mtu %s', ['wg7', '1420']],
+], 'targeted MTU updates');
+foreach (['fail', 'ignored'] as $mode) {
+    denied(fn() => setRuntimeMtu($before, $lower, $dir), 'quantum_mtu');
+}
+check($read()['revision'] === $before['revision'], 'MTU leaves model unchanged');
+
 $hash = protectedHash($config->object(), $profile['peer']);
 $rev = prepare($config, $req);
 check($rev !== $before['revision'], 'revision');

@@ -41,6 +41,11 @@ window.mvStart = async function () {
         (p?.quantum || quantumProtected()) && (!status?.guard?.managed || state().guard_loaded !== true) && 'quantum_guard';
     const quantumWarning = quantumHintText + t('No automatic fallback. If key exchange fails, the tunnel may remain blocked.',
         'Kein automatischer Rückfall. Scheitert der Schlüsselaustausch, kann der Tunnel gesperrt bleiben.');
+    const mtuHint = p => p.quantum && multi(p) ?
+        t('Required on both hops. Applying sets the tunnel MTU to 1280 bytes.',
+            'Für beide Hops erforderlich. Beim Übernehmen setzt der Rotator die Tunnel-MTU auf 1280 Byte.') :
+        status?.active?.quantum && multi(status.active) &&
+            t('Applying restores the original tunnel MTU.', 'Beim Übernehmen stellt der Rotator die ursprüngliche Tunnel-MTU wieder her.');
     const relay = t('Server','Server');
     const describe = pair => Array.isArray(pair) ? (pair[0] === pair[1] ? pair[0] : pair.join(' → ')) : '—';
     const warnIP = t('Changing the public IP may interrupt connections. Continue?',
@@ -408,9 +413,8 @@ window.mvStart = async function () {
         function quantumHint() {
             quantum.disabled = !quantum.checked && data.quantum_available !== true;
             const issue = quantumIssue(draft);
-            hint.textContent = quantum.disabled ? quantumHintText + explain('quantum_unavailable') :
-                [quantumWarning, issue && explain(issue), quantum.checked && multi(draft) &&
-                    t('Required on both hops.','Für beide Hops erforderlich.')].filter(Boolean).join(' ');
+            hint.textContent = [quantum.disabled ? quantumHintText + explain('quantum_unavailable') : quantumWarning,
+                issue && explain(issue), mtuHint(draft)].filter(Boolean).join(' ');
             if (data.quantum_available === true) return;
             if (data.quantum_installable !== true) {
                 hint.append(' ', t('Use the signed SsakalisPlugins repository with a matching release and firmware permissions, or install manually.',
@@ -713,7 +717,7 @@ window.mvStart = async function () {
         const activate = button(reapply ? t('Reapply and switch now','Erneut anwenden und wechseln') :
             status.active ? t('Apply and switch now','Übernehmen und wechseln') :
             t('Apply rules and switch now','Regeln mit sofortigem Wechsel anwenden'),
-            () => run('activate',{},[mode(status.draft), warning, status.active && status.paused &&
+            () => run('activate',{},[mode(status.draft), warning, mtuHint(status.draft), status.active && status.paused &&
                 t('This resumes the profile.', 'Das Profil wird fortgesetzt.'), status.draft.ipv6 === 'ipv4_only' && explain('ipv4_only'), warnIP]
                 .filter(Boolean).join('\n')), 'primary');
         activate.id = 'mv_apply';

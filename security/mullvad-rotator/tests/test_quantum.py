@@ -22,7 +22,7 @@ GUARD = dict(managed={'probe': '10.77.0.2'}, sources=['10.0.0.2'])
 class QuantumLab(Lab):
     def __init__(self):
         super().__init__()
-        self.running, self.mtu, self.psk = True, 1280, False
+        self.running, self.mtu, self.runtime_mtu, self.psk = True, 1280, 1280, False
         self.exchanges = []
 
     def native(self, op, **args):
@@ -30,8 +30,13 @@ class QuantumLab(Lab):
         if op == 'put':
             self.rows[args['id']]['guard'] = GUARD
         if op in ('inventory', 'check'):
-            data['servers'] = [dict(uuid=SERVER, interface='wg7', mtu=self.mtu, tunneladdress=['10.77.0.2/32'])]
+            data['servers'] = [dict(uuid=SERVER, interface='wg7', mtu=self.mtu, runtime_mtu=self.runtime_mtu,
+                                    tunneladdress=['10.77.0.2/32'])]
             data['clients'][0].update(tunneladdress=['0.0.0.0/0'], has_psk=self.psk)
+        if op == 'mtu':
+            assert args['before'] == self.runtime_mtu
+            self.runtime_mtu = args['after']
+            return dict(ok=True, runtime_mtu=self.runtime_mtu)
         return data
 
     def audit(self, *args):
@@ -107,9 +112,9 @@ class ProtectedRotation(unittest.TestCase):
             self.assertIn('quantum_unavailable', self.review()['issues'])
             with self.assertRaisesRegex(ValueError, 'quantum_unavailable'):
                 self.act('activate')
-        self.lab.mtu = 1321
+        self.lab.runtime_mtu = 0
         self.assertIn('quantum_mtu', self.act('preview')['issues'])
-        self.lab.mtu = 1320
+        self.lab.runtime_mtu = 1280
         self.assertFalse(self.act('preview')['issues'])
         self.lab.psk = True
         with self.assertRaisesRegex(ValueError, 'quantum_conflict'):
@@ -119,6 +124,98 @@ class ProtectedRotation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'quantum_guard'):
             self.act('activate')
         self.assertEqual(self.lab.actions, [])
+
+    def test_mtu_only_on_apply_and_restore_nondefault_on_single_or_disable(self):
+        self.lab.mtu = self.lab.runtime_mtu = 1396
+        for change in (dict(multihop=False), dict(quantum=False)):
+            self.edit(quantum=True, multihop=True)
+            self.assertFalse(self.review()['issues'])
+            self.assertEqual(self.lab.runtime_mtu, 1396)
+            self.act('activate')
+            self.assertEqual(self.lab.runtime_mtu, 1280)
+            self.act('rotate')
+            self.assertEqual(self.lab.runtime_mtu, 1280)
+            self.edit(**change)
+            self.review()
+            self.assertEqual(self.lab.runtime_mtu, 1280)
+            self.act('activate')
+            self.assertEqual(self.lab.runtime_mtu, 1396)
+            self.assertNotIn('mtu', self.engine().state)
+        self.assertEqual(self.lab.mtu, 1396)
+
+    def test_original_mtu_survives_native_reconfigure_and_reboot(self):
+        self.lab.mtu = self.lab.runtime_mtu = 1420
+        self.review()
+        self.act('activate')
+        native = self.lab.native
+
+        def reconfigure(op, **args):
+            if op in ('repair', 'apply'):
+                self.lab.runtime_mtu = self.lab.mtu
+            return native(op, **args)
+
+        self.service.native = reconfigure
+        self.act('rotate')
+        self.assertEqual(self.lab.runtime_mtu, 1280)
+        self.lab.runtime_mtu = 1420
+        self.lab.running = False
+        self.act('rekey')
+        self.assertEqual(self.lab.runtime_mtu, 1280)
+        self.service.native = native
+        self.edit(quantum=False)
+        self.review()
+        self.act('activate')
+        self.assertEqual(self.lab.runtime_mtu, 1420)
+
+    def test_failed_initial_exchange_restores_mtu_and_keeps_marker(self):
+        self.lab.mtu = self.lab.runtime_mtu = 1420
+        self.review()
+        with patch('quantum.connect', side_effect=ValueError('quantum_failed')):
+            with self.assertRaisesRegex(ValueError, 'quantum_failed'):
+                self.act('activate')
+        self.assertEqual(self.lab.runtime_mtu, 1420)
+        self.assertEqual(self.lab.actions.count('mtu'), 2)
+        self.assertTrue(self.engine().state['quantum_pending'])
+        self.assertNotIn('mtu', self.engine().state)
+        self.review()
+        self.act('activate')
+        self.assertEqual(self.lab.runtime_mtu, 1280)
+
+    def test_restore_mtu_after_crash_before_commit_and_after_verified(self):
+        self.lab.mtu = self.lab.runtime_mtu = 1420
+        self.review()
+        self.lab.crash = 'probe'
+        with self.assertRaises(Crash):
+            self.act('activate')
+        self.assertEqual(self.lab.runtime_mtu, 1280)
+        self.lab.crash = None
+        self.engine().recover()
+        self.assertEqual(self.lab.runtime_mtu, 1420)
+        self.review()
+        self.lab.crash = 'put'
+        with self.assertRaises(Crash):
+            self.act('activate')
+        self.lab.crash = None
+        self.engine().recover()
+        self.assertEqual(self.lab.runtime_mtu, 1280)
+        self.edit(quantum=False)
+        self.review()
+        self.act('activate')
+        self.assertEqual(self.lab.runtime_mtu, 1420)
+
+    def test_mtu_rejects_external_drift_without_overwrite(self):
+        self.lab.mtu = self.lab.runtime_mtu = 1420
+        self.review()
+        self.act('activate')
+        self.edit(quantum=False)
+        self.lab.runtime_mtu = 1350
+        for configured in (1420, 1350):
+            self.lab.mtu = configured
+            self.assertIn('quantum_mtu', self.review()['issues'])
+            with self.assertRaisesRegex(ValueError, 'quantum_mtu'):
+                self.act('activate')
+            self.assertEqual(self.lab.runtime_mtu, 1350)
+        self.assertEqual(self.lab.actions.count('mtu'), 1)
 
     def test_rotation_and_failed_replacement_rekey_only_protected_pairs(self):
         self.review()
@@ -216,6 +313,7 @@ class ProtectedRotation(unittest.TestCase):
         self.assertFalse(self.engine().state.get('critical'))
 
     def test_interrupted_disable_restores_marker_without_catalog(self):
+        self.lab.mtu = self.lab.runtime_mtu = 1420
         self.review()
         self.act('activate')
         marker = self.lab.values
@@ -226,11 +324,45 @@ class ProtectedRotation(unittest.TestCase):
             self.act('activate')
         self.lab.crash = None
         self.assertNotEqual(self.lab.values, marker)
+        self.assertEqual(self.lab.runtime_mtu, 1420)
         with patch.object(self.lab, 'load', side_effect=ValueError('catalog_missing')):
             self.engine().recover()
         self.assertEqual(self.lab.values, marker)
-        self.assertEqual(self.lab.actions[-1], 'repair')
+        self.assertEqual(self.lab.actions[-2:], ['repair', 'mtu'])
+        self.assertEqual(self.lab.runtime_mtu, 1280)
         self.assertTrue(self.engine().p['quantum'])
+
+    def test_partial_mtu_write_restores_original_without_connecting(self):
+        self.lab.mtu = self.lab.runtime_mtu = 1412
+        self.review()
+        native = self.lab.native
+
+        def partial(op, **args):
+            result = native(op, **args)
+            if op == 'mtu' and args['after'] == 1280:
+                raise ValueError('quantum_mtu')
+            return result
+
+        self.service.native = partial
+        with self.assertRaisesRegex(ValueError, 'quantum_mtu'):
+            self.act('activate')
+        self.assertEqual(self.lab.runtime_mtu, 1412)
+        self.assertTrue(self.engine().state['quantum_pending'])
+        self.assertFalse(self.lab.exchanges)
+
+    def test_mtu_not_raised_or_rewritten_at_limit(self):
+        for value in (1279, 9301):
+            self.lab.mtu = self.lab.runtime_mtu = value
+            self.assertIn('quantum_mtu', self.review()['issues'])
+        self.lab.mtu = 0  # No explicit value in the model, use the actual MTU.
+        self.lab.runtime_mtu = 1280
+        self.review()
+        self.act('activate')
+        self.edit(quantum=False)
+        self.review()
+        self.act('activate')
+        self.assertNotIn('mtu', self.lab.actions)
+        self.assertEqual(self.lab.runtime_mtu, 1280)
 
     def test_recover_verified_job_after_restart_requires_fresh_keys(self):
         self.review()
