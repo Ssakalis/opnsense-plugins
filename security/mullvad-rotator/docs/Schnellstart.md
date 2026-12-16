@@ -8,7 +8,7 @@ Nach der [Installation](../README.md#manuelle-erstinstallation) **VPN → Mullva
 
 **Tunnel schon vorhanden?** Läuft die Instanz mit **Disable Routes**, einem eigenen aktiven Peer und zugewiesenem Interface, direkt zu Schritt 2 springen.
 
-1. **Neues Profil → Neuen WireGuard-Tunnel anlegen** öffnen. Einen freien Namen wie `Mullvad_1` eingeben und die Mullvad-Datei `.conf` auswählen. Die Datei enthält einen privaten Schlüssel. Niemals weitergeben.
+1. Oben **Tunnel anlegen** wählen. Einen freien Namen wie `Mullvad_1` eingeben und die Mullvad-Datei `.conf` auswählen. Die Datei enthält den privaten Schlüssel des Geräts. Niemals weitergeben.
 2. Tunneladresse, Endpoint und gegebenenfalls Keepalive prüfen. Das vorgeschlagene **WireGuard-IPv4-Gateway** muss frei sein. **Deaktiviert anlegen** bestätigen. Der Browser leitet den öffentlichen Instanzschlüssel lokal ab. Ohne HTTPS und Web Crypto mit X25519 bricht der Import vor dem ersten Speichern ab. Bei einem Fehler vor dem nächsten Versuch prüfen, ob der Peer schon existiert.
 3. Unter **VPN → WireGuard** Peer und Instanz aktivieren. **Disable Routes** prüfen, WireGuard einschalten und Änderungen anwenden.
 4. Unter **Interfaces → Zuweisungen** das neue WireGuard-Gerät zuweisen. Das Interface aktivieren, beide IP-Konfigurationstypen auf **Keine** lassen und die Änderungen anwenden. [OPNsense-Anleitung zur Zuweisung](https://docs.opnsense.org/manual/how-tos/wireguard-selective-routing.html)
@@ -36,8 +36,8 @@ Nach der [Installation](../README.md#manuelle-erstinstallation) **VPN → Mullva
 
 ## 3. Europa und Multihop einstellen
 
-1. Unter **Profile** den Schalter **Multihop** einschalten. In **Server und Länder** für **Entry** und **Exit** jeweils **Länderregel → Nur ausgewählte** und dann **Europa** wählen. **Alle außer** würde Europa ausschließen.
-2. **Beide sperren** und **Erweiterte Serverfilter** auf ungewollte Einschränkungen prüfen. Unter **Rotation** zum Beispiel **50 ms** als bevorzugte Latenz eintragen.
+1. Unter **Profile** den Schalter **Multihop** einschalten. In **Server und Länder** bei **Entry und Exit** einmal **Europa** wählen und die Auswahl bestätigen. Bei getrennten Listen für beide Rollen **Länderregel → Nur ausgewählte** und jeweils **Europa** wählen. **Alle außer** würde Europa ausschließen.
+2. Unter **Länder einzeln auswählen oder ausschließen** die Liste **Beide sperren** prüfen. Auch **Erweiterte Serverfilter** auf ungewollte Einschränkungen prüfen. Unter **Rotation** zum Beispiel **50 ms** als bevorzugte Latenz eintragen.
 3. **Rotationen planen** und **Watchdog unabhängig aktivieren** ausgeschaltet lassen. **Entwurf speichern** sichert alle Reiter. Der Entwurf bleibt inaktiv.
 
 ## 4. Routing und Kill Switch einrichten
@@ -70,7 +70,7 @@ Unter **Lokale manuelle Nachweise** die Ergebnisse einzeln mit **Befund speicher
 
 1. **Rotation → Entries aktiv über WAN messen → Vorschau** wählen. Die Messung erfasst den Weg zum Einstieg. Nur die Spalte **Tunnel** zeigt Werte für den ganzen Weg.
 2. Serverpaar prüfen und **Regeln mit sofortigem Wechsel anwenden** bestätigen. Offene Verbindungen können abbrechen. Unter **Übersicht** den bestätigten Exit kontrollieren. Die Tests mit beiden Geräten wiederholen.
-3. **Rotationen planen** einschalten. Alle Wochentage wählen, etwa 03:45 Uhr für den Katalog und 04:00 Uhr für die Rotation in der angezeigten Zeitzone. Entwurf speichern, Routing und Vorschau erneut prüfen und die Änderung übernehmen. Auch diese Bestätigung kann den Server wechseln. Unter **Übersicht** die **Nächste Rotation** prüfen.
+3. **Rotationen planen** einschalten. Alle Wochentage wählen, etwa 03:45 Uhr für den Katalog und 04:00 Uhr für die Rotation in der angezeigten Zeitzone. **Speichern und prüfen** wählen, Routing und Vorschau kontrollieren und die Änderung übernehmen. Auch diese Bestätigung kann den Server wechseln. Unter **Übersicht** die **Nächste Rotation** prüfen.
 
 ## Einrichtung wiederholen
 

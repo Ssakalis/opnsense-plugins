@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.5 · development build
+
+- Open the native WireGuard setup form directly from **Create tunnel** in the toolbar.
+- Select **Europe**, **EU** or **Worldwide** for both multihop roles together when their country lists match and neither role excludes countries.
+- **Save and review** checks routing and previews changes to an active profile without switching servers. For an existing draft, choose **Review draft**. Applying the draft still requires confirmation.
+- Preserve completed checks when the draft is unchanged. Prevent **Rotate now** in the web interface from using the previous filters while a new selection awaits activation.
+
 ## 0.4.4 · development build
 
 - Let the [dashboard widget](docs/Widget.md) adjust its height automatically. A saved height could hide everything below the profile selector. The width remains adjustable.

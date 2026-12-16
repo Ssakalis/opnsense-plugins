@@ -265,8 +265,10 @@ window.mvTunnelSetup = function (context) {
             }
         });
     },'primary');
-    panel.append(el('p',t('Enter your Mullvad settings or load a simple .conf. Addresses set the default AllowedIPs. DNS stays unchanged. Disable Routes is on.',
-        'Mullvad-Daten eingeben oder eine einfache .conf laden. Die Adressen bestimmen die Standardrouten in AllowedIPs. DNS bleibt unverändert. „Disable Routes“ ist aktiv.')),
+    panel.append(el('p',t('Load a Mullvad .conf or enter the details below. Use your device’s private key and the Mullvad server’s public key.',
+        'Mullvad-Datei (.conf) laden oder die Daten unten eingeben. Verwende den privaten Schlüssel deines Geräts und den öffentlichen Schlüssel des Mullvad-Servers.')),
+        el('p',t('The tunnel and peer start disabled. Addresses set the default AllowedIPs. DNS stays unchanged. Disable Routes is on.',
+            'Tunnel und Peer starten deaktiviert. Die Adressen bestimmen die Standardrouten in AllowedIPs. DNS bleibt unverändert. „Disable Routes“ ist aktiv.')),
         el('p',t('Check the proposed gateway (tunnel IP minus one). Clear it to skip. Create the system gateway here after enabling and assigning the interface.',
             'Gateway-Vorschlag prüfen (Tunnel-IP minus eins). Zum Überspringen leeren. Nach Aktivierung und Interface-Zuweisung hier das System-Gateway anlegen.')),
         fields, tools(create));

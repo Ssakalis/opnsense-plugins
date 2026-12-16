@@ -24,8 +24,9 @@ und Uplinks **richtet keine Routen und keine Firewall-Regeln ein**.
 
 ## Schnelleinrichtung
 
-**Neuer Tunnel** – Über HTTPS **Neues Profil → Neuen WireGuard-Tunnel anlegen** öffnen.
-Die Werte manuell eintragen oder eine einfache Mullvad-Konfiguration mit einem Peer auswählen.
+**Neuer Tunnel** – Über HTTPS in der Werkzeugleiste **Tunnel anlegen** wählen.
+Eine einfache Mullvad-Konfiguration mit einem Peer auswählen oder die Werte von Hand eintragen.
+Der private Schlüssel gehört zum eigenen Gerät. Vom Mullvad-Server wird nur der öffentliche Schlüssel benötigt.
 Unterstützt werden ein numerischer IPv4-Endpoint mit Port, eine IPv4-Tunneladresse mit /32
 und optional eine IPv6-Adresse mit /128. Für den Peer sind die Standardrouten vorgesehen.
 Keine Konfiguration mit zusätzlichem PSK oder eigenen Skripten verwenden.
@@ -109,23 +110,26 @@ zusammenhängende Bereiche mit Umschalt auswählen. Die Eingaben bleiben beim We
 | IPv6-Quellalias | MULLVAD_CLIENTS6 | Erforderlich, wenn der Quellalias nicht sämtliche IPv6-Adressen abdeckt. |
 | IPv6-Gateway | leer bei Sperre | Für Tunneln ein dediziertes WG-Gateway auswählen. |
 
-**Entwurf speichern** speichert alle Reiter gemeinsam. Auf die hervorgehobene Meldung am jeweiligen
-Feld achten. Nach parallelen Änderungen zuerst **Neu laden** und danach den aktuellen Stand prüfen.
-Ein neues Profil bleibt inaktiv. Änderungen an einem aktiven Profil lassen die vorherige Regelversion
-bis zur erfolgreichen Übernahme wirksam. Das gilt auch für den Schalter **Multihop**.
+**Entwurf speichern** sichert alle Reiter gemeinsam. Ein neues Profil bleibt inaktiv.
+Bei aktiven Profilen bieten **Server und Länder** und **Rotation** stattdessen **Speichern und prüfen** an.
+Ohne Änderungen bleibt die Schaltfläche deaktiviert. Für bereits gespeicherte Filter oben **Entwurf prüfen** wählen.
+Bis zur erfolgreichen Übernahme gelten die bisherigen Einstellungen, auch beim Wechsel des Modus.
+Nach parallelen Änderungen zuerst **Neu laden** und den aktuellen Stand prüfen.
 Gespeicherte Profile aus Version 0.1.0 ohne Schalterwert behalten Multihop.
 
 ## Von der Serverliste zum ersten Wechsel
 
 1. **Server und Länder → Von Mullvad abrufen** aktualisiert den gemeinsamen Katalog.
    Bei der Ersteinrichtung ohne Katalog erscheint keine fiktive Serverliste.
-   Bei Single-Hop die Filter für **Server** wählen. Bei Multihop **Entry** und **Exit** getrennt
-   konfigurieren. **Nur ausgewählte** mit leerer Liste erlaubt kein Land.
+   Bei Single-Hop die Filter für **Server** wählen. Bei Multihop lassen sich **Europa**, **EU** oder
+   **Weltweit** für **Entry und Exit** gemeinsam wählen. Die Bestätigung zeigt Auswahl und Länderanzahl.
+   Für getrennte Listen **Länder einzeln auswählen oder ausschließen** aufklappen.
+   Bei unterschiedlichen Listen, **Alle außer** oder Ländersperren öffnet sich dieser Bereich automatisch.
+   Die gemeinsame Auswahl entfällt dann. **Nur ausgewählte** mit leerer Liste erlaubt kein Land.
    Unter **Erweiterte Serverfilter** lassen sich lange Listen durchsuchen.
    Versteckte Auswahlen bleiben erhalten. **Auswahl leeren** löscht die Auswahl der ganzen Liste.
    **Alle außer** mit leerer Liste sperrt kein Land. Profilweite Ausschlüsse heißen **Profilweit sperren** bzw. **Beide sperren**.
-   Die Presets zeigen die konkrete Ländermenge zur Bestätigung. Sie ersetzen die Auswahl und
-   ändern den Modus nicht. Fehlende Einträge bleiben bis zur bewussten Änderung erhalten.
+   Eine Vorauswahl ersetzt die Länderliste und behält die Länderregel bei.
 2. **Rotation** zeigt die Zeitzone aus OPNsense. Beispielsweise um 03:45 den Katalog aktualisieren
    und um 04:00 die Rotation freigeben. Alle gewünschten Wochentage wählen. Die Latenz ist eine
    Präferenz. Ländertrennung, Betreibertrennung und Rollentausch sind nur bei Multihop relevant.
@@ -155,6 +159,17 @@ Gespeicherte Profile aus Version 0.1.0 ohne Schalterwert behalten Multihop.
    Bei Single-Hop soll der Dienst denselben Server bestätigen.
    **Neu laden** aktualisiert den Stand. **Watchdog → Nur prüfen** erzeugt Testverkehr ohne
    Reparatur. Die Client-Prüfungen nach dem ersten Wechsel wiederholen.
+
+## Von Europa auf weltweite Server umstellen
+
+1. Im aktiven Multihop-Profil **Server und Länder** öffnen. Bei **Entry und Exit** einmal **Weltweit** wählen und die Auswahl bestätigen.
+2. **Speichern und prüfen** wählen. Ist die Auswahl schon gespeichert, oben **Entwurf prüfen** anklicken. Der Rotator wechselt zu **Rotation**, prüft das Routing und erstellt die Vorschau. Der Tunnel bleibt dabei unverändert.
+3. Offene Befunde unter **Routing und Kill Switch** klären. Fehlende manuelle Nachweise nach der Prüfung dokumentieren und **Entwurf prüfen** erneut wählen.
+4. Die Vorschau ansehen und **Übernehmen und wechseln** bestätigen. Die neue öffentliche IP kann bestehende Verbindungen unterbrechen.
+
+**Nur getrennte Listen sichtbar?** Für beide Rollen **Länderregel → Nur ausgewählte** einstellen und jeweils **Weltweit** wählen. Sperren und erweiterte Filter prüfen. Unter **Beide sperren** würde **Weltweit** den gesamten Katalog ausschließen.
+
+Bis zur erfolgreichen Übernahme laufen geplante Wechsel mit den bisherigen Filtern weiter. **Jetzt rotieren** bleibt währenddessen ausgeblendet. Nach einem Test auf demselben Weg **Europa** wählen und wieder übernehmen.
 
 ## Betrieb und Rückgabe
 

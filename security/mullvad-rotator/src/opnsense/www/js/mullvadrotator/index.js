@@ -36,12 +36,16 @@ window.mvStart = async function () {
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const sync = () => {
         get('dirty').textContent = dirty ? t('Unsaved edits', 'Ungespeicherte Änderungen') :
-            state().pending ? t('Draft not applied', 'Entwurf nicht angewendet') : '';
+            status?.active && state().pending ? t('Draft saved · not active yet', 'Entwurf gespeichert · noch nicht aktiv') : '';
+        get('review').hidden = dirty || !status?.active || !state().pending || state().notifications_only ||
+            (current === 'rotation' && get('apply')?.disabled === false);
+        document.querySelectorAll('#mv .mv-save').forEach(b => b.disabled = !!status && !dirty);
+        if (get('decision')) get('decision').hidden = dirty;
     };
     function change(key, value) {
         if (!dirty) get('suggestions')?.remove();
         draft[key] = value;
-        dirty = true;
+        dirty = !status || JSON.stringify(draft) !== JSON.stringify(status.draft);
         sync();
     }
     function validation(fields) {
@@ -151,19 +155,42 @@ window.mvStart = async function () {
             throw err;
         }
     }
-    async function save() {
+    async function reviewDraft() {
+        if (dirty || busy || !status?.active || !state().pending || state().notifications_only) return;
+        const {id, rev} = status;
+        // A failed retry must not leave the previous preview ready for activation.
+        delete status.state.preview;
+        renderRotation();
+        show('rotation');
+        get('toolbar').scrollIntoView({block:'center'});
+        await job('audit');
+        await job('preview');
+        await exclusive(() => reload(id));
+        if (status?.rev !== rev) throw new Error(explain('revision_changed'));
+        notify('');
+    }
+    async function save(review) {
+        if (status && !dirty) return;
         await exclusive(async () => {
             const payload = {...draft};
             if (status) Object.assign(payload, {id:status.id, rev:status.rev});
             const result = await api('settings/save', {profile:payload});
             await reload(result.id);
-            notify(t('Draft saved. Review routing and preview before applying.', 'Entwurf gespeichert. Vor Übernahme Routing prüfen und Vorschau aufrufen.'));
         });
+        if (review && status?.active && state().pending && !state().notifications_only) {
+            await reviewDraft();
+        } else {
+            notify(t('Draft saved.', 'Entwurf gespeichert.'));
+        }
     }
-    function footer() {
-        return tools(button(t('Save draft','Entwurf speichern'), save, 'primary'),
-            el('span', t('Saves edits across all tabs. Active rules stay unchanged.',
-                'Speichert Eingaben aller Reiter. Aktive Regeln bleiben unverändert.')));
+    function footer(review = false) {
+        const check = review && !!status?.active;
+        const submit = button(check ? t('Save and review','Speichern und prüfen') : t('Save draft','Entwurf speichern'),
+            () => save(check), 'primary');
+        submit.classList.add('mv-save');
+        submit.disabled = !!status && !dirty;
+        return tools(submit, el('span', t('Saves all tabs. The tunnel stays unchanged.',
+            'Speichert alle Reiter. Der Tunnel bleibt unverändert.')));
     }
     function field(key, label, type, multi = false, hint = '') {
         const div = el('div', null, 'mv-control');
@@ -192,6 +219,7 @@ window.mvStart = async function () {
     }
     function show(key) {
         current = key;
+        sync();
         const setup = get('tunnel_setup');
         if (key !== 'profiles' && setup) setup.open = false;
         for (const id of Object.keys(sections)) {
@@ -217,16 +245,28 @@ window.mvStart = async function () {
         });
         const dirtyLabel = el('span', '', 'mv-changed');
         dirtyLabel.id = 'mv_dirty';
+        const review = button(t('Review draft','Entwurf prüfen'), reviewDraft);
+        review.id = 'mv_review';
         get('toolbar').replaceChildren(
             el('strong','Mullvad Rotator'), select,
             button(t('New profile','Neues Profil'), async () => {
                 if (discard()) {await reload(''); show('profiles');}
+            }), button(t('Create tunnel','Tunnel anlegen'), async () => {
+                if (!get('tunnel_setup')) {
+                    if (!discard()) return;
+                    await exclusive(() => reload(''));
+                }
+                show('profiles');
+                const setup = get('tunnel_setup');
+                setup.open = true;
+                setup.scrollIntoView({block:'center'});
+                setup.querySelector('input')?.focus({preventScroll:true});
             }), button(t('Reload','Neu laden'), async () => {
                 if (discard()) await reload(status?.id || '');
             }),
             el('span', !status ? '' : !status.active ? t('Inactive draft','Inaktiver Entwurf') :
                 status.paused ? explain('paused') : t('Active','Aktiv')),
-            dirtyLabel
+            dirtyLabel, review
         );
         sync();
         get('nav').replaceChildren(...Object.entries(sections).map(([id,title]) => {
@@ -260,7 +300,7 @@ window.mvStart = async function () {
         return links;
     }
     function renderCatalog() {
-        window.mvCatalog(get('catalog'), {catalog,cache:data.catalog,draft,change,field,age,refresh:() => run('refresh'),footer,
+        window.mvCatalog(get('catalog'), {catalog,cache:data.catalog,draft,change,field,age,refresh:() => run('refresh'),footer:() => footer(true),
             modeChanged: multi(draft) !== multi(status?.draft || data.defaults)});
     }
     function renderProfile() {
@@ -458,7 +498,8 @@ window.mvStart = async function () {
         }
         const ipv4Only = p.ipv6 === 'ipv4_only';
         if (ipv4Only) panel.append(note(explain('ipv4_only'), 'warning'));
-        if (!status.active || s.pending || s.released || !audit.verified) {
+        if (s.notifications_only) panel.append(notificationButton());
+        else if (!status.active || s.released || (!s.pending && !audit.verified)) {
             const steps = el('ol');
             const step = (needed, key, title) => {
                 if (!needed) return;
@@ -549,14 +590,16 @@ window.mvStart = async function () {
             field('different_providers', t('Require different providers','Unterschiedliche Betreiber erzwingen'), 'checkbox'),
             field('no_swap', t('Do not swap roles','Rollentausch verhindern'), 'checkbox')
         );
-        panel.replaceChildren(el('h3',t('Draft schedule and preferences','Zeitplan und Präferenzen im Entwurf') + ' · ' + mode(draft)), settings,
+        const schedule = el('div');
+        schedule.append(el('h3',t('Draft schedule and preferences','Zeitplan und Präferenzen im Entwurf') + ' · ' + mode(draft)), settings,
             el('p',two ? t('Both relays change on scheduled runs. Prefer different providers and avoid relays used during the last seven days. The exit may be inferred from its multihop port.',
                 'Bei geplanten Läufen wechseln beide Relays. Verschiedene Betreiber bevorzugen und Relays der letzten sieben Tage möglichst meiden. Der Multihop-Port kann den Exit verraten.') :
                 t('A scheduled rotation changes the single server on UDP 51820. Prefer servers unused during the last seven days.',
-                    'Bei einer geplanten Rotation wechselt der einzelne Server mit UDP 51820. Server der letzten sieben Tage möglichst meiden.')), footer());
+                    'Bei einer geplanten Rotation wechselt der einzelne Server mit UDP 51820. Server der letzten sieben Tage möglichst meiden.')), footer(true));
+        panel.replaceChildren(schedule);
         if (!status || modeChanged) {panel.append(note(saveHint)); return;}
         panel.append(el('h3',t('Saved draft','Gespeicherter Entwurf') + ' · ' + mode(status.draft)),
-            tools(button(t('Preview','Vorschau'),() => run('preview'), 'primary'),
+            tools(button(t('Preview','Vorschau'),() => run('preview'), status.active && s.pending ? 'default' : 'primary'),
                 button(two ? t('Actively measure entries over WAN','Entries aktiv über WAN messen') :
                     t('Actively measure servers over WAN','Server aktiv über WAN messen'),() => run('measure',{},
                     t('Send ICMP probes to selected server addresses via the uplink?', 'ICMP-Proben über den Uplink an ausgewählte Serveradressen senden?')))),
@@ -595,27 +638,44 @@ window.mvStart = async function () {
             preview.ranked.map(r => [r.entry,...(two ? [r.exit] : []),number(r.score) + (r.explore ? t(' · explore',' · erkunden') : ''),
                 number(r.entry_ms),number(r.e2e_ms),number(r.estimate_ms),number(r.loss,' %'),number(r.jitter),age(r.time),
                 r.history_days,...(two ? [number(r.provider_penalty)] : []),number(r.preference_penalty)])));
-        const activate = button(t('Apply rules and switch now','Regeln mit sofortigem Wechsel anwenden'),
+        const activate = button(status.active ? t('Apply and switch now','Übernehmen und wechseln') :
+            t('Apply rules and switch now','Regeln mit sofortigem Wechsel anwenden'),
             () => run('activate',{},[mode(status.draft), status.draft.ipv6 === 'ipv4_only' && explain('ipv4_only'), warnIP]
                 .filter(Boolean).join('\n')), 'primary');
+        activate.id = 'mv_apply';
         const outdated = (preview.version && preview.version !== data.catalog.version) || (preview.rev && preview.rev !== status.rev);
         if (outdated) panel.append(note(explain('preview_required'),'warning'));
-        activate.disabled = !preview.ranked?.length || !s.audit?.verified || !!s.audit.errors || !!reasons.length ||
-            !!outdated || !!s.critical || data.catalog.error === 'catalog_stale';
+        const issue = s.critical || (data.catalog.error === 'catalog_stale' && 'catalog_stale') ||
+            (s.audit?.errors && 'routing_conflict') || (s.audit?.probe_safe === false && 'probe_path') ||
+            (s.audit && !s.audit.verified && 'manual_review_required') || reasons[0];
+        activate.disabled = !!issue || !preview.ranked?.length || !s.audit?.verified || !!outdated;
         if (s.notifications_only) panel.append(notificationButton());
-        else if (!status.active || s.pending) panel.append(tools(activate,button(t('Check routing','Routing prüfen'),() => show('routing'))),
-            el('p',t('Requires current preview, rule audit and documented manual review. A failed check after the switch leaves this draft unapplied.',
-                'Erfordert aktuelle Vorschau, Regelprüfung und dokumentierte manuelle Verifikation. Schlägt die Prüfung nach dem Wechsel fehl, bleibt der Entwurf unangewendet.')));
-        if (!status.active || status.paused || s.released) return;
-        panel.append(el('h3',t('Active rules','Aktive Regeln') + ' · ' + mode(status.active)),
-            tools(button(t('Rotate now','Jetzt rotieren'),() => run('rotate',{},warnIP)),
-                button(multi(status.active) ? t('Restore last working pair','Letztes funktionierendes Paar wiederherstellen') :
-                    t('Restore last working server','Letzten funktionierenden Server wiederherstellen'),() => run('restore',{},warnIP))));
-        if (s.pending || two !== multi(status.active)) {
-            panel.append(note(t('Manual selection requires the draft and active filters to agree.',
-                'Für die manuelle Wahl müssen Entwurf und aktive Filter übereinstimmen.'),'warning'));
-            return;
+        else if (!status.active || s.pending) {
+            const message = issue ? explain(issue) : !activate.disabled ?
+                t('Checks passed. Confirm to switch servers.', 'Prüfungen bestanden. Zum Serverwechsel bestätigen.') :
+                status.active ? t('Select “Review draft” to check routing and preview the change.',
+                    '„Entwurf prüfen“ prüft das Routing und zeigt die Vorschau.') :
+                    t('Check routing, record the manual review and run a preview.',
+                        'Routing prüfen, manuelle Prüfung dokumentieren und Vorschau starten.');
+            const decision = tools(el('span', message), activate);
+            decision.id = 'mv_decision';
+            decision.hidden = dirty;
+            if (!status.active || (s.audit && (s.audit.errors || !s.audit.verified || s.audit.probe_safe === false))) {
+                decision.append(button(t('Check routing','Routing prüfen'),() => show('routing')));
+            }
+            if (status.active) {
+                panel.prepend(decision);
+                panel.append(schedule);
+            } else panel.append(decision);
+            sync();
         }
+        if (!status.active || status.paused || s.released) return;
+        const actions = tools();
+        if (!s.pending || s.notifications_only) actions.append(button(t('Rotate now','Jetzt rotieren'),() => run('rotate',{},warnIP)));
+        actions.append(button(multi(status.active) ? t('Restore last working pair','Letztes funktionierendes Paar wiederherstellen') :
+            t('Restore last working server','Letzten funktionierenden Server wiederherstellen'),() => run('restore',{},warnIP)));
+        panel.append(el('h3',t('Active rules','Aktive Regeln') + ' · ' + mode(status.active)), actions);
+        if (s.pending || two !== multi(status.active)) return;
         const choices = role => [['',two ? (role === 'entry' ? 'Entry' : 'Exit') : relay], ...catalog.relays.filter(r => r[role + '_reasons']?.length === 0)
             .map(r => [r.hostname, r.hostname + ' · ' + (r.provider || unknown)])];
         const entry = selector(two ? 'Entry' : relay,choices('entry'),'',()=>{});

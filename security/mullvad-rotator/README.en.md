@@ -2,9 +2,9 @@
 
 [Deutsch](README.md) · [Build and install](docs/Build.md) · [Test report](docs/Tests.md)
 
-Independent BSD-2-Clause community plugin for OPNsense CE 26.7. No official affiliation with Mullvad or OPNsense. **0.4.4 is a development build for an isolated lab.** Native FreeBSD package installation, live WireGuard changes and client leak checks remain unverified.
+Independent BSD-2-Clause community plugin for OPNsense CE 26.7. No official affiliation with Mullvad or OPNsense. **0.4.5 is a development build for an isolated lab.** Native FreeBSD package installation, live WireGuard changes and client leak checks remain unverified.
 
-Select an existing tunnel or use **New profile** to create a disabled native WireGuard peer and instance. The wizard requires HTTPS and Web Crypto with X25519. It derives the instance public key locally before sending the private key directly to OPNsense. If derivation fails, the wizard stops before the first POST. Protect the native configuration and its backups. Verify both entries in **VPN → WireGuard** before enabling them. Rotation requires a dedicated instance with one enabled, exclusive peer and an assigned interface.
+Select an existing tunnel or choose **Create tunnel** in the toolbar to add a disabled WireGuard peer and instance. Load a Mullvad `.conf` or enter the device private key and the Mullvad server public key manually. The wizard requires HTTPS and Web Crypto with X25519. It derives the instance public key locally before sending the private key directly to OPNsense. If derivation fails, the wizard stops before the first POST. Protect the native configuration and its backups. Verify both entries in **VPN → WireGuard** before enabling them. Rotation requires a dedicated instance with one enabled, exclusive peer and an assigned interface.
 
 | Mode | Selection | Managed fields in the existing peer |
 |---|---|---|
@@ -37,12 +37,23 @@ For private builds and native updates, see [signed package channels](../../distr
 
 ## Safe lab setup
 
-1. Use independent management access, a snapshot, two WireGuard instances and a control client. For CE 26.7 amd64, sign in to [GitHub Actions](https://github.com/Ssakalis/opnsense-plugins/actions/workflows/manual-package.yml) and [download the unsigned package](../../ci/README.md#manual-download) within seven days of a successful run. Check the package contents and SHA-256 against the selected run. Install with `pkg add ./os-mullvad-rotator-0.4.4.pkg` on the test firewall only. See [Build](docs/Build.md) for local builds and upgrades.
+1. Use independent management access, a snapshot, two WireGuard instances and a control client. For CE 26.7 amd64, sign in to [GitHub Actions](https://github.com/Ssakalis/opnsense-plugins/actions/workflows/manual-package.yml) and [download the unsigned package](../../ci/README.md#manual-download) within seven days of a successful run. Check the package contents and SHA-256 against the selected run. Install with `pkg add ./os-mullvad-rotator-0.4.5.pkg` on the test firewall only. See [Build](docs/Build.md) for local builds and upgrades.
 2. Open **VPN → Mullvad Rotator → Profiles**. Use a detected tunnel or select the instance, peer and assigned interface manually. Leave **Multihop** off for one server or select it for two hops. Check Disable Routes, inner Allowed IPs, dedicated gateways per family, entry uplink, all possible WANs, source interfaces, protected alias, applicable IPv6 settings and local destinations. Keep schedule and watchdog disabled during commissioning. Save the draft.
 3. In **Servers and countries**, fetch the catalog. Review the countries for a single server or separate entry and exit lists. Expand **Advanced server filters** to scroll, search or clear long lists. Global exclusions apply in both modes. Empty include lists allow nothing. Scheduled rotation changes the single server or both multihop relays. Germany has no special treatment.
 4. For the manual multi-client lab, set up static leases for A and B in MULLVAD_CLIENTS. Keep C outside. For the optional single-client switch, use a separate host alias with just the intended IP. Preserve local restrictions. On each source network, place specific VPN DNS handling and narrow local exceptions before the tagged nonlocal WG gateway pass, followed immediately by the corresponding unconditional nonlocal block. Use quick inbound rules before broad passes. Block that tag outbound on every direct uplink, source and destination any. Check WG source NAT and test both gateway failure modes. For clients with IPv6, either tunnel it fully or block it externally. An IPv4 list cannot cover temporary IPv6 addresses. Consider a separate VLAN.
 5. Protect firewall-originated probes independently. See the [English operator summary](docs/Health.md#english-operator-summary). Run the routing audit and resolve contradictions. In the isolated lab, test fresh IPv4, DNS, permitted local connections and any available IPv6 paths on A/B and C. Repeat with a silent tunnel, a down gateway after rule recalculation, and restored service. Inspect counters and the paths on both uplinks. Failures may expose your WAN IP. Use harmless data. Document actual evidence separately from manual configuration review for each family in scope.
 6. Run **Check only**, optionally measure servers or entries over WAN, then **Preview**. Only after completing the checks, confirm **Apply rules and switch now**. Public IP changes can disrupt sessions. Compare the configured and loaded peer, recent handshake, increasing counters, external exit and the untouched control tunnel. Test reload, WAN changes and reboot. Enable scheduling and watchdog only after acceptance. A saved draft requires another explicit, verified activation.
+
+## Switch from Europe to worldwide multihop
+
+1. In the active profile, open **Servers and countries**. Under **Entry and exit**, click **Worldwide** and confirm the preset and country count.
+2. Click **Save and review**. If the selection is already saved, click **Review draft** in the toolbar. The Rotator checks routing and shows a preview under **Rotation** without changing the tunnel.
+3. Resolve any findings under **Routing and kill switch**. If manual evidence is missing, verify and record it, then repeat **Review draft**.
+4. Check the proposed server pairs and confirm **Apply and switch now**. A new public IP may interrupt connections.
+
+**No shared selection?** Separate lists open automatically if they differ, either rule uses **All except** or **Exclude both** contains countries. Set both rules to **Only selected** and choose **Worldwide** for each role. Check any exclusions and advanced filters. Choosing **Worldwide** under **Exclude both** would block the entire catalog.
+
+Until activation succeeds, scheduled rotations use the previous filters and **Rotate now** is unavailable in the web interface. To switch back after a test, select **Europe** and repeat the save, review and activation steps.
 
 ## Operation
 

@@ -67,8 +67,8 @@ window.mvCatalog = function (element, context) {
     more.open = !!(draft.prefer_owned || draft.ram_only || draft.excluded_providers?.length ||
         draft.preferred_cities?.length || draft.preferred_hosts?.length);
     element.append(
-        note(t('Counts and exclusions refer to the saved draft. Save to recalculate. An empty positive country list allows nothing. Empty city, provider and host lists allow all. Profile exclusions always win.',
-            'Zahlen und Ausschlüsse beziehen sich auf den gespeicherten Entwurf. Speichern berechnet sie neu. Eine leere Länder-Positivliste erlaubt nichts. Leere Listen für Städte, Betreiber und Hosts erlauben alle. Profilweite Ausschlüsse haben Vorrang.')),
+        el('p',t('A country must be allowed and not excluded. Leave cities, providers and hosts empty for all.',
+            'Sperren haben Vorrang. Für alle Städte, Betreiber und Server die erweiterten Filter leer lassen.')),
         group, more, area
     );
     for (const list of element.querySelectorAll('select[multiple]')) {
@@ -126,25 +126,43 @@ window.mvCatalog = function (element, context) {
             t('Pairs via entry','Paare über Entry')] : [t('Eligible servers','Zulässige Server')];
         grid.replaceChildren(table([t('Country','Land'),...roleLabels,t('Total','Gesamt'),...(changed ? [] : headers)], rows, true));
     }
+    const shared = tools(el('strong'));
+    const presets = [[t('Europe','Europa'),summary.europe],['EU',summary.eu],[t('Worldwide','Weltweit'),world]];
+    const matchesEntry = codes => codes?.length === draft.entry_countries.length &&
+        draft.entry_countries.every(code => codes.includes(code));
+    const separate = el('details');
     function updateCounts() {
         for (const [k,v] of countryControls) v.textContent = draft[k].length;
+        if (!two) return;
+        shared.hidden = roles.some(r => draft[r + '_mode'] !== 'include') ||
+            draft.excluded_countries.length > 0 || !matchesEntry(draft.exit_countries);
+        if (shared.hidden) separate.open = true;
+        else {
+            const count = draft.entry_countries.length;
+            const region = presets.find(([,codes]) => matchesEntry(codes))?.[0];
+            shared.firstChild.textContent = [t('Entry and exit','Entry und Exit'), region,
+                count + t(' countries',' Länder')].filter(Boolean).join(' · ');
+        }
     }
-    function apply(key, values) {
+    function apply(key, values, preset) {
         const codes = [...new Set(values)].sort();
-        const text = roleLabels[keys.indexOf(key)] + ' · ' + (codes.map(country).join(', ') || t('None','Keine'));
+        const text = preset ? t('Entry and exit','Entry und Exit') + ' · ' + preset + ' (' + codes.length + ')' :
+            roleLabels[keys.indexOf(key)] + ' · ' + (codes.map(country).join(', ') || t('None','Keine'));
         if (!window.confirm(t('Replace selection?','Auswahl ersetzen?') + '\n' + text)) return;
-        change(key, codes);
+        for (const target of preset ? ['entry_countries','exit_countries'] : [key]) change(target, codes);
         drawCountries();
         updateCounts();
+    }
+    if (two) {
+        shared.append(...presets.map(([name,codes]) => button(name, () => apply(null,codes,name))));
+        group.addEventListener('change', updateCounts);
     }
     for (const [i,key] of keys.entries()) {
         const count = el('span');
         countryControls.set(key, count);
         const row = tools(
             el('strong', roleLabels[i]), count,
-            button(t('Europe','Europa'), () => apply(key, summary.europe)),
-            button('EU', () => apply(key, summary.eu)),
-            button(t('Worldwide','Weltweit'), () => apply(key, world)),
+            ...presets.map(([name,codes]) => button(name, () => apply(key,codes))),
             button(t('Clear all','Alle abwählen'), () => apply(key, [])),
             button(t('Invert','Auswahl umkehren'), () => apply(key,
                 [...new Set([...world, ...draft[key]])].filter(c => world.includes(c) !== draft[key].includes(c))))
@@ -155,13 +173,19 @@ window.mvCatalog = function (element, context) {
     updateCounts();
     drawCountries();
     area.append(grid);
+    if (two) {
+        separate.append(el('summary',t('Select countries separately or exclude countries',
+            'Länder einzeln auswählen oder ausschließen')), ...area.childNodes);
+        area.append(shared,separate);
+    }
+    area.append(footer());
     const orphans = Object.entries(summary.orphans || {}).filter(([,v]) => v.length);
     if (!changed && orphans.length) area.append(note(t('Currently missing', 'Zurzeit nicht vorhanden') + ' · ' +
         orphans.map(([k,v]) => k + ' = ' + v.join(', ')).join(' / '), 'warning'));
-    if (!changed) area.append(note((two ? t('Eligible pairs', 'Zulässige Paare') : t('Eligible servers','Zulässige Server')) +
+    if (!changed) area.append(note((two ? t('Eligible pairs in saved draft', 'Zulässige Paare im gespeicherten Entwurf') :
+        t('Eligible servers in saved draft','Zulässige Server im gespeicherten Entwurf')) +
         ' · ' + (summary.pairs ?? unknown) + (summary.reason ? ' · ' + eligibility(summary.reason) : ''),
         summary.pairs ? 'info' : 'warning'));
-    area.append(footer());
 
     for (const role of roles) {
         const counts = Object.entries(summary[role + '_conflicts'] || {});

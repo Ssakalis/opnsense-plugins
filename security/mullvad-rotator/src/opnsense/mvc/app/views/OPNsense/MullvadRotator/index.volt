@@ -17,6 +17,7 @@
   #mv .mv-pager { display: flex; align-items: center; gap: .75em; margin-bottom: 1em }
   #mv .mv-message { overflow-wrap: anywhere; white-space: pre-line }
   #mv .mv-changed { font-weight: bold }
+  #mv_catalog summary, #mv_rotation summary, #mv_tunnel_setup summary { display: list-item; cursor: pointer; margin: .5em 0 }
 </style>
 <div id="mv">
     <div id="mv_toolbar" class="mv-tools"></div>

@@ -10,6 +10,12 @@ the firewall configuration before testing it on an isolated appliance.
 Plugin Changelog
 ================
 
+0.4.5
+
+* Offer a shared country selection for matching multihop filters.
+* Review routing and preview a saved draft before applying it.
+* Prevent manual rotation with old filters in the web interface.
+
 0.4.4
 
 * Fit the dashboard widget to its content even with a saved layout.

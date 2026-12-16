@@ -51,7 +51,7 @@ async function page(lang = 'en-US', fresh = false, draft = false, variant = 'mul
     const form = '<form id="mv_profile_form"><table>' + rows + '</table></form>';
     const rendered = process.env.MV_PAGE_FIXTURE ? fs.readFileSync(process.env.MV_PAGE_FIXTURE, 'utf8') :
         volt.replace(/\{\{ partial\(.*\}\}/, form);
-    const theme = '<style>select[multiple] { overflow-y: hidden }</style>';
+    const theme = '<style>select[multiple] { overflow-y: hidden } summary { display: block }</style>';
     const html = '<html lang="' + lang + '"><head>' + theme + '</head><body>' + rendered + '</body></html>';
     const url = variant === 'notification' ? 'https://test.invalid/ui/mullvadrotator/index?profile=' +
         profile.id + '&section=notifications' : 'https://test.invalid/';
@@ -131,7 +131,7 @@ async function page(lang = 'en-US', fresh = false, draft = false, variant = 'mul
     const submit = (id, value) => {
         const input = get(id);
         input.value = value;
-        input.dispatchEvent(new w.Event('change'));
+        input.dispatchEvent(new w.Event('change',{bubbles:true}));
     };
     assert.equal(get('msg').textContent,'');
     return {get,d,button,requests,submit,w, error:e => {saveError=e;}};
@@ -250,6 +250,146 @@ test('Country selections persist across search and pages, typed JSON, no activat
     w.close();
 });
 
+test('Worldwide saves both roles, checks the saved revision and waits for explicit activation',async t => {
+    const european = {...profile,entry_countries:['DE','FR','CH'],exit_countries:['DE','FR','CH']};
+    const row = {id:profile.id,rev:'v1',draft:european,active:european,state:{pending:false}};
+    const {get,button,w,requests} = await page('de',false,false,'multi',{profiles:[row]});
+    t.after(() => w.close());
+    const ajax = w.$.ajax;
+    w.$.ajax = async req => {
+        const reply = await ajax(req);
+        if (req.url.endsWith('/settings/save')) {
+            const {rev,...saved} = JSON.parse(req.data).profile;
+            assert.equal(rev,'v1');
+            Object.assign(row,{rev:'v2',draft:saved,state:{pending:true}});
+        }
+        if (req.url.endsWith('/status/audit')) row.state.audit = {verified:true,errors:false,probe_safe:true};
+        if (req.url.endsWith('/status/preview')) row.state.preview = {rev:row.rev,ranked:[{entry:'a',exit:'b'}]};
+        return reply;
+    };
+    const posts = () => requests.filter(r=>r.method === 'POST');
+    get('link_catalog').click();
+    assert.ok(!button('Weltweit').closest('[hidden],details'));
+    w.confirm = () => false;
+    button('Weltweit').click();
+    await tick();
+    assert.equal(get('dirty').textContent,'');
+    w.confirm = () => true;
+    button('Weltweit').click();
+    assert.equal(button('Speichern und prüfen').disabled,false);
+    const save = button('Speichern und prüfen');
+    save.click();
+    save.click();
+    await tick();
+    assert.deepEqual(posts().map(r=>r.endpoint),['settings/save','status/audit','status/preview']);
+    assert.deepEqual(posts().slice(1).map(r=>r.body.rev),['v2','v2']);
+    assert.deepEqual(row.draft.entry_countries,['DE','FR']);
+    assert.deepEqual(row.draft.exit_countries,['DE','FR']);
+    assert.equal(get('rotation').hidden,false);
+    assert.match(get('dirty').textContent,/gespeichert/);
+    assert.ok(get('review').hidden);
+    assert.ok(!button('Jetzt rotieren'));
+    assert.ok(button('Entwurf speichern').disabled);
+    button('Entwurf speichern').click();
+    assert.equal(posts().length,3);
+    const apply = button('Übernehmen und wechseln');
+    assert.equal(apply.disabled,false);
+    w.confirm = () => false;
+    apply.click();
+    await tick();
+    assert.equal(posts().length,3);
+    w.confirm = () => true;
+    apply.click();
+    await tick();
+    assert.equal(posts().length,4);
+    assert.equal(posts().at(-1).endpoint,'settings/activate');
+    assert.equal(posts().at(-1).body.rev,'v2');
+});
+
+test('Reopened pending filters offer review and explain missing routing evidence',async t => {
+    const row = {id:profile.id,rev:'v1',draft:profile,active:{...profile,entry_countries:['FR']},
+        state:{pending:true,preview:{ranked:[{entry:'a',exit:'b'}]}}};
+    const {get,button,w,requests} = await page('en',false,false,'multi',{profiles:[row]});
+    t.after(() => w.close());
+    assert.equal(button('Save draft').disabled,true);
+    assert.ok(!button('Rotate now'));
+    row.state.audit = {verified:false,errors:false,probe_safe:true};
+    button('Review draft').click();
+    await tick();
+    assert.equal(get('rotation').hidden,false);
+    assert.match(get('rotation').textContent,/manual review/i);
+    assert.ok(button('Apply and switch now').disabled);
+    assert.ok(!get('review').hidden);
+    assert.deepEqual(requests.filter(r=>r.method==='POST').map(r=>r.endpoint),['status/audit','status/preview']);
+});
+
+test('Review cannot bypass an unsafe probe, stale preview or concurrent change',async t => {
+    for (const reason of ['probe','stale','concurrent']) {
+        const row = {id:profile.id,rev:'v1',draft:profile,active:{...profile,entry_countries:['FR']},
+            state:{pending:true,audit:{verified:true,probe_safe:reason !== 'probe'},
+                preview:{rev:reason === 'stale' ? 'v0' : 'v1',ranked:[{entry:'a',exit:'b'}]}}};
+        const {get,button,w,requests} = await page('en',false,false,'multi',{profiles:[row]});
+        t.after(() => w.close());
+        if (reason === 'concurrent') row.rev = 'v2';
+        button('Review draft').click();
+        await tick();
+        assert.ok(button('Apply and switch now').disabled,reason);
+        assert.ok(!requests.some(r=>r.endpoint === 'settings/activate'));
+        if (reason === 'probe') assert.match(get('rotation').textContent,/Missing probe path/);
+        if (reason === 'concurrent') assert.match(get('msg').textContent,/changed/i);
+    }
+});
+
+for (const failure of ['audit','preview']) {
+    test('Failed ' + failure + ' cannot offer a switch based on an earlier review',async t => {
+        const row = {id:profile.id,rev:'v1',draft:profile,active:{...profile,entry_countries:['FR']},
+            state:{pending:true,audit:{verified:true,probe_safe:true},preview:{rev:'v1',ranked:[{entry:'a',exit:'b'}]}}};
+        const {get,button,w,requests} = await page('en',false,false,'multi',{profiles:[row]});
+        t.after(() => w.close());
+        const ajax = w.$.ajax;
+        w.$.ajax = async req => {
+            const response = await ajax(req);
+            return req.url.endsWith('/status/' + failure) ? {ok:false,error:'busy'} : response;
+        };
+        assert.equal(get('apply').disabled,false);
+        button('Review draft').click();
+        await tick();
+        assert.match(get('msg').textContent,/Job already running/);
+        assert.equal(get('review').hidden,false);
+        assert.equal(get('apply').disabled,true);
+        assert.doesNotMatch(get('rotation').textContent,/Checks passed/);
+        assert.deepEqual(requests.filter(r=>r.method==='POST').map(r=>r.endpoint),
+            failure === 'audit' ? ['status/audit'] : ['status/audit','status/preview']);
+    });
+}
+
+test('Country exceptions keep individual controls visible and unchanged filters keep the review', async t => {
+    const saved = {...profile,entry_countries:['DE','FR'],exit_countries:['DE','FR']};
+    const row = {id:profile.id,rev:'v1',draft:saved,active:profile,state:{pending:true}};
+    const {get,button,submit,w,requests} = await page('en',false,false,'multi',{profiles:[row]});
+    t.after(() => w.close());
+    get('link_catalog').click();
+    const shared = button('Worldwide').parentElement;
+    const individual = get('catalog').querySelector('.mv-grid').closest('details');
+    assert.ok(!shared.hidden && !individual.open);
+    assert.equal(w.getComputedStyle(individual.querySelector('summary')).display,'list-item');
+    button('Worldwide').click();
+    await tick();
+    assert.ok(button('Save and review').disabled);
+    assert.ok(!get('review').hidden);
+    submit('exit_mode','exclude');
+    assert.ok(shared.hidden && individual.open);
+    assert.ok(get('review').hidden);
+    submit('exit_mode','include');
+    assert.ok(!shared.hidden);
+    const block = individual.querySelector('[aria-label="Exclude both · DE · Germany"]');
+    block.click();
+    assert.ok(shared.hidden && individual.open);
+    block.click();
+    assert.ok(button('Save and review').disabled && !get('review').hidden);
+    assert.ok(requests.every(r=>r.method === 'GET'));
+});
+
 test('Preview double-click produces only one read-only job',async () => {
     const {get,button,requests,w} = await page();
     get('link_rotation').click();
@@ -270,6 +410,7 @@ test('Validation errors shown at field. No POST on cancelled rotation.',async ()
     await tick();
     assert.ok(!requests.some(r=>r.method === 'POST'));
     error({ok:false,error:'invalid',fields:{gateway4:'required'}});
+    get('schedule').click();
     button('Save draft').click();
     await tick();
     assert.equal(get('gateway4').getAttribute('aria-invalid'),'true');
@@ -379,14 +520,16 @@ test('IPv4-only review excludes IPv6 rules and probes, retains the guard and req
 test('Preset requires confirmation and copy preserves the chosen countries',async () => {
     const {get,requests,button,w} = await page();
     get('link_catalog').click();
+    assert.ok(button('Europe').closest('[hidden]'));
+    const entryEurope = [...get('catalog').querySelectorAll('details[open] button')].find(b => b.textContent === 'Europe');
     let preview;
     w.confirm = note => {preview=note;return false;};
-    button('Europe').click();
+    entryEurope.click();
     await tick();
     assert.match(preview,/CH · Switzerland/);
     assert.equal(get('dirty').textContent,'');
     w.confirm = () => true;
-    button('Europe').click();
+    entryEurope.click();
     button('Copy entry selection').click();
     button('Save draft').click();
     await tick();
@@ -431,7 +574,7 @@ test('New profiles default to one relay on UDP 51820, legacy profiles keep multi
 test('Single-hop catalogue, selection, preview and manual job use one relay',async () => {
     const {get,button,w,requests} = await page('en-US',false,false,'single');
     assert.equal(get('multihop').checked,false);
-    assert.match(get('catalog').textContent,/Eligible servers · 27/);
+    assert.match(get('catalog').textContent,/Eligible servers in saved draft · 27/);
     assert.doesNotMatch(get('catalog').textContent,/Exit|Copy entry selection|Eligible pairs/);
     assert.ok(get('entry_mode'));
     assert.equal(get('exit_mode'),null);
@@ -486,7 +629,7 @@ test('Advanced filters start collapsed and reopen for the role with saved choice
     assert.equal(panel('entry').open,false);
     assert.equal(panel('exit').open,false);
     assert.equal(get('entry_mode').closest('details'),null);
-    assert.equal(get('catalog').querySelector('.mv-grid').closest('details'),null);
+    assert.equal(get('catalog').querySelector('.mv-grid').closest('details').open,true);
     panel('exit').open = true;
     submit('exit_hosts','test-wg-005');
     get('multihop').click();
@@ -545,15 +688,36 @@ function detectedTunnel() {
     return {inventory,defaults,profiles:[]};
 }
 
+test('Create tunnel opens an empty native form and respects unsaved profile changes',async t => {
+    const {get,button,requests,w} = await page('de',false,false,'multi',{defaults:detectedTunnel().defaults});
+    t.after(() => w.close());
+    get('schedule').click();
+    w.confirm = () => false;
+    button('Tunnel anlegen').click();
+    await tick();
+    assert.equal(get('tunnel_setup'),null);
+    assert.equal(get('schedule').checked,false);
+    w.confirm = () => true;
+    button('Tunnel anlegen').click();
+    await tick();
+    const setup = get('tunnel_setup');
+    assert.ok(setup.open && !get('profiles').hidden);
+    assert.equal(setup.querySelectorAll('input[type=password]').length,2);
+    assert.ok([...setup.querySelectorAll('input[type=password]')].every(e=>e.value === ''));
+    assert.equal(setup.querySelector('input[type=file]').accept,'.conf');
+    assert.equal(get('server').value,'');
+    assert.ok(requests.every(r=>r.method === 'GET'));
+});
+
 test('Native creation selects the disabled pair locally without touching an existing tunnel',async t => {
     const fixture = detectedTunnel();
-    const {get,requests,w} = await page('en-US',false,false,'multi',fixture);
+    const {get,requests,w,button} = await page('en-US',false,false,'multi',fixture);
     t.after(() => w.close());
     Object.defineProperty(w,'crypto',{value:require('node:crypto').webcrypto});
     const inventory = fixture.inventory, existing = structuredClone(inventory.servers[0]);
-    get('link_profiles').click();
+    button('Create tunnel').click();
     const panel = get('tunnel_setup');
-    panel.open = true;
+    assert.ok(panel.open);
     const fill = (name,value) => {
         [...panel.querySelectorAll('input')].find(input=>input.labels[0].textContent===name).value = value;
     };
@@ -778,6 +942,7 @@ test('Validation reveals collapsed advanced filters and focuses the invalid list
     const hosts = get('entry_hosts');
     assert.equal(hosts.closest('details').open,false);
     error({ok:false,error:'invalid',fields:{entry_hosts:'required'}});
+    get('schedule').click();
     button('Save draft').click();
     await tick();
     assert.equal(get('catalog').hidden,false);

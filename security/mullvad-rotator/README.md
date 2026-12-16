@@ -2,7 +2,7 @@
 
 [English](README.en.md) · [Schnellstart für ein Gerät](docs/Schnellstart.md) · [Einrichtung](docs/GUI.md) · [Testbericht](docs/Tests.md) · [Paket bauen](docs/Build.md)
 
-Unabhängiges Community-Plugin für OPNsense CE 26.7. Keine offizielle Zugehörigkeit zu OPNsense oder Mullvad. BSD-2-Clause. **Version 0.4.4 ist ein Entwicklungsstand für ein isoliertes Labor.** Paketbau, Installation, WireGuard-Wechsel und Ausfallverhalten dieser Version müssen noch im Labor geprüft werden.
+Unabhängiges Community-Plugin für OPNsense CE 26.7. Keine offizielle Zugehörigkeit zu OPNsense oder Mullvad. BSD-2-Clause. **Version 0.4.5 ist ein Entwicklungsstand für ein isoliertes Labor.** Paketbau, Installation, WireGuard-Wechsel und Ausfallverhalten dieser Version müssen noch im Labor geprüft werden.
 
 Für die Rotation einen bestehenden Mullvad-Tunnel auswählen oder im Rotator [einen neuen Tunnel anlegen](docs/GUI.md). OPNsense speichert neue Instanzen und Peers zunächst deaktiviert unter **VPN → WireGuard**. Für den Betrieb sind eine eigene WireGuard-Instanz, ein aktiver exklusiver Peer und ein zugewiesenes Interface erforderlich. Ein neuer Entwurf bleibt inaktiv.
 
@@ -14,6 +14,8 @@ Für die Rotation einen bestehenden Mullvad-Tunnel auswählen oder im Rotator [e
 Der Multihop-Port kann den Exit erkennen lassen. Ein Profil wechselt bei einem Fehler nicht selbstständig den Modus. Beim Update von 0.1.0 bleiben bestehende Entwürfe und aktive Regeln ohne Modusangabe auf Multihop. Eine Änderung unter **Profile → Multihop** wird erst nach Vorschau und erfolgreicher Aktivierung wirksam.
 
 **Das Speichern eines Entwurfs ändert keine Client-Routen.** Freigaben, NAT, Aliase, DNS, Gateways und Systemrouten bleiben in OPNsense. Die [Ersteinrichtung](docs/GUI.md) kann einen erkannten Tunnel samt Modus und Ländern übernehmen. Neue Entwürfe in der Weboberfläche starten ohne Zeitplan. Bestehende Profile behalten ihre Einstellungen.
+
+Für den [Wechsel von Europa auf weltweite Server](docs/GUI.md#von-europa-auf-weltweite-server-umstellen) unter **Server und Länder** die Auswahl ändern und **Speichern und prüfen** wählen. Bei bereits gespeichertem Entwurf oben **Entwurf prüfen** wählen.
 
 **Fehlt ein IPv4-Gateway?** Der Assistent schlägt beim Anlegen eine Adresse vor. Nach der Interface-Zuweisung kann der Rotator das [System-Gateway anlegen](docs/Gateway.md). Vorhandene Gateways bleiben bestehen.
 
@@ -50,13 +52,13 @@ Ohne Auswahl erzeugen die Neuerungen keinen externen Versand und ändern keine F
 ```sh
 opnsense-version -a
 uname -m
-sha256 -q /tmp/os-mullvad-rotator-0.4.4.pkg
+sha256 -q /tmp/os-mullvad-rotator-0.4.5.pkg
 ```
 
 Nur fortfahren, wenn OPNsense CE `26.7` und `amd64` angezeigt werden, die Herkunft vertrauenswürdig ist und die Prüfsumme exakt mit **SHA-256** im gewählten Lauf übereinstimmt. Jeder neue Build kann eine andere Prüfsumme haben.
 
 ```sh
-pkg add /tmp/os-mullvad-rotator-0.4.4.pkg
+pkg add /tmp/os-mullvad-rotator-0.4.5.pkg
 pkg info os-mullvad-rotator
 ```
 
