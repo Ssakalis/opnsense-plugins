@@ -1,6 +1,6 @@
 # Optionale Mullvad-Hilfen
 
-Unter **VPN → Mullvad Rotator → Profile** gibt es zwei aufklappbare Hilfen. Beide bleiben bei jedem Aufruf geschlossen. Das Plugin funktioniert ohne Datei und ohne DNS-Filter. Keine der Hilfen führt einen Netzwerktest aus.
+Unter **VPN → Mullvad Rotator → Profile** stehen der lokale Abgleich und der DNS-Rechner zur Verfügung. Beide arbeiten ausschließlich im Browser. Die getrennte Funktion [Neuen WireGuard-Tunnel anlegen](GUI.md) speichert nach Bestätigung auch den privaten Schlüssel in der nativen WireGuard-Konfiguration.
 
 ## Eine WireGuard-Datei einem vorhandenen Tunnel zuordnen
 

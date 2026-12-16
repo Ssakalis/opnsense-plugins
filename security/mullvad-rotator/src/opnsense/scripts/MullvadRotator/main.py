@@ -24,7 +24,7 @@ from engine import Engine, fields, notify
 from probes import Probes
 from storage import Deadline, Store, native, identifier, error_code, require, REV
 
-PUBLIC = {'activate', 'pause', 'resume', 'remove', 'release', 'baseline', 'clear', 'record', 'notifytest',
+PUBLIC = {'activate', 'pause', 'resume', 'remove', 'release', 'baseline', 'clear', 'record', 'notifytest', 'guard',
           'rotate', 'manual', 'restore', 'check', 'measure', 'refresh', 'audit', 'preview'}
 TIMEOUT = 540
 
@@ -48,9 +48,9 @@ def public_inventory(inv, relays=()):
     for raw, client in zip(inv['clients'], result['clients']):
         try:
             entry, exit_host = selection.identify(relays, raw)
-            address = str(ipaddress.ip_address(raw['serveraddress']))
+            address = ipaddress.ip_address(raw['serveraddress'])
             signature = f"{address}|{int(raw['serverport'])}|{raw['pubkey']}"
-            client['mullvad'] = dict(entry=entry, exit=exit_host,
+            client['mullvad'] = dict(entry=entry, exit=exit_host, outer=address.version,
                                      digest=hashlib.sha256(signature.encode('ascii')).hexdigest())
         except (ValueError, KeyError, TypeError):
             continue
@@ -110,6 +110,8 @@ class Service:
                 p = eng.p
                 status = pick(eng.state, 'last_run last_success error critical released blocked')
                 row['state'] = status
+                if row.get('guard'):
+                    status['guard_loaded'] = routing.guard_loaded(row['id'], row['guard'], inv)
                 status['notifications'] = notifications.status(eng)
                 status['notifications_only'] = profiles.notifications_only(row)
                 status.update(pick(eng.live, 'last_check confirmed_exit watchdog preview audit'))
@@ -183,7 +185,8 @@ class Service:
             info = self.job(identifier(args.get('job')))
             return dict(ok=True, **pick(info, 'status progress result error'))
         require(action in PUBLIC, 'invalid_action')
-        allowed = {'id', 'rev'} | {'manual': {'entry', 'exit'}, 'record': {'record'}}.get(action, set())
+        allowed = {'id', 'rev'} | {'manual': {'entry', 'exit'}, 'record': {'record'},
+                                   'guard': {'enabled', 'plan'}}.get(action, set())
         require(set(args) <= allowed, 'invalid_request')
         if action != 'refresh':
             require(self.row(args.get('id'))['rev'] == args.get('rev'), 'revision_changed')
@@ -250,7 +253,7 @@ class Service:
             # Only a completed operation can trigger delivery. No global
             # config or publication lock is held and delivery cannot roll back
             # a verified peer or turn its job into a failure.
-            if action not in ('preview', 'measure', 'record', 'audit'):
+            if action not in ('preview', 'measure', 'record', 'audit', 'guard'):
                 try:
                     notifications.dispatch(eng, 'notifyapply' if alerts_only else action, error=failure)
                 except Exception:

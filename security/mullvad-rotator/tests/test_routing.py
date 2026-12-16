@@ -74,6 +74,49 @@ class StaticChecks(unittest.TestCase):
     def check(self):
         return routing.audit(self.p, self.inv, self.pf)
 
+    def test_guard_pins_only_single_static_hosts_and_all_direct_uplinks(self):
+        self.inv.update(supported=True, enabled=True)
+        self.lines = ['pass in quick on igb1 inet from 192.0.2.10 to any']
+        self.tables['MULLVAD_CLIENTS'] = '192.0.2.10\n'
+        self.tables['CLIENTS6'] = '2001:db8:2::10\n'
+        for alias in self.inv['aliases']:
+            alias['hosts'] = self.tables[alias['name']].splitlines()
+        plan = dict(sources=['192.0.2.10', '2001:db8:2::10'], lan='lan', uplinks=['wan', 'wan2'])
+        self.assertEqual(self.check()['guard_plan'], plan)
+        self.p['alias6'] = ''
+        plan['sources'].pop()
+        self.assertEqual(self.check()['guard_plan'], plan)
+        self.assertTrue(self.check()['errors'])  # No automatic approval for rotation.
+        for change in (dict(ha=True), dict(issues=['interface_missing']), dict(supported=False)):
+            self.assertIsNone(routing.audit(self.p, self.inv | change, self.pf)['guard_plan'])
+        self.lines.append('match in on igb1 inet all tag OTHER')
+        self.assertIsNone(self.check()['guard_plan'])
+        self.lines.pop()
+        for host in ['192.0.2.11', 'example.invalid', '192.0.2.0/24', '192.0.2.10\n192.0.2.11']:
+            self.inv['aliases'][0]['hosts'] = host.splitlines()
+            self.assertIsNone(self.check()['guard_plan'])
+        self.tables['MULLVAD_CLIENTS'] = host
+        self.assertIsNone(self.check()['guard_plan'])
+
+    def test_guard_requires_loaded_match_and_every_wan_block_even_without_gateway(self):
+        plan = dict(sources=['192.0.2.10'], lan='lan', uplinks=['wan', 'wan2'])
+        mark = f'match in on igb1 inet from 192.0.2.10 to any tag {TAG}'
+        self.lines = [mark, WAN, WAN2, 'pass in quick on igb1 inet all']
+        self.assertTrue(routing.guard_loaded(LABEL, plan, self.inv, self.pf))
+        self.lines.insert(0, 'pass in quick on igb1 inet from 203.0.113.1 to any')
+        self.assertTrue(routing.guard_loaded(LABEL, plan, self.inv, self.pf))
+        self.assertFalse(routing.guard_loaded(LABEL, None, self.inv, self.pf))
+        for change in [[WAN, WAN2], [mark, WAN], [mark.replace('.10 ', '.11 '), WAN, WAN2],
+                       ['pass in quick on igb1 inet all', mark, WAN, WAN2],
+                       ['pass in quick on igb1 inet proto tcp from 192.0.2.10 to any', mark, WAN, WAN2],
+                       [mark, WAN, 'pass out quick on igb2 inet all', WAN2],
+                       [mark, WAN, WAN2, 'pass in quick on igb1 inet all tag OTHER'],
+                       [mark, WAN, WAN2.replace('quick', '')]]:
+            self.lines = change
+            self.assertFalse(routing.guard_loaded(LABEL, plan, self.inv, self.pf))
+        self.lines = [PASS, BLOCK, WAN, WAN2]
+        self.assertTrue(routing.guard_loaded(LABEL, None, self.inv, self.pf))
+
     def test_clients_ab_c_scope_nat_mvc_legacy_counters(self):
         a = self.check()
         self.assertFalse(a['errors'])

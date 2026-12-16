@@ -1,13 +1,20 @@
 Select and rotate Mullvad relays for an existing WireGuard peer. New
 profiles use a single relay by default. Optional multihop uses separate
 entry and exit relays. Scheduled checks run through configd only after
-profile activation.
+profile activation. A separate, opt-in kill switch blocks direct WAN
+egress for one client's fixed addresses. Test it on the client before use.
 
 This is an independent development build for OPNsense 26.7. Back up
 the firewall configuration before testing it on an isolated appliance.
 
 Plugin Changelog
 ================
+
+0.4.0
+
+* Add opt-in per-client WAN blocks independent of rotation.
+* Detect dedicated tunnels and prefill new drafts with scheduling off.
+* Restore scrolling, add list search and simplify server filters.
 
 0.3.0
 

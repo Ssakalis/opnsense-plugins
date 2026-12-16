@@ -39,12 +39,15 @@ window.mvCatalog = function (element, context) {
     const cities = choices('city_code').map(c => [c,c + ' · ' + cityNames.get(c)]);
     for (const role of roles) {
         const panel = el('div');
-        panel.append(el('h4', label(role)),
-            field(role + '_mode', t('Country rule', 'Länderregel'), mode),
+        const advanced = el('details');
+        advanced.open = draft[role + '_owned'] !== 'any' ||
+            ['cities','providers','hosts'].some(key => draft[role + '_' + key].length);
+        advanced.append(el('summary',t('Advanced server filters','Erweiterte Serverfilter')),
             field(role + '_owned', t('Ownership', 'Eigentum'), owned),
             field(role + '_cities', t('Cities', 'Städte'), cities, true),
             field(role + '_providers', t('Providers', 'Betreiber'), choices('provider'), true),
             field(role + '_hosts', t('Specific hosts', 'Einzelserver'), choices('hostname'), true));
+        panel.append(el('h4', label(role)), field(role + '_mode', t('Country rule', 'Länderregel'), mode), advanced);
         group.append(panel);
     }
     const more = el('details');
@@ -68,6 +71,34 @@ window.mvCatalog = function (element, context) {
             'Zahlen und Ausschlüsse beziehen sich auf den gespeicherten Entwurf. Speichern berechnet sie neu. Eine leere Länder-Positivliste erlaubt nichts. Leere Listen für Städte, Betreiber und Hosts erlauben alle. Profilweite Ausschlüsse haben Vorrang.')),
         group, more, area
     );
+    for (const list of element.querySelectorAll('select[multiple]')) {
+        const items = [...list.options];
+        const find = el('input',null,'form-control');
+        find.type = 'search';
+        find.placeholder = t('Search list','Liste durchsuchen');
+        find.setAttribute('aria-label',find.placeholder + ' · ' + list.labels[0].textContent);
+        find.hidden = items.length <= 8;
+        let retained = [];
+        find.oninput = () => {
+            const query = find.value.trim().toLowerCase();
+            for (const item of items) item.hidden = !item.textContent.toLowerCase().includes(query);
+            retained = items.filter(item => item.hidden && item.selected);
+        };
+        const clear = button(t('Clear selection','Auswahl leeren'), () => {
+            find.value = '';
+            find.oninput();
+            list.selectedIndex = -1;
+            list.dispatchEvent(new Event('change'));
+        });
+        clear.hidden = list.selectedIndex < 0;
+        // A native click can deselect hidden options. Restore them before the draft reads the list.
+        list.addEventListener('change', () => {
+            for (const item of retained) item.selected = true;
+            clear.hidden = list.selectedIndex < 0;
+        },true);
+        list.before(find);
+        list.after(clear);
+    }
     const keys = [...roles.map(role => role + '_countries'),'excluded_countries'];
     const roleLabels = two ? ['Entry', 'Exit', t('Exclude both', 'Beide sperren')] : ['Server', t('Exclude profile-wide', 'Profilweit sperren')];
     const countryControls = new Map();

@@ -40,6 +40,7 @@
                 </revision>
                 <draft type="Base64Field"><Required>Y</Required></draft>
                 <active type="Base64Field"/>
+                <guard type="Base64Field"/>
             </profile>
         </profiles>
     </items>

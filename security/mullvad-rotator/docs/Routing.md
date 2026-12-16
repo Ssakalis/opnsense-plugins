@@ -4,6 +4,36 @@
 
 Die Regeln für A, B und C gelten ab Version 0.2.0 gleichermaßen für Single-Hop und Multihop. Beide Betriebsarten verwenden dasselbe zugewiesene WireGuard-Interface. Den WAN-Pfad im Single-Hop-Modus zur Eingangs-IP des einzigen Relays auf UDP 51820 prüfen. Bei Multihop führt der äußere Pfad zur Entry-IP auf dem Multihop-Port des Exits. Nach einem Moduswechsel die Client- und Ausfalltests wiederholen. Die externe Prüfung muss den jeweils erwarteten Exit zeigen.
 
+## Optionale WAN-Sperre für ein einzelnes Gerät
+
+Im gespeicherten Profil unter **Routing und Kill Switch → Kill Switch prüfen** die Vorschau
+aufrufen. Voraussetzung sind ein Quell-LAN, ein Host-Alias mit einer festen IPv4-Adresse und
+alle direkten Uplinks. Eine feste IPv6-Adresse kann zusätzlich im selben Host-Alias oder
+im eigenen IPv6-Quellalias stehen. Statische Adressen und geladene Alias-Tabellen müssen
+übereinstimmen. Bei mehreren Geräten, Netzen, dynamischen Quellen oder konkurrierenden
+Paketmarkierungen die native Einrichtung unten verwenden.
+
+1. Zuordnung zum Gerät, LAN und alle möglichen Internetwege kontrollieren. Änderungen
+   anderer Administratoren vor dem Filter-Neuladen abschließen. Einen unabhängigen
+   Administrationszugang und ein aktuelles Konfigurationsbackup bereithalten.
+2. **Kill Switch einschalten** nur für den angezeigten Bereich bestätigen. Das Plugin speichert
+   die konkreten IP-Adressen und Interfaces im Profil und lädt den Filter neu. Der OPNsense-Hook
+   markiert eingehende Pakete dieser Adressen am LAN mit einer `match`-Regel. Auf jedem
+   gewählten Uplink verwirft `block out quick` die markierten Pakete auch nach Source NAT.
+   Die Markierung hängt von keiner Gateway-Zuordnung ab. Bestehende Regeln, Routing und
+   Verbindungszustände bleiben erhalten. Es entsteht keine zusätzliche Freigabe.
+3. **Regeln geladen** bestätigt den Eintrag im aktiven Regelsatz. Neue Verbindungen vom
+   Client testen. Bestehende States, andere IP-Adressen, nicht aufgeführte Uplinks,
+   überschriebene Markierungen und DNS über die Firewall gesondert prüfen. Ohne feste
+   IPv6-Adresse gilt die Sperre nur für IPv4. Auch bei eingeschalteter Sperre prüft die
+   Rotationsfreigabe weiterhin das vollständige native Regelwerk beider IP-Familien.
+4. Bei einem Ladefehler den angezeigten Zustand und die Firewall prüfen. **Regeln erneut laden**
+   verwendet denselben gespeicherten Bereich. Die Sperre bleibt bei Pause aktiv und folgt
+   späteren Aliasänderungen nicht. Vor Änderungen am Schutzbereich oder Entfernen des Plugins
+   das Gerät unabhängig absichern und **Kill Switch ausschalten** ausdrücklich bestätigen.
+   Eine Deinstallation entfernt den Regelgenerator. Ein späteres Neuladen erzeugt dann
+   keine Sperre mehr.
+
 ## 1. Quellen und Ausnahmen
 
 | Gerät | IPv4 | Kontrollierte IPv6-Adresse im Beispiel | Soll |

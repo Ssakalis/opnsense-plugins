@@ -118,6 +118,104 @@ def _contains(token, ip):
         return True  # unresolved may match, fail closed for earlier quick rules
 
 
+def _retags(rules, tag, sources):
+    """PF keeps only the last tag. A different mark can defeat a WAN block."""
+    for r in rules:
+        if r.value('tag') not in ('', tag) and (r.kind != 'match' or any(
+                _contains(r.src, ipaddress.ip_address(s)) for s in sources)):
+            return True
+    return False
+
+
+def _guard_plan(p, inv, tables, snapshot, tag):
+    """Pin only an unambiguous static client, never a subnet or a changing alias."""
+    enabled, rules, nat, nat_ok = snapshot
+    lans, uplinks = p['source_interfaces'], p['uplinks']
+    if not (enabled and rules and nat_ok and inv.get('supported') and inv.get('enabled')
+            and not inv.get('ha') and not inv.get('issues') and len(lans) == 1 and p['wan'] in uplinks):
+        return None
+    interfaces = _index(inv['interfaces'], 'id')
+    devices = set()
+    for key in [*lans, *uplinks, p['interface']]:
+        iface = interfaces.get(key, {})
+        dev = iface.get('device')
+        if not (re.fullmatch('[A-Za-z][A-Za-z0-9_]{0,31}', key) and iface.get('enabled') and dev
+                and dev != 'lo0' and dev not in devices):
+            return None
+        devices.add(dev)
+    if any(g['enabled'] and g['default'] and g['interface'] not in uplinks for g in inv['gateways']):
+        return None
+    aliases = _index(inv['aliases'], 'name')
+    sources = {}
+    try:
+        for name in {p['source_alias'], p['alias6']} - {''}:
+            row = aliases.get(name, {})
+            if not (row.get('enabled') and row.get('type') == 'host' and row.get('hosts')):
+                return None
+            hosts = [ipaddress.ip_address(s) for s in row['hosts']]
+            if sorted((ipaddress.ip_network(h) for h in hosts), key=lambda n: (n.version, n)) != tables[name]:
+                return None
+            for ip in hosts:
+                if (ip.version in sources or ip.is_unspecified or ip.is_multicast or ip.is_loopback
+                        or '%' in str(ip) or (ip.version == 4 and name != p['source_alias'])
+                        or (ip.version == 6 and name != (p['alias6'] or p['source_alias']))):
+                    return None
+                sources[ip.version] = str(ip)
+    except ValueError:
+        return None
+    if 4 not in sources or (p['alias6'] and 6 not in sources):
+        return None
+    if any(tag in r.words for r in rules + nat) or _retags(rules + nat, tag, sources.values()):
+        return None
+    return dict(sources=[sources[f] for f in sorted(sources)], lan=lans[0], uplinks=uplinks)
+
+
+def guard_loaded(profile_id, plan, inv, pf=_pf):
+    """Confirm hook output in the running ruleset, independently of gateway health."""
+    enabled, rules, nat, nat_ok = _snapshot(pf)
+    if not enabled or not rules:
+        return False
+    tag = 'MV_NO_WAN_' + profile_id.replace('-', '')[:12].upper()
+    if not plan:
+        # A manual Pass and its WAN block can legitimately retain the same tag.
+        return not any(r.kind == 'match' and r.value('tag') == tag for r in rules)
+    if not nat_ok or _retags(rules + nat, tag, plan['sources']):
+        return False
+    interfaces = _index(inv['interfaces'], 'id')
+    lan = interfaces.get(plan['lan'], {}).get('device')
+
+    def first_guard(direction, device, family, source):
+        for rule in rules:
+            if rule.family not in (0, family) or rule.device not in ('', device):
+                continue
+            if ('out' if direction == 'in' else 'in') in rule.words:
+                continue
+            if rule.kind == 'pass' and 'quick' in rule.words:
+                # Even a protocol-specific pass can bypass the mark. On egress
+                # the source may already have been translated.
+                if direction == 'out' or _contains(rule.src, ipaddress.ip_address(source)):
+                    return False
+            if not (rule.broad and rule.covers(direction, device, family) and rule.dst == 'any'):
+                continue
+            if direction == 'in':
+                if rule.kind == 'match' and rule.src == source and rule.value('tag') == tag:
+                    return True
+            elif (rule.kind == 'block' and rule.src == 'any' and 'quick' in rule.words
+                  and rule.value('tagged') == tag):
+                return True
+        return False
+
+    for source in plan['sources']:
+        family = ipaddress.ip_address(source).version
+        if not lan or not first_guard('in', lan, family, source):
+            return False
+        for name in plan['uplinks']:
+            dev = interfaces.get(name, {}).get('device')
+            if not dev or not first_guard('out', dev, family, source):
+                return False
+    return True
+
+
 def _probe_path(p, inv, source, snapshot):
     """Return whether source is protected and whether it is also policy routed."""
     enabled, rules, nat, nat_ok = snapshot
@@ -380,6 +478,7 @@ def audit(profile, inventory, pf=_pf):
     signature.append([(r.id, r.text) for r in rules + nat])
     fingerprint = hashlib.sha256(json.dumps(signature, default=str, sort_keys=True).encode()).hexdigest()
     return dict(fingerprint=fingerprint, policy_id=policy_id, errors=any(f['status'] == 'error' for f in findings),
+                guard_plan=_guard_plan(p, inv, tables, snapshot, tag),
                 unknown=True, findings=findings, counters=counters, tag=tag, sources=sources,
                 probe_safe=bool(proof) and all(proof.values()), policy=policies)
 

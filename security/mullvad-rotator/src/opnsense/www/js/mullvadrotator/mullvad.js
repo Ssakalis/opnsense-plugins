@@ -6,7 +6,9 @@ window.mvMullvad = function (context) {
     const {inventory, catalog, status, draft, now, change, redraw} = context;
     const {t, el, note, tools, button, table, notify} = window.mvUI;
     const panel = el('div', null, 'mv-columns');
-    const opened = performance.now();
+    const opened = context.opened ?? performance.now();
+    const stale = t('Fetch a current server catalogue first.', 'Zuerst einen aktuellen Serverkatalog abrufen.');
+    const only = rows => rows.length === 1 ? rows[0] : null;
 
     function section(title) {
         const details = el('details');
@@ -153,7 +155,6 @@ window.mvMullvad = function (context) {
     }
 
     function match({digest, outer}) {
-        const only = rows => rows.length === 1 ? rows[0] : null;
         const peer = only(inventory.clients.filter(c => c.mullvad?.digest === digest));
         if (!peer?.enabled) return null;
         const server = only(inventory.servers.filter(s => s.peers.includes(peer.uuid)));
@@ -178,13 +179,52 @@ window.mvMullvad = function (context) {
         return catalog.relays?.length && age >= 0 && age <= 72 * 3600;
     }
 
+    function suggestTunnels(box) {
+        if (!box || !inventory.supported || !inventory.enabled || inventory.ha) return;
+        if (!fresh()) {
+            box.append(tools(button(t('Fetch catalogue and detect tunnels', 'Katalog laden und Tunnel erkennen'),
+                context.refresh), el('span', t('Downloads the public server list from Mullvad.',
+                'Lädt die öffentliche Serverliste von Mullvad.'))));
+            return;
+        }
+        const bindings = context.profiles.flatMap(p => [p.draft, p.active]).filter(Boolean);
+        for (const {mullvad} of inventory.clients) {
+            if (!mullvad?.digest || ![4,6].includes(mullvad.outer)) continue;
+            const proposal = match(mullvad);
+            if (!proposal) continue;
+            const {server, peer, device, outer, multihop, entry, exit} = proposal;
+            if (bindings.some(p => p.server === server.uuid || p.peer === peer.uuid)) continue;
+            const gateway = only(inventory.gateways.filter(g =>
+                g.interface === device.id && g.family === 4 && g.enabled && g.default === false));
+            const path = multihop ? entry.hostname + ' → ' + exit.hostname : entry.hostname;
+            const use = button(t('Use ', 'Übernehmen · ') + server.name + ' · ' + server.interface, () => {
+                if (!box.isConnected) return;
+                if (!fresh()) throw new Error(stale);
+                const values = {
+                    name:server.name.replace(/_/g,' ').trim().slice(0,64) || 'Mullvad ' + server.interface,
+                    server:server.uuid, peer:peer.uuid, instance:server.instance, interface:device.id,
+                    gateway4:gateway?.uuid || '', outer, multihop, entry_mode:'include', entry_countries:[entry.country_code]
+                };
+                if (multihop) Object.assign(values, {exit_mode:'include', exit_countries:[exit.country_code],
+                    different_countries:entry.country_code !== exit.country_code});
+                for (const [key,value] of Object.entries(values)) change(key, value);
+                redraw();
+                notify(t('Tunnel and countries filled in locally. Check the gateway, uplinks and client aliases before saving.',
+                    'Tunnel und Länder sind vorausgefüllt. Vor dem Speichern Gateway, Uplinks und Client-Aliase prüfen.'));
+            }, 'primary');
+            box.append(tools(use, el('span', [path,'IPv' + outer, gateway?.name ||
+                t('Select IPv4 gateway', 'IPv4-Gateway wählen')].join(' · '))));
+        }
+        if (box.childElementCount) box.prepend(el('p',t('Use a detected tunnel and limit the draft to its current countries.',
+            'Erkannten Tunnel übernehmen und den Entwurf auf seine aktuellen Länder begrenzen.')));
+    }
+
     function importAssistant() {
         const parent = section(t('Optional · Import WireGuard settings', 'Optional · WireGuard-Einstellungen importieren'));
         parent.append(el('p', t(
             'Match a local .conf file to an existing native Mullvad peer. Prefer a redacted file containing only [Peer], PublicKey and Endpoint. The file stays in this browser. No keys, DNS, addresses or routes are imported.',
             'Lokale .conf-Datei mit einem bestehenden nativen Mullvad-Peer abgleichen. Am besten eine bereinigte Datei mit [Peer], PublicKey und Endpoint verwenden. Die Datei bleibt im Browser. Schlüssel, DNS, Adressen und Routen werden nicht übernommen.'
         )));
-        const stale = t('Fetch a current server catalogue first.', 'Zuerst einen aktuellen Serverkatalog abrufen.');
         let disabled = '';
         if (status?.active) disabled = t('Start a new profile or release the active binding first.',
             'Ein neues Profil anlegen oder die aktive Zuordnung zuerst freigeben.');
@@ -281,6 +321,7 @@ window.mvMullvad = function (context) {
         };
     }
 
+    suggestTunnels(context.suggestions);
     importAssistant();
     dnsAdvisor();
     return panel;

@@ -1,8 +1,13 @@
-# HTTP API 0.3.0
+# HTTP API 0.4.0
 
 Alle Pfade beginnen mit `/api/mullvadrotator/`. Der native OPNsense-Controller authentifiziert die Websitzung. POST erfordert im Browser das gültige Sitzungstoken im Header `X-CSRFToken`. Die native Oberfläche setzt es über den OPNsense-AJAX-Hook. Ein bereits eingerichteter externer OPNsense-API-Client kann die native Authentifizierung nutzen. Das Plugin benötigt keinen eigenen API-Schlüssel. Kein Schlüssel gehört in Anfragekörper, Browsercode, Screenshots oder URLs. TLS-Zertifikate prüfen.
 
 ## Rechte und Verben
+
+Die optionale Tunnelanlage nutzt unmittelbar die nativen HTTPS-Endpunkte
+`/api/wireguard/client/add_client/` und `/api/wireguard/server/add_server/` mit
+`page-wireguard-config`. Sie ruft keine globale Rekonfiguration auf. Keine Schlüssel
+an die nachfolgenden Rotator-Endpunkte übergeben.
 
 Rechte sind additiv. **R** steht für `page-mullvadrotator-read`, **K** für `page-mullvadrotator-config`, **B** für `page-mullvadrotator-operate`. Die native Berechtigung `user-config-readonly` unterbindet K- und B-Aktionen zusätzlich. R umfasst Oberfläche, sämtliche Profile, Jobausgaben, Testbefunde und Exporte. Es gibt keine Benutzertrennung innerhalb eines Profils. Betrieb und Konfiguration benötigen zusätzlich R für die Bedienung und Abfrage des Resultats. Bei K auch die Fähigkeit zur Übernahme eines Entwurfs mit realem Peer-Wechsel beachten.
 
@@ -16,7 +21,8 @@ POST nutzt `Content-Type: application/json` und echte JSON-Zahlen und boolesche 
 | GET status/catalog/{id} | R | Profil-UUID | relays, summary (countries, pairs, reason, eu, europe, orphans), Rollenfehler im jeweiligen Relay nach Entwurf |
 | GET status/history/{id} | R | Profil-UUID | history, checks, records chronologisch. Die UI exportiert nur die Spalten der Historie lokal als JSON. |
 | GET status/job/{job} | R | Job-UUID | status, progress, ggf. result oder error |
-| POST status/audit | R | P | Job mit PF-Befunden zum Entwurf, fingerprint, counters, sources, probe_safe und verified |
+| POST status/audit | R | P | Job mit PF-Befunden zum Entwurf, fingerprint, counters, sources, probe_safe, verified und ggf. guard_plan |
+| POST settings/guard | K und Firewall Rules | P, enabled, plan | Job speichert oder entfernt die WAN-Sperre und lädt den Filter neu. |
 | POST status/preview | R | P | Job mit ranked, issues, reason, current_allowed, time, rev, version. Kein Peer-Wechsel und keine aktiven Messungen. |
 | POST settings/save | K | profile | Synchron. id oder feldbezogene Fehler. Ändert nur den Entwurf. |
 | POST settings/notifytest | K | P | Job für einen expliziten Test an die aktiven Kanäle, auch bei Pause. Pro Profil höchstens einmal pro Minute. |
@@ -55,9 +61,18 @@ Das [Widget](Widget.md) liest `status/dashboard` per GET. Beispiel bei leerem Be
 {"ok":true,"now":1782648000,"catalog_ok":false,"can_operate":false,"profiles":[]}
 ```
 
+`settings/guard` setzt zusätzlich die nativen Rechte für Firewall-Regeln voraus. Zum Einschalten nach
+`status/audit` den angezeigten Bereich bestätigen und `enabled=true` mit dem unveränderten
+`guard_plan` als `plan` senden. Der Server prüft Quelle, LAN, Uplinks, Revision und Regelsatz
+erneut. Bei `guard_reload` den Stand über `status/index` neu lesen. `profiles[].guard` enthält den
+gespeicherten Bereich oder null. `state.guard_loaded` meldet, ob die erwarteten Regeln geladen sind.
+Für einen erneuten Ladeversuch den gespeicherten Bereich verwenden. Ausschalten erfordert
+`enabled=false` mit `plan=null`. Nach einer Änderung die neue Profilrevision abrufen.
+Die [Grenzen der Sperre](Routing.md) vor dem Einsatz prüfen.
+
 `status/index` kennzeichnet reine Benachrichtigungsänderungen mit `state.notifications_only=true`. Der Server prüft die Revision und vergleicht beide vollständigen Richtlinien erneut. Nur wenn ausschließlich die drei Meldungsfelder abweichen, bleiben Peer, Aktivitätszustand und Zeitplan bei der Übernahme unverändert. Ein neues Profil durchläuft immer die vollständige Aktivierung.
 
-Die Profile enthalten `id`, `rev`, `status`, `watchdog`, `samples` sowie bei verfügbarem Befund `evidence`. Jede Probe liefert `time`, `ms`, `loss`, `jitter` und `passed` (1, 0 oder null). Bedienelemente werten `can_operate`, `can_rotate` und `can_check` aus. Die Rechte der normalen POST-Endpunkte gelten unabhängig davon. Der [lokale Import](Mullvad.md) benötigt keinen Upload. Bei eindeutig zuordenbaren Clients gibt `status/index` in `inventory.clients[].mullvad` nur Entry, Exit und den SHA-256-Abgleichswert der öffentlichen Relay-Daten aus.
+Die Profile enthalten `id`, `rev`, `status`, `watchdog`, `samples` sowie bei verfügbarem Befund `evidence`. Jede Probe liefert `time`, `ms`, `loss`, `jitter` und `passed` (1, 0 oder null). Bedienelemente werten `can_operate`, `can_rotate` und `can_check` aus. Die Rechte der normalen POST-Endpunkte gelten unabhängig davon. Der [lokale Import](Mullvad.md) benötigt keinen Upload. Bei eindeutig zuordenbaren Clients gibt `status/index` in `inventory.clients[].mullvad` Entry, Exit, die Transportfamilie `outer` (4 oder 6) und den SHA-256-Abgleichswert der öffentlichen Relay-Daten aus.
 
 Beim Anlegen `status/index.defaults` kopieren. Bei einer Bearbeitung das **vollständige** Objekt `draft` zurücksenden und `id` sowie `rev` im Objekt `profile` setzen. Fehlende Felder werden durch Vorgaben ersetzt. Fehlt bei der Bearbeitung nur der Modus, bleibt der Wert aus dem gespeicherten Entwurf erhalten. Ein Minimalbeispiel mit fiktiven Referenzen für ein neues Profil folgt.
 

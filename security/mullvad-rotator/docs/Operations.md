@@ -2,7 +2,7 @@
 
 ## Grenzen des Betriebs
 
-Dieses unabhängige Community-Projekt ist für ein isoliertes Labor bestimmt. Eine funktionierende, autorisierte Mullvad-Verbindung, korrekte Firewall-Regeln und sicherer Konsolenzugang müssen bereits vorhanden sein. Das Plugin registriert kein Gerät, hat keinen Zugriff auf ein Mullvad-Konto und generiert keine Schlüssel. Es entscheidet weder über die Zugriffserlaubnis einzelner Geräte noch über den Ausfallpfad. Die letzte Verantwortung dafür liegt bei den wirksamen nativen Regeln und deren Test.
+Dieses unabhängige Community-Projekt ist für ein isoliertes Labor bestimmt. Eine funktionierende, autorisierte Mullvad-Verbindung, korrekte Firewall-Regeln und sicherer Konsolenzugang müssen bereits vorhanden sein. Das Plugin registriert kein Gerät, hat keinen Zugriff auf ein Mullvad-Konto und generiert keine Schlüssel. Eine separat bestätigte [WAN-Sperre](Routing.md) ergänzt die nativen Regeln für ein einzelnes Gerät. Sie bleibt auch bei pausierter Rotation aktiv. Vor Deinstallation oder Downgrade unabhängigen Schutz einrichten und die Sperre ausdrücklich abschalten.
 
 Keine externen Messungen bei einer sauberen Installation. Der manuelle Katalogabruf, aktive Messungen, „Nur prüfen“ und Wechsel nehmen wie beschrieben Kontakt zu Dritten auf. Ein Profil ohne aktive Version wird vom Scheduler übersprungen. Eine Pause hält den laufenden Peer aufrecht. Ein laufender Auftrag wird durch Schließen des Browsers nicht abgebrochen. Zum Pausieren seine Beendigung abwarten. Die Wiederherstellung eines begonnenen Vorgangs hat Vorrang.
 

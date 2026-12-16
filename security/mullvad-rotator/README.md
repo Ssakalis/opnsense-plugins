@@ -2,9 +2,9 @@
 
 [English](README.en.md) · [Einrichtung](docs/GUI.md) · [Testbericht](docs/Tests.md) · [Paket bauen](docs/Build.md)
 
-Unabhängiges Community-Plugin für OPNsense CE 26.7. Keine offizielle Zugehörigkeit zu OPNsense oder Mullvad. BSD-2-Clause. **Version 0.3.0 ist ein Entwicklungsstand für ein isoliertes Labor.** Der Paketbau auf FreeBSD 15.1 amd64 ist geprüft. Installation auf OPNsense, reale WireGuard-Wechsel und Ausfallverhalten stehen zur praktischen Abnahme aus.
+Unabhängiges Community-Plugin für OPNsense CE 26.7. Keine offizielle Zugehörigkeit zu OPNsense oder Mullvad. BSD-2-Clause. **Version 0.4.0 ist ein Entwicklungsstand für ein isoliertes Labor.** Paketbau, Installation, WireGuard-Wechsel und Ausfallverhalten dieser Version müssen noch im Labor geprüft werden.
 
-Das Plugin rotiert die Server eines bereits funktionierenden Mullvad-Tunnels. Pro Profil sind eine eigene WireGuard-Instanz, ein aktiver exklusiver Peer und ein zugewiesenes Interface erforderlich. Ein neuer Entwurf bleibt inaktiv.
+Für die Rotation einen bestehenden Mullvad-Tunnel auswählen oder im Rotator [einen neuen Tunnel anlegen](docs/GUI.md). OPNsense speichert neue Instanzen und Peers zunächst deaktiviert unter **VPN → WireGuard**. Für den Betrieb sind eine eigene WireGuard-Instanz, ein aktiver exklusiver Peer und ein zugewiesenes Interface erforderlich. Ein neuer Entwurf bleibt inaktiv.
 
 | Modus | Serverauswahl | Verwaltete Werte im vorhandenen Peer |
 |---|---|---|
@@ -13,9 +13,17 @@ Das Plugin rotiert die Server eines bereits funktionierenden Mullvad-Tunnels. Pr
 
 Der Multihop-Port kann den Exit erkennen lassen. Ein Profil wechselt bei einem Fehler nicht selbstständig den Modus. Beim Update von 0.1.0 bleiben bestehende Entwürfe und aktive Regeln ohne Modusangabe auf Multihop. Eine Änderung unter **Profile → Multihop** wird erst nach Vorschau und erfolgreicher Aktivierung wirksam.
 
-**Eine Auswahl im Plugin routet keinen Client.** Der Assistent unter **VPN → Mullvad Rotator** erstellt eine Anleitung und prüft den geladenen Zustand. Firewall, NAT, Aliase, DNS, Gateways, Systemrouten und PF-States verwaltet der Administrator weiterhin nativ. Weder statische Prüfungen noch der Tunneltest vom Router bestätigen den Ausfallschutz der Clients.
+**Das Speichern eines Entwurfs ändert keine Client-Routen.** Freigaben, NAT, Aliase, DNS, Gateways und Systemrouten bleiben in OPNsense. Die [Ersteinrichtung](docs/GUI.md) kann einen erkannten Tunnel samt Modus und Ländern übernehmen. Neue Entwürfe in der Weboberfläche starten ohne Zeitplan. Bestehende Profile behalten ihre Einstellungen.
 
-## Optionale Erweiterungen in 0.3.0
+## Optionaler Kill Switch für einen Client
+
+Unter **Routing und Kill Switch** die feste IPv4-Adresse, bei Bedarf eine feste IPv6-Adresse desselben Geräts, das Quell-LAN und alle direkten Internet-Uplinks prüfen. Zusätzlich zum Konfigurationsrecht des Plugins ist **Firewall: Rules** erforderlich. Erst die gesonderte Bestätigung löst das Neuladen der Filterregeln aus.
+
+Das Plugin markiert Pakete der ausgewählten Adressen beim Eingang am LAN. Diese Markierung bleibt bei der Adressübersetzung erhalten. Eine ausgehende Sperre mit **Quick** blockiert markierte Pakete auf jedem gewählten Uplink. Das Plugin erstellt keine Freigabe. Die Sperre gilt unabhängig vom Zeitplan und bleibt beim Pausieren der Rotation bestehen.
+
+**Schutz am Client prüfen.** Bestehende Verbindungszustände können weiter gelten. Neue Verbindungen bei stummem Tunnel und nach einer Neuberechnung ohne Gateway testen. Weitere Adressen und wechselnde IPv6-Adressen separat absichern. Vor der Deinstallation einen unabhängigen Schutz einrichten und testen. Ohne das Plugin fehlen seine Sperren beim nächsten Laden der Regeln. Siehe [Routing und Ausfalltests](docs/Routing.md).
+
+## Weitere Optionen
 
 | Wunsch | Einrichtung |
 | --- | --- |
@@ -25,7 +33,7 @@ Der Multihop-Port kann den Exit erkennen lassen. Ein Profil wechselt bei einem F
 | Einen vorhandenen Tunnel abgleichen oder DNS-Filter berechnen | Im Reiter **Profile** die [lokalen Mullvad-Hilfen](docs/Mullvad.md) aufklappen. Die Datei bleibt im Browser. DNS wird weiterhin manuell pro geschützter Quelle eingerichtet. |
 | Signierte Updates beziehen | Die [Paketquellen](../../distribution/README.md) sind für getrennte Kanäle vorbereitet. Vor der ersten Nutzung eine eigene geprüfte Quelle und den unabhängig bestätigten öffentlichen Schlüssel einrichten. |
 
-Ohne Auswahl erzeugen die Neuerungen keinen externen Versand und ändern keine Filter. Bei Updates aus 0.1.0 oder 0.2.0 werden fehlende Felder beim Lesen ergänzt. Beim nächsten Speichern gelten sie für den Entwurf. Neue Regeln erst nach Prüfung und Vorschau aktivieren.
+Ohne Auswahl erzeugen die Neuerungen keinen externen Versand und ändern keine Filter. Bei Updates aus älteren Versionen werden fehlende Felder beim Lesen ergänzt. Beim nächsten Speichern gelten sie für den Entwurf. Neue Regeln erst nach Prüfung und Vorschau aktivieren.
 
 ## Manuelle Erstinstallation
 
@@ -36,13 +44,13 @@ Ohne Auswahl erzeugen die Neuerungen keinen externen Versand und ändern keine F
 ```sh
 opnsense-version -a
 uname -m
-sha256 -q /tmp/os-mullvad-rotator-0.3.0.pkg
+sha256 -q /tmp/os-mullvad-rotator-0.4.0.pkg
 ```
 
 Nur fortfahren, wenn OPNsense CE `26.7` und `amd64` angezeigt werden, die Herkunft vertrauenswürdig ist und die Prüfsumme exakt mit **SHA-256** im gewählten Lauf übereinstimmt. Jeder neue Build kann eine andere Prüfsumme haben.
 
 ```sh
-pkg add /tmp/os-mullvad-rotator-0.3.0.pkg
+pkg add /tmp/os-mullvad-rotator-0.4.0.pkg
 pkg info os-mullvad-rotator
 ```
 
@@ -51,12 +59,12 @@ Weboberfläche neu laden und **VPN → Mullvad Rotator** öffnen. Bei der Erstin
 ## Kürzester sicherer Einstieg
 
 1. Zwei isolierte WireGuard-Instanzen und Kontrollgerät C vorbereiten. Das Plugin wie oben beschrieben im Labor installieren.
-2. Unter **Profile** die Instanz und ihren Peer auswählen. Für einen einzelnen Server **Multihop** ausgeschaltet lassen. Für zwei Hops den Schalter einschalten. UUIDs, zugewiesenes Interface, Disable Routes, Einzelgateways, Quellalias, LAN/VLANs, lokale Ziele, alle Uplinks und IPv6-Richtlinie prüfen. Zeitplan und Watchdog während der Einrichtung ausschalten. Entwurf speichern.
-3. Unter **Server und Länder** den Katalog abrufen. Die europäische Positivliste für den Server bzw. die getrennten Listen für Entry und Exit anpassen. Profilweite Ausschlüsse gelten in beiden Modi. Deutschland wird wie jedes andere Land behandelt. Speichern.
-4. [Regeln für A und B, Kontrollgerät C, DNS und IPv6](docs/Routing.md) sowie den separaten [Prüfpfad der Firewall](docs/Health.md) einrichten. Stufe A lesen, Fehler beheben, Stufen B und C im [Labor](docs/Lab.md) durchführen. Ein Fehlversuch kann die WAN-IP offenlegen. Nur harmlose Daten verwenden. Ergebnisse und manuelle Prüfung beider Familien getrennt dokumentieren.
+2. Unter **Profile** den erkannten Tunnel übernehmen oder Instanz und Peer manuell auswählen. Für einen einzelnen Server **Multihop** ausgeschaltet lassen. Für zwei Hops den Schalter einschalten. UUIDs, zugewiesenes Interface, Disable Routes, Einzelgateways, Quellalias, LAN/VLANs, lokale Ziele, alle Uplinks und IPv6-Richtlinie prüfen. Zeitplan und Watchdog während der Einrichtung ausschalten. Entwurf speichern.
+3. Unter **Server und Länder** den Katalog abrufen. Die Länderauswahl für den Server bzw. für Entry und Exit prüfen. Unter **Erweiterte Serverfilter** lassen sich lange Listen scrollen, durchsuchen und leeren. Profilweite Ausschlüsse gelten in beiden Modi. Deutschland wird wie jedes andere Land behandelt. Speichern.
+4. [Regeln für die geschützten Geräte, Kontrollgerät C, DNS und IPv6](docs/Routing.md) sowie den separaten [Prüfpfad der Firewall](docs/Health.md) einrichten. Stufe A lesen, Fehler beheben, Stufen B und C im [Labor](docs/Lab.md) durchführen. Ein Fehlversuch kann die WAN-IP offenlegen. Nur harmlose Daten verwenden. Ergebnisse und manuelle Prüfung beider Familien getrennt dokumentieren.
 5. **Watchdog → Nur prüfen**, optional unter **Rotation** die Server bzw. Entries über WAN messen, dann **Vorschau**. Erst nach Abnahme **Regeln mit sofortigem Wechsel anwenden** bestätigen. Eine neue öffentliche IP kann bestehende Verbindungen unterbrechen. Geladenen Endpoint, bestätigten Exit, A/B/C und Kontrolltunnel erneut prüfen. Erst danach Zeitplan und Watchdog nach Bedarf aktivieren und die neuen Einstellungen geprüft übernehmen.
 
-Standards sind Katalog 03:45, Rotation 04:00 Ortszeit, sieben Tage weiche Historie, bevorzugt 50 ms und bis zu drei Versuche. Der separat zuschaltbare Watchdog prüft alle fünf Minuten. Reparaturen erfordern drei negative Zyklen und eine Bestätigung. Nachweise laufen mit der Aufbewahrung ab und müssen erneuert werden. Für Einschränkungen bei HA, fehlendem Laufzeitgerät und unbekannten Core-Ständen siehe [Kompatibilität](docs/Adapter.md).
+Voreingestellt sind der Katalogabruf um 03:45 und bei eingeschalteter Planung die Rotation um 04:00 Ortszeit, sieben Tage weiche Historie, bevorzugt 50 ms und bis zu drei Versuche. Der separat zuschaltbare Watchdog prüft alle fünf Minuten. Reparaturen erfordern drei negative Zyklen und eine Bestätigung. Nachweise laufen mit der Aufbewahrung ab und müssen erneuert werden. Für Einschränkungen bei HA, fehlendem Laufzeitgerät und unbekannten Core-Ständen siehe [Kompatibilität](docs/Adapter.md).
 
 ## Weiterführend
 

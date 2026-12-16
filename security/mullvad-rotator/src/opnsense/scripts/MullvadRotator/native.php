@@ -179,6 +179,9 @@ function inventory(
         $aliases[] = [
             'uuid' => $id, 'name' => (string)$node->name, 'type' => (string)$node->type,
             'enabled' => (string)$node->enabled === '1',
+            // Internal only. Never publish arbitrary alias contents to status/index.
+            'hosts' => (string)$node->type === 'host' && strlen((string)$node->content) <= 128
+                ? explode("\n", (string)$node->content) : [],
         ];
     }
     $filter = new Filter();
@@ -315,6 +318,12 @@ function applyTarget(array $req, callable $inspect, Backend $backend): array
 
 function dispatch(array $req): array
 {
+    if ($req['op'] === 'reload_guard') {
+        if (trim((new Backend())->configdRun('filter reload skip_alias')) !== 'OK') {
+            throw new Refusal('guard_reload');
+        }
+        return ['ok' => true];
+    }
     if ($req['op'] === 'write') {
         return inspect($req, true);
     }

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 · development build
+
+- Added an optional wizard to create a disabled instance and peer in native WireGuard over HTTPS. Existing tunnels remain selectable. The wizard never applies a global WireGuard reload.
+- Added a separate, opt-in kill switch for one fixed IPv4 address and an optional fixed IPv6 address on one LAN. Confirming a change reloads the firewall filter. The plugin marks matching packets and blocks them on the selected uplinks without adding a pass rule. Pausing rotation leaves the block in place.
+- Added a setup shortcut for a recognized, dedicated Mullvad tunnel. It fills in a local draft with the current mode and countries. New GUI drafts start with scheduling off. Existing settings remain unchanged.
+- Restored scrolling in multi-select lists. Added search and clear controls to server filters. Advanced filters expand when saved selections need attention.
+- Test new connections from the client after verifying existing states. Removing the plugin removes the rule generator. Arrange independent protection before uninstalling.
+
 ## 0.3.0 · development build
 
 - Added the optional native dashboard widget with per-profile state, short-term trends and permission-aware actions.

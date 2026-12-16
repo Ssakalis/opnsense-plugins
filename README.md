@@ -8,15 +8,16 @@ Diese Sammlung enthält unabhängige Plugins für OPNsense. Jedes Plugin hat ein
 
 | Plugin | Funktion | Ziel und Stand |
 | --- | --- | --- |
-| [os-mullvad-rotator](security/mullvad-rotator/README.md) | Serverwechsel für bestehende Mullvad-WireGuard-Tunnel, Zeitplan, Watchdog und ein Assistent für selektives Routing | OPNsense CE 26.7 · [0.3.0](security/mullvad-rotator/CHANGELOG.md) · **Laborversion** |
+| [os-mullvad-rotator](security/mullvad-rotator/README.md) | Serverwechsel für bestehende Mullvad-WireGuard-Tunnel, Zeitplan, Watchdog und ein Assistent für selektives Routing | OPNsense CE 26.7 · [0.4.0](security/mullvad-rotator/CHANGELOG.md) · **Laborversion** |
 
-### Neu in 0.3.0
+### Neu in 0.4.0
 
-- [Dashboard-Widget](security/mullvad-rotator/docs/Widget.md) mit Profilwahl, Messverlauf und Bedienung nach Berechtigung
-- [Benachrichtigungen](security/mullvad-rotator/docs/Notifications.md) über OPNsense, ntfy, Gotify oder HTTPS-Webhook, auf Wunsch mit Zusammenfassungen
-- [Mullvad-Optionen](security/mullvad-rotator/docs/Mullvad.md) für DNS-Filter und lokalen Konfigurationsabgleich sowie [Serverpräferenzen](security/mullvad-rotator/docs/Selection.md)
+- Neue Tunnel lassen sich im Rotator anlegen. Instanz und Peer erscheinen deaktiviert unter **VPN → WireGuard**.
+- Der [Kill Switch](security/mullvad-rotator/docs/Routing.md) sperrt auf Wunsch den direkten WAN-Zugang einer festen IPv4-Adresse und optional einer festen IPv6-Adresse. Er bleibt auch bei pausierter Rotation aktiv.
+- Die [Profileinrichtung](security/mullvad-rotator/docs/GUI.md) erkennt geeignete Tunnel und übernimmt auf Wunsch deren Modus und Länder in den Entwurf. Neue Entwürfe in der Weboberfläche starten ohne Zeitplan. Bestehende Profile bleiben unverändert.
+- Mehrfachauswahlen lassen sich wieder scrollen. Lange Serverlisten sind durchsuchbar. Erweiterte Serverfilter lassen sich aufklappen.
 
-Alle Ergänzungen sind freiwillig. Die [Paketkanäle](distribution/README.md) und die [Dokumentationsseite](ci/README.md) lassen sich getrennt betreiben. Der Quellstand enthält keine produktiven Signierschlüssel oder aktivierten Veröffentlichungen.
+Die [Paketkanäle](distribution/README.md) und die [Dokumentationsseite](ci/README.md) lassen sich getrennt betreiben. Der Quellstand enthält keine produktiven Signierschlüssel oder aktivierten Veröffentlichungen.
 
 ### Mullvad Rotator ausprobieren
 
@@ -24,7 +25,7 @@ Für eine isolierte **OPNsense CE 26.7 auf amd64** kannst du das unsignierte Lab
 
 Neue Profile verwenden einen Server. Für getrennte Entry- und Exit-Server im Menü **VPN → Mullvad Rotator → Profile** die Option **Multihop** einschalten. Profile aus 0.1.0 behalten Multihop. Eine Änderung wird erst nach Vorschau und erfolgreicher Aktivierung wirksam.
 
-Die Auswahl eines Quellalias routet keine Geräte. Firewall-Regeln, NAT, DNS und Gateways werden in OPNsense eingerichtet. Vor dem Einsatz sind die native Installation und der Ausfalltest mit echten Clients noch im isolierten Labor zu prüfen.
+Die Auswahl eines Quellalias routet keine Geräte. Richte Freigaben, NAT, DNS und Gateways in OPNsense ein. Erst wenn du den Kill Switch gesondert bestätigst, lädt OPNsense die Filterregeln neu. Vor dem Einsatz sind die native Installation und der Ausfalltest mit echten Clients noch im isolierten Labor zu prüfen.
 
 [Einrichtung](security/mullvad-rotator/docs/GUI.md) · [Routing und Kill Switch](security/mullvad-rotator/docs/Routing.md) · [Testbericht](security/mullvad-rotator/docs/Tests.md) · [Laborplan](security/mullvad-rotator/docs/Lab.md)
 
@@ -34,9 +35,11 @@ This collection hosts independent community plugins for OPNsense. Each category 
 
 | Plugin | Purpose | Target and status |
 | --- | --- | --- |
-| [os-mullvad-rotator](security/mullvad-rotator/README.en.md) | Rotate an existing Mullvad WireGuard peer, schedule checks and review selective routing | OPNsense CE 26.7 · [0.3.0](security/mullvad-rotator/CHANGELOG.md) · **Lab build** |
+| [os-mullvad-rotator](security/mullvad-rotator/README.en.md) | Rotate an existing Mullvad WireGuard peer, schedule checks and review selective routing | OPNsense CE 26.7 · [0.4.0](security/mullvad-rotator/CHANGELOG.md) · **Lab build** |
 
-New profiles use a single server. Enable **VPN → Mullvad Rotator → Profiles → Multihop** for separate entry and exit servers. Existing 0.1.0 profiles retain multihop. Preview and verify each mode change before enabling automation. Configure routing and leak protection separately in OPNsense. Native installation and real client failure tests are pending.
+New profiles use a single server. Enable **VPN → Mullvad Rotator → Profiles → Multihop** for separate entry and exit servers. Existing 0.1.0 profiles retain multihop. Preview and verify each mode change before enabling automation. Configure policy routing in OPNsense. Version 0.4.0 can prefill a new draft from a detected tunnel. New GUI drafts start with scheduling off. Existing settings stay unchanged. Server filters now support scrolling and search.
+
+The optional [kill switch](security/mullvad-rotator/docs/Routing.md) blocks direct WAN access for one fixed IPv4 address and an optional fixed IPv6 address on one LAN. Confirming a change reloads the firewall filter. The blocks remain independent of rotation. Native installation and real client failure tests are pending.
 
 ### Optional features and distribution
 

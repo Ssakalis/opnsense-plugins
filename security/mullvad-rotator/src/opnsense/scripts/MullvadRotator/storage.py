@@ -35,7 +35,7 @@ def error_code(exc):
 
 
 def native(op, **payload):
-    script = 'profiles.php' if op in ('list', 'put', 'remove') else 'adapter.php'
+    script = 'profiles.php' if op in ('list', 'put', 'remove', 'guard') else 'adapter.php'
     result = subprocess.run(['/usr/local/bin/php', '-d', 'display_errors=0', str(Path(__file__).with_name(script))],
                             input=json.dumps(dict(payload, op=op)).encode(), stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, timeout=40, check=True)

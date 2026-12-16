@@ -32,8 +32,9 @@ const inv = {servers:[server(7,2,3),server(12,8,9)], clients:[3,9].map(n => ({
 })), enabled:true,supported:true,aliases:['CLIENTS','LOCAL'].map(name => ({name,type:'host'})),
 gateways:[{uuid:uuid(4),interface:'opt7',family:4,name:'VPN',gateway:'10.0.0.2'}],
 interfaces:['lan','wan','wan2','opt7','opt12'].map(id => ({id, device:id.replace('opt','wg'), name:id})),timezone:'Europe/Berlin'};
+const guardPlan = {sources:['192.0.2.10'],lan:'lan',uplinks:['wan','wan2']};
 
-async function page(lang = 'en-US', fresh = false, draft = false, variant = 'multi') {
+async function page(lang = 'en-US', fresh = false, draft = false, variant = 'multi', fixture = {}) {
     // Render only the native profile form's control contract (no fake backend in package).
     const xml = new JSDOM(formXML,{contentType:'text/xml'}).window.document;
     const rows = [...xml.querySelectorAll('field')].map(f => {
@@ -47,7 +48,8 @@ async function page(lang = 'en-US', fresh = false, draft = false, variant = 'mul
     const form = '<form id="mv_profile_form"><table>' + rows + '</table></form>';
     const rendered = process.env.MV_PAGE_FIXTURE ? fs.readFileSync(process.env.MV_PAGE_FIXTURE, 'utf8') :
         volt.replace(/\{\{ partial\(.*\}\}/, form);
-    const html = '<html lang="' + lang + '"><body>' + rendered + '</body></html>';
+    const theme = '<style>select[multiple] { overflow-y: hidden }</style>';
+    const html = '<html lang="' + lang + '"><head>' + theme + '</head><body>' + rendered + '</body></html>';
     const url = variant === 'notification' ? 'https://test.invalid/ui/mullvadrotator/index?profile=' +
         profile.id + '&section=notifications' : 'https://test.invalid/';
     const {window:w} = new JSDOM(html,{runScripts:'outside-only',url});
@@ -86,14 +88,15 @@ async function page(lang = 'en-US', fresh = false, draft = false, variant = 'mul
         const endpoint = request.url.slice('/api/mullvadrotator/'.length);
         requests.push({endpoint,method:request.method || 'GET',body:request.data && JSON.parse(request.data)});
         if (endpoint === 'status/index') return {ok:true,inventory:inv,notify_available:['native'],profiles:fresh ? [] : [status],
-            defaults:{...profile,multihop:false},catalog:{fetched:fresh ? 0 : 1000}, now:2000};
-        if (endpoint.startsWith('status/catalog')) return {ok:true,relays:fresh ? [] :
+            defaults:{...profile,multihop:false},catalog:{fetched:fresh ? 0 : 1000}, now:2000,...structuredClone(fixture)};
+        if (endpoint.startsWith('status/catalog')) return {ok:true,fetched:fresh ? 0 : 1000,relays:fresh ? [] :
             Array.from({length:53},(_,n)=>relay(n,n%2?'FR':'DE')),summary:{
                 countries:{DE:{total:27,entry:27,exit:0,pairs:702},FR:{total:26,entry:0,exit:26,pairs:0}},
                 eu:['DE','FR'],europe:['DE','FR','CH'],pairs:status.draft.multihop === false ? 27 : 702
             }};
         if (endpoint.startsWith('status/history')) return {ok:true,history:[],records:[],checks:[]};
         if (endpoint === 'settings/save') return saveError || {ok:true,id:profile.id};
+        if (endpoint === 'status/job/' + uuid(17) && saveError) return {ok:true,status:'error',result:saveError};
         if (endpoint.startsWith('status/job/')) return {ok:true,status:'done',progress:100,result};
         if (endpoint === 'service/measure') {
             result = {'test-wg-002':{ms:30,loss:12,jitter:5,time:2000}};
@@ -101,7 +104,12 @@ async function page(lang = 'en-US', fresh = false, draft = false, variant = 'mul
         }
         if (endpoint === 'status/audit' || endpoint === 'settings/record') {
             result = {verified:endpoint === 'settings/record', fingerprint:'test',sources:['192.0.2.10'],findings:[],counters:{7:1}};
+            if (variant === 'guard') result.guard_plan = guardPlan;
             return {ok:true,job:uuid(14)};
+        }
+        if (endpoint === 'settings/guard') {
+            result = {};
+            return {ok:true,job:uuid(17)};
         }
         if (endpoint === 'settings/notifytest') {
             result = {delivered:[], failed:['native']};
@@ -111,7 +119,7 @@ async function page(lang = 'en-US', fresh = false, draft = false, variant = 'mul
         if (endpoint === 'status/preview') return {ok:true,job:uuid(12)};
         throw new Error('Unexpected request');
     }};
-    for (const script of ['common','mullvad','catalog','routing','index']) w.eval(read('www/js/mullvadrotator/' + script + '.js'));
+    for (const script of ['common','mullvad','setup','catalog','routing','index']) w.eval(read('www/js/mullvadrotator/' + script + '.js'));
     await w.mvStart();
     const d = w.document;
     const get = id => d.getElementById('mv_' + id);
@@ -128,10 +136,18 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 
 test('English UI, initial passive page, no refresh or job on load',async () => {
     const {get,requests,d,w} = await page('en-US',true);
-    assert.match(get('overview').textContent,/Choose the existing tunnel/);
+    assert.match(get('overview').textContent,/Choose or create a tunnel/);
     assert.match(get('catalog').textContent,/No validated catalogue/);
     assert.ok(requests.every(r=>r.method === 'GET'));
     assert.equal(d.querySelectorAll('#mv_nav li').length,8);
+    w.close();
+});
+
+test('Profile and catalogue multi-selects allow vertical scrolling',async () => {
+    const {get,w} = await page();
+    for (const id of ['source_interfaces','entry_cities','entry_hosts']) {
+        assert.equal(w.getComputedStyle(get(id)).overflowY,'auto',id);
+    }
     w.close();
 });
 
@@ -213,7 +229,7 @@ test('Country selections persist across search and pages, typed JSON, no activat
     d.querySelector('[aria-label="Entry · FR · France"]').click();
     button('Next').click();
     assert.match(get('catalog').querySelector('.table-responsive:last-child:not(.mv-grid)').textContent,/test-wg-025/);
-    const search = d.querySelector('input[type="search"]');
+    const search = d.querySelector('input[aria-label="Search relays"]');
     search.value = 'wg-052';
     search.dispatchEvent(new w.Event('input'));
     assert.equal(get('catalog').querySelector('.table-responsive:last-child:not(.mv-grid) tbody').rows.length,1);
@@ -315,6 +331,7 @@ test('Active WAN entry probe results are labelled separately from previews',asyn
 
 test('New profiles default to one relay on UDP 51820, legacy profiles keep multihop',async () => {
     const {get,w} = await page('de-DE',true);
+    assert.equal(get('schedule').checked,false);
     assert.equal(get('multihop').checked,false);
     assert.match(get('profiles').textContent,/Single-Hop · UDP 51820/);
     assert.equal(get('different_countries'),null);
@@ -322,6 +339,7 @@ test('New profiles default to one relay on UDP 51820, legacy profiles keep multi
     assert.equal(get('different_countries').checked,true);
     w.close();
     const legacy = await page('en-US',false,false,'legacy');
+    assert.equal(legacy.get('schedule').checked,true);
     assert.equal(legacy.get('multihop').checked,true);
     assert.ok(legacy.get('exit_mode'));
     legacy.w.close();
@@ -376,5 +394,250 @@ test('Saved single-hop draft and active multihop settings are distinct',async ()
     assert.ok(!button('Auf diesen Server wechseln'));
     assert.ok(!button('Auf dieses Paar wechseln'));
     assert.match(get('overview').textContent,/Konfigurierter Exit/);
+    w.close();
+});
+
+test('Advanced filters start collapsed and reopen for the role with saved choices',async () => {
+    const {get,submit,w} = await page('de-DE');
+    const panel = role => get(role + '_hosts').closest('details');
+    assert.equal(panel('entry').open,false);
+    assert.equal(panel('exit').open,false);
+    assert.equal(get('entry_mode').closest('details'),null);
+    assert.equal(get('catalog').querySelector('.mv-grid').closest('details'),null);
+    panel('exit').open = true;
+    submit('exit_hosts','test-wg-005');
+    get('multihop').click();
+    get('multihop').click();
+    assert.equal(panel('entry').open,false);
+    assert.equal(panel('exit').open,true);
+    assert.equal(get('exit_hosts').value,'test-wg-005');
+    w.close();
+});
+
+test('Filtering long lists preserves hidden selections and clear affects only that list',async () => {
+    const {get,submit,button,requests,w} = await page();
+    const hosts = get('entry_hosts');
+    hosts.closest('details').open = true;
+    const search = hosts.closest('.mv-control').querySelector('input[type="search"]');
+    const filter = value => {
+        search.value = value;
+        search.dispatchEvent(new w.Event('input'));
+    };
+    filter('WG-005');
+    assert.deepEqual([...hosts.options].filter(o=>!o.hidden).map(o=>o.value),['test-wg-005']);
+    assert.equal(get('dirty').textContent,'');
+    submit('entry_hosts','test-wg-005');
+    filter('052');
+    submit('entry_hosts','test-wg-052');
+    filter('');
+    assert.deepEqual([...hosts.selectedOptions].map(o=>o.value),['test-wg-005','test-wg-052']);
+    const preferred = get('preferred_hosts');
+    preferred.closest('details').open = true;
+    submit('preferred_hosts','test-wg-001');
+    const box = preferred.closest('.mv-control');
+    const other = box.querySelector('input[type="search"]');
+    other.value = '052';
+    other.dispatchEvent(new w.Event('input'));
+    box.querySelector('button').click();
+    assert.equal(preferred.selectedOptions.length,0);
+    assert.equal(other.value,'');
+    button('Save draft').click();
+    await tick();
+    const saved = requests.find(r=>r.endpoint==='settings/save').body.profile;
+    assert.deepEqual(saved.entry_hosts,['test-wg-005','test-wg-052']);
+    assert.deepEqual(saved.preferred_hosts,[]);
+    w.close();
+});
+
+function detectedTunnel() {
+    const inventory = structuredClone(inv);
+    Object.assign(inventory.servers[0],{present:true,current:true});
+    inventory.clients[0].mullvad = {entry:'test-wg-000',exit:'test-wg-002',digest:'a'.repeat(64),outer:4};
+    inventory.interfaces.find(i=>i.id==='opt7').enabled = true;
+    Object.assign(inventory.gateways[0],{enabled:true,default:false});
+    const defaults = {...profile,name:'',server:'',peer:'',instance:0,interface:'',gateway4:'',
+        source_alias:'',local_alias:'',source_interfaces:[],uplinks:[],wan:'',multihop:false,
+        outer:6,entry_mode:'exclude',exit_mode:'exclude',entry_countries:['DE','FR'],exit_countries:['DE','FR']};
+    delete defaults.id;
+    return {inventory,defaults,profiles:[]};
+}
+
+test('Native creation selects the disabled pair locally without touching an existing tunnel',async t => {
+    const fixture = detectedTunnel();
+    const {get,requests,w} = await page('en-US',false,false,'multi',fixture);
+    t.after(() => w.close());
+    const inventory = fixture.inventory, existing = structuredClone(inventory.servers[0]);
+    get('link_profiles').click();
+    const panel = get('tunnel_setup');
+    panel.open = true;
+    const fill = (name,value) => {
+        [...panel.querySelectorAll('input')].find(input=>input.labels[0].textContent===name).value = value;
+    };
+    fill('Instance name','New');
+    fill('Private key',Buffer.alloc(32, 1).toString('base64'));
+    fill('Peer public key',Buffer.alloc(32, 2).toString('base64'));
+    fill('Tunnel addresses','10.2.3.4/32');
+    fill('Endpoint (IPv4:port)','198.51.100.10:51820');
+    w.$.ajaxSettings = {beforeSend:xhr=>xhr.setRequestHeader('X-CSRFToken','fixture')};
+    w.fetch = async url => {
+        const peer = url.endsWith('/client/add_client/');
+        if (peer) inventory.clients.push({uuid:uuid(20),name:'New_peer',enabled:false});
+        else inventory.servers.push({...server(14,21,20),enabled:false,name:'New'});
+        return {ok:true,json:async()=>({result:'saved',uuid:uuid(peer ? 20 : 21)})};
+    };
+    panel.querySelector('button').click();
+    await tick();
+    assert.equal(get('server').value,uuid(21),get('msg').textContent);
+    assert.equal(get('peer').value,uuid(20));
+    assert.equal(get('name').value,'New');
+    assert.equal(get('schedule').checked,false);
+    assert.equal(get('source_alias').value,'');
+    assert.equal(get('tunnel_setup'),null);
+    assert.deepEqual(inventory.servers[0],existing);
+    assert.ok(requests.every(r=>r.method === 'GET'));
+});
+
+test('A detected tunnel fills only the matching binding and countries before saving',async () => {
+    const fixture = detectedTunnel();
+    const {get,button,requests,w} = await page('en-US',false,false,'multi',fixture);
+    get('link_profiles').click();
+    const use = button('Use Alpha · wg7');
+    assert.ok(get('profile_intro').contains(use));
+    use.click();
+    assert.equal(get('name').value,'Alpha');
+    assert.equal(get('gateway4').value,uuid(4));
+    assert.equal(get('multihop').checked,true);
+    assert.ok(requests.every(r=>r.method==='GET'));
+    button('Save draft').click();
+    await tick();
+    const posts = requests.filter(r=>r.method==='POST');
+    assert.deepEqual(posts.map(r=>r.endpoint),['settings/save']);
+    const saved = posts[0].body.profile;
+    assert.deepEqual(saved,{...fixture.defaults,name:'Alpha',server:uuid(2),peer:uuid(3),
+        instance:7,interface:'opt7',gateway4:uuid(4),multihop:true,outer:4,
+        entry_mode:'include',exit_mode:'include',entry_countries:['DE'],exit_countries:['DE'],
+        different_countries:false,schedule:false});
+    w.close();
+});
+
+test('Ambiguous gateways need a manual choice and editing hides the suggestion',async () => {
+    const fixture = detectedTunnel();
+    const gateways = fixture.inventory.gateways;
+    gateways.push({...gateways[0],uuid:uuid(5),name:'Other'});
+    const {get,button,w} = await page('en-US',false,false,'multi',fixture);
+    button('Use Alpha · wg7').click();
+    assert.equal(get('gateway4').value,'');
+    button('New profile').click();
+    await tick();
+    assert.ok(button('Use Alpha · wg7'));
+    get('name').value = 'Manual';
+    get('name').dispatchEvent(new w.Event('input'));
+    assert.ok(!button('Use Alpha · wg7') || button('Use Alpha · wg7').closest('[hidden]'));
+    w.close();
+});
+
+test('A stale catalogue, disabled tunnel or peer bound in a draft or active policy prevents suggestions',async () => {
+    for (const reason of ['stale','disabled','draft','active']) {
+        const fixture = detectedTunnel();
+        if (reason === 'stale') fixture.now = 1000 + 73 * 3600;
+        else if (reason === 'disabled') fixture.inventory.servers[0].enabled = false;
+        else fixture.profiles.push({id:profile.id,rev:'v1',paused:true,state:{},
+            draft:{...profile,server:uuid(8),peer:reason === 'draft' ? uuid(3) : uuid(9)},
+            active:reason === 'active' ? {...profile,server:uuid(8)} : null});
+        const {button,w} = await page('en-US',false,false,'multi',fixture);
+        button('New profile').click();
+        await tick();
+        assert.ok(!button('Use Alpha · wg7'),reason);
+        w.close();
+    }
+});
+
+test('Validation reveals collapsed advanced filters and focuses the invalid list',async () => {
+    const {get,button,error,d,w} = await page();
+    const hosts = get('entry_hosts');
+    assert.equal(hosts.closest('details').open,false);
+    error({ok:false,error:'invalid',fields:{entry_hosts:'required'}});
+    button('Save draft').click();
+    await tick();
+    assert.equal(get('catalog').hidden,false);
+    assert.equal(hosts.closest('details').open,true);
+    assert.equal(d.activeElement.id,hosts.id);
+    w.close();
+});
+
+test('Kill switch preview reads rules and enabling requires confirmation of the exact scope',async () => {
+    const {get,button,w,requests} = await page('en-US',false,true,'guard');
+    get('link_routing').click();
+    assert.ok(!button('Enable kill switch'));
+    button('Preview kill switch').click();
+    await tick();
+    assert.match(get('guard').textContent,/192\.0\.2\.10.*lan.*wan, wan2/);
+    assert.match(get('guard').textContent,/IPv4 only/);
+    let prompt;
+    w.confirm = text => {prompt = text; return false;};
+    button('Enable kill switch').click();
+    await tick();
+    assert.match(prompt,/192\.0\.2\.10.*lan.*wan, wan2/);
+    for (const warning of ['IPv4 only','pending firewall changes','Existing connections','watchdog'])
+        assert.ok(prompt.includes(warning),warning);
+    const posts = () => requests.filter(r=>r.method === 'POST');
+    assert.deepEqual(posts().map(r=>r.endpoint),['status/audit']);
+    w.confirm = () => true;
+    button('Enable kill switch').click();
+    await tick();
+    assert.deepEqual(posts().map(r=>r.endpoint),['status/audit','settings/guard']);
+    assert.deepEqual(posts()[1].body,{id:profile.id,rev:'v1',enabled:true,plan:guardPlan});
+    assert.equal(requests.filter(r=>r.endpoint === 'status/index').length,2);
+    w.close();
+});
+
+test('A later audit without a validated plan removes the cached kill switch preview',async () => {
+    const row = {id:profile.id,rev:'v1',draft:profile,state:{audit:{guard_plan:guardPlan}}};
+    const {get,button,requests,w} = await page('en-US',false,true,'multi',{profiles:[row]});
+    assert.ok(button('Enable kill switch'));
+    button('Read rules and start 10-minute window').click();
+    await tick();
+    assert.ok(!button('Enable kill switch'));
+    assert.match(get('guard').textContent,/No compatible scope/);
+    assert.deepEqual(requests.filter(r=>r.method==='POST').map(r=>r.endpoint),['status/audit']);
+    w.close();
+});
+
+test('Saved kill switch shows its own scope and loaded state. Retry and disable require consent',async () => {
+    const guard = {...guardPlan,sources:['192.0.2.11','2001:db8::11']};
+    for (const loaded of [false,true]) {
+        const row = {id:profile.id,rev:'v1',draft:profile,guard,state:{guard_loaded:loaded,audit:{guard_plan:guardPlan}}};
+        const {get,button,w,requests} = await page('de-DE',false,true,'multi',{profiles:[row]});
+        const panel = get('guard').textContent;
+        assert.match(panel,loaded ? /Regeln geladen/ : /Regeln nicht geladen/);
+        assert.match(panel,/192\.0\.2\.11, 2001:db8::11/);
+        assert.doesNotMatch(panel,/192\.0\.2\.10|Nur IPv4/);
+        assert.ok(button('Kill Switch ausschalten'));
+        assert.equal(!!button('Regeln erneut laden'),!loaded);
+        const action = button(loaded ? 'Kill Switch ausschalten' : 'Regeln erneut laden');
+        let prompt;
+        w.confirm = text => {prompt = text; return false;};
+        action.click();
+        await tick();
+        assert.match(prompt,/192\.0\.2\.11, 2001:db8::11/);
+        assert.ok(requests.every(r=>r.method==='GET'));
+        w.confirm = () => true;
+        action.click();
+        await tick();
+        const posts = requests.filter(r=>r.method==='POST');
+        assert.deepEqual(posts.map(r=>r.endpoint),['settings/guard']);
+        assert.deepEqual(posts[0].body,{id:profile.id,rev:'v1',enabled:!loaded,plan:loaded ? null : guard});
+        w.close();
+    }
+});
+
+test('A failed kill switch removal warns that the previous firewall rules may remain active',async () => {
+    const row = {id:profile.id,rev:'v1',draft:profile,guard:guardPlan,state:{guard_loaded:true}};
+    const {get,button,w,error} = await page('en-US',false,true,'multi',{profiles:[row]});
+    error({error:'guard_reload'});
+    button('Disable kill switch').click();
+    await tick();
+    assert.match(get('msg').textContent,/Old rules may still be active/);
+    assert.match(get('guard').textContent,/Rules loaded/);
     w.close();
 });

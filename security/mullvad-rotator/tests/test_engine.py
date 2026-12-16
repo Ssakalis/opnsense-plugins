@@ -179,13 +179,70 @@ class Transaction(unittest.TestCase):
         self.assertEqual(self.eng().p['notify_channels'], ['native'])
         self.assertFalse(self.lab.actions)
 
-    def test_public_import_match_exposes_only_known_relay_digest(self):
+    def test_public_match_exposes_only_known_relays_transport_and_digest(self):
         client = self.service.index()['inventory']['clients'][0]
         signature = f"{BASE['serveraddress']}|51820|{BASE['pubkey']}"
-        self.assertEqual(client, dict(uuid=PEER, mullvad=dict(entry=A, exit=A,
+        self.assertEqual(client, dict(uuid=PEER, mullvad=dict(entry=A, exit=A, outer=4,
             digest=hashlib.sha256(signature.encode()).hexdigest())))
+        self.lab.values['serveraddress'] = ALL[0]['ipv6_addr_in']
+        self.assertEqual(self.service.index()['inventory']['clients'][0]['mullvad']['outer'], 6)
         self.lab.values['pubkey'] = 'unknown'
         self.assertEqual(self.service.index()['inventory']['clients'], [dict(uuid=PEER)])
+
+    def test_guard_is_separate_from_activation_and_never_takes_a_client_from_the_request(self):
+        plan = dict(sources=['192.0.2.10'], lan='lan', uplinks=['wan', 'wan2'])
+        calls = []
+
+        def guarded(op, **args):
+            if op == 'check':
+                return dict(supported=True, ha=False, routing_hash='test')
+            if op == 'guard':
+                row = self.lab.rows[self.key]
+                self.assertEqual(args['rev'], row['rev'])
+                row.update(guard=args['guard'], rev=args['next_rev'])
+                calls.append(args['guard'])
+                return {}
+            if op == 'reload_guard':
+                calls.append('reload')
+                return {}
+            return self.lab.native(op, **args)
+
+        self.service.native = guarded
+        self.service.kwargs['audit'] = lambda p, inv: dict(fingerprint=self.lab.fingerprint, guard_plan=plan, errors=True)
+        with self.assertRaisesRegex(ValueError, 'guard_scope'):
+            self.act('guard', enabled=True, plan=plan)
+        self.act('audit')
+        with self.assertRaisesRegex(ValueError, 'guard_scope'):
+            self.act('guard', enabled=True, plan=plan | dict(sources=['192.0.2.11']))
+        self.lab.fingerprint = 'changed'
+        with self.assertRaisesRegex(ValueError, 'guard_scope'):
+            self.act('guard', enabled=True, plan=plan)
+        self.act('audit')
+        self.assertEqual(calls, [])
+        rev = self.eng().row['rev']
+        with patch('routing.guard_loaded', return_value=False):
+            job = self.service.request('guard', dict(id=self.key, rev=rev, enabled=True, plan=plan))['job']
+            self.service.worker(job)
+            self.assertEqual(self.service.job(job)['error'], 'guard_reload')
+            self.assertEqual(self.eng().row['guard'], plan)
+            self.assertNotIn('audit', self.eng().live)
+            with patch.object(self.store, 'write', side_effect=OSError('full')):
+                with self.assertRaises(OSError):
+                    self.act('guard', enabled=False, plan=None)
+            self.assertEqual(self.eng().row['guard'], plan)
+            with self.assertRaisesRegex(ValueError, 'revision_changed'):
+                self.service.request('guard', dict(id=self.key, rev=rev, enabled=False, plan=None))
+            with self.assertRaisesRegex(ValueError, 'guard_reload'):
+                self.act('guard', enabled=False, plan=None)
+            self.assertEqual(self.eng().row['guard'], plan)
+        with patch('routing.guard_loaded', return_value=True):
+            self.assertTrue(self.act('guard', enabled=True, plan=plan)['enabled'])
+            self.assertFalse(self.act('guard', enabled=False, plan=None)['enabled'])
+        self.assertEqual(calls, [plan, 'reload', None, 'reload', plan, 'reload', None, 'reload'])
+        self.assertIsNone(self.eng().row['guard'])
+        self.assertTrue(self.eng().row['paused'])
+        self.assertIsNone(self.eng().row['active'])
+        self.assertFalse(self.lab.actions)
 
     def test_apply_notifications_without_touching_peer_schedule_or_pause(self):
         self.activate()

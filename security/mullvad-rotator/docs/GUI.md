@@ -1,8 +1,8 @@
 # VPN → Mullvad Rotator
 
 Diese Anleitung verwendet die Feldnamen der Plugin-Oberfläche. Menü und Seite sind unter
-`/ui/mullvadrotator/index` erreichbar. Der Assistent setzt eine bestehende funktionierende
-Mullvad-Konfiguration und ein isoliertes Testnetz voraus. Die Auswahl von Tunnel, Clients
+`/ui/mullvadrotator/index` erreichbar. Für die Rotation wird eine funktionierende
+Mullvad-Konfiguration in einem isolierten Testnetz benötigt. Die Auswahl von Tunnel, Clients
 und Uplinks **richtet keine Routen und keine Firewall-Regeln ein**.
 
 ## Vor dem ersten Entwurf
@@ -11,7 +11,7 @@ und Uplinks **richtet keine Routen und keine Firewall-Regeln ein**.
 * Für die Weboberfläche das Recht **Status and diagnostics** vergeben. **Configuration and activation**
   erlaubt Entwürfe, Aktivierung und Verwaltung der Nachweise. **Operate** erlaubt aktive Messungen,
   Katalogabruf, Prüfung und manuellen Wechsel. Eine abgewiesene Aktion ändert keine Berechtigung.
-* Einen bereits funktionierenden Peer mit IP als Endpoint verwenden. Bei einer Einzelverbindung
+* Einen funktionierenden Peer mit IP als Endpoint verwenden. Bei einer Einzelverbindung
   muss der Port 51820 zum verifizierten Relay gehören. Bei Multihop gehört die IP zum Entry,
   der Port und öffentliche Schlüssel zum Exit. Nie einen unbekannten Peer versuchsweise aktivieren.
 * In WireGuard **Disable Routes** für die verwaltete Instanz prüfen. Die WG-Schnittstelle
@@ -19,6 +19,39 @@ und Uplinks **richtet keine Routen und keine Firewall-Regeln ein**.
 * Unter **Firewall → Aliases** die tatsächlichen Quellen und lokalen Ziele als getrennte Aliase anlegen.
   Die Zuordnung von IPv6-Adressen separat absichern. Bei dynamischen Privacy-Adressen ein
   dediziertes geschütztes VLAN in Betracht ziehen.
+
+## Schnelleinrichtung
+
+**Neuer Tunnel** – Über HTTPS **Neues Profil → Neuen WireGuard-Tunnel anlegen** öffnen.
+Die Werte manuell eintragen oder eine einfache Mullvad-Konfiguration mit einem Peer auswählen.
+Unterstützt werden ein numerischer IPv4-Endpoint mit Port, eine IPv4-Tunneladresse mit /32
+und optional eine IPv6-Adresse mit /128. Für den Peer sind die Standardrouten vorgesehen.
+Keine Konfiguration mit zusätzlichem PSK oder eigenen Skripten verwenden.
+
+**Deaktiviert anlegen** speichert nach Bestätigung zunächst den Peer und dann die Instanz
+mit **Disable Routes** direkt in OPNsense. Dazu ist das native WireGuard-Konfigurationsrecht
+erforderlich. Der private Schlüssel geht über HTTPS an die native Instanzverwaltung und steht
+danach in der OPNsense-Konfiguration und ihren Sicherungen. Im Rotator-Profil stehen nur die
+Zuordnungen. Die neue Instanz und den Peer unter **VPN → WireGuard** prüfen und dort gezielt
+aktivieren. Interface und Gateway zuweisen, den Tunnel prüfen und das Inventar neu laden.
+Nach einem Abbruch zuerst in WireGuard nach den neu angelegten Einträgen sehen. Die beiden
+Speichervorgänge sind getrennt. Das Verwerfen eines Entwurfs löscht keine WireGuard-Objekte.
+
+**Bestehender Tunnel** – Wer nur eine lokale Datei mit einem vorhandenen Peer vergleichen
+möchte, verwendet den [lokalen Abgleich](Mullvad.md). Dafür genügt eine bereinigte Datei
+ohne private Schlüssel.
+
+Bei **Profile → Neues Profil** zuerst den Katalog laden, falls er fehlt.
+Mit **Übernehmen** lässt sich ein eindeutig erkannter, freier Mullvad-Tunnel auswählen.
+Der Vorschlag übernimmt Modus, Transport, Instanz, Peer, Interface, die aktuellen Länder
+und ein eindeutig zugeordnetes IPv4-Gateway in die Eingabefelder. Uplinks und Quellen
+selbst auswählen. Der Vorschlag verschwindet nach der ersten manuellen Eingabe.
+Den Zeitplan lässt die Oberfläche für neue Profile aus. Vorhandene Zeitpläne bleiben erhalten.
+
+Für einen einzelnen Client einen Host-Alias mit genau seiner festen IPv4-Adresse anlegen.
+Nach dem Speichern lässt sich die [WAN-Sperre](Routing.md) separat über **Routing und Kill Switch →
+Kill Switch prüfen** vorbereiten. Erst die bestätigte Aktion **Kill Switch einschalten** lädt die
+Regeln. Dies funktioniert auch bei pausiertem Profil.
 
 ## Beispiel für die Eingabefelder
 
@@ -30,7 +63,7 @@ zusammenhängende Bereiche mit Umschalt auswählen. Die Eingaben bleiben beim We
 | --- | --- | --- |
 | Profilname | Privat | Lokale Bezeichnung |
 | Multihop | aus | Standard für neue Profile. Ausgeschaltet wird ein Server mit UDP 51820 gewählt. Eingeschaltet verwendet das Profil getrennte Entry- und Exit-Server. |
-| WireGuard-Instanz | Mullvad Privat · wg7 · Instanz 7 | Die tatsächliche UUID wird über dem Formular angezeigt. |
+| WireGuard-Instanz | Mullvad Privat · wg7 · Instanz 7 | Die UUID steht unter **Technische Details**. |
 | Peer | Mullvad Router | Nur zugeordnete Peers. Beim Instanzwechsel neu wählen. |
 | Zugewiesenes Interface | MVWG · opt7 (wg7) | Keine andere WireGuard-Instanz wählen. |
 | Äußerer Transport | IPv4 | Unabhängig von der internen IPv6-Richtlinie. |
@@ -56,6 +89,8 @@ Gespeicherte Profile aus Version 0.1.0 ohne Schalterwert behalten Multihop.
    Bei der Ersteinrichtung ohne Katalog erscheint keine fiktive Serverliste.
    Bei Single-Hop die Filter für **Server** wählen. Bei Multihop **Entry** und **Exit** getrennt
    konfigurieren. **Nur ausgewählte** mit leerer Liste erlaubt kein Land.
+   Unter **Erweiterte Serverfilter** lassen sich lange Listen durchsuchen.
+   Versteckte Auswahlen bleiben erhalten. **Auswahl leeren** löscht die Auswahl der ganzen Liste.
    **Alle außer** mit leerer Liste sperrt kein Land. Profilweite Ausschlüsse heißen **Profilweit sperren** bzw. **Beide sperren**.
    Die Presets zeigen die konkrete Ländermenge zur Bestätigung. Sie ersetzen die Auswahl und
    ändern den Modus nicht. Fehlende Einträge bleiben bis zur bewussten Änderung erhalten.

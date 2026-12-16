@@ -71,12 +71,14 @@ namespace OPNsense\Core {
         public function object()
         {
             $config = new \SimpleXMLElement('<opnsense><system/></opnsense>');
-            $all = 'page-mullvadrotator-read,page-mullvadrotator-config,page-mullvadrotator-operate';
+            $all = 'page-mullvadrotator-read,page-mullvadrotator-config,page-mullvadrotator-operate,page-filter-api';
             $uid = 2000;
             foreach ([
                 'read' => 'page-mullvadrotator-read',
                 'operate' => 'page-mullvadrotator-operate',
                 'config' => 'page-mullvadrotator-config',
+                'firewall' => 'page-filter-api',
+                'guard' => 'page-mullvadrotator-config,page-filter-api',
                 'readonly' => $all . ',user-config-readonly',
                 'all' => $all,
                 'none' => ''
@@ -134,7 +136,7 @@ namespace {
     const ROUTES = [
         'read' => ['status', ['index', 'catalog', 'history', 'job', 'audit', 'preview', 'dashboard']],
         'config' => [
-            'settings', ['save', 'activate', 'pause', 'resume', 'remove', 'release', 'baseline', 'clear', 'record', 'notifytest']
+            'settings', ['save', 'activate', 'pause', 'resume', 'remove', 'release', 'baseline', 'clear', 'record', 'notifytest', 'guard']
         ],
         'operate' => ['service', ['rotate', 'manual', 'restore', 'check', 'measure', 'refresh']]
     ];
@@ -156,10 +158,11 @@ namespace {
         }
     });
     $acl = new OPNsense\Core\ACL\ACL(MODULE . '/models/OPNsense/MullvadRotator');
+    $firewall = new OPNsense\Core\ACL\ACL(CORE . '/models/OPNsense/Firewall');
     // Use the official XML reader to populate a private cache, the same data
     // structure read by the native ACL constructor in a deployed system.
     $fp = fopen(WORK . '/opnsense_acl_cache.json', 'xb');
-    fwrite($fp, json_encode($acl->get(), JSON_THROW_ON_ERROR));
+    fwrite($fp, json_encode($acl->get() + $firewall->get(), JSON_THROW_ON_ERROR));
     fclose($fp);
     session_save_path(WORK);
 
@@ -235,29 +238,32 @@ namespace {
             }
         }
         foreach ($actions as $action) {
+            $account = $action === 'guard' ? 'guard' : $role;
             $method = in_array($action, GETS, true) ? 'GET' : 'POST';
             $path = "$controller/$action" . (in_array($action, ['job', 'history'], true) ? '/' . ID : '');
             switch ($argv[1]) {
                 case 'acl':
-                    checkRoute($role, $path, $method, 401, 'invalid_external');
+                    checkRoute($account, $path, $method, 401, 'invalid_external');
                     checkRoute('anonymous', $path, $method, 401);
                     checkRoute('expired', $path, $method, 401);
-                    foreach (['none', 'read', 'operate', 'config'] as $other) {
-                        checkRoute($other, $path, $method, $other === $role ? $action : 403);
-                        checkRoute($other, $path, $method, $other === $role ? $action : 403, 'external');
+                    foreach (['none', 'read', 'operate', 'config', 'firewall', 'guard', 'all'] as $other) {
+                        $allowed = $other === 'all' || $other === $account || ($other === 'guard' && $role === 'config');
+                        $expected = $allowed ? $action : 403;
+                        checkRoute($other, $path, $method, $expected);
+                        checkRoute($other, $path, $method, $expected, 'external');
                     }
                     break;
                 case 'csrf':
                     if ($method === 'POST') {
-                        checkRoute($role, $path, $method, 403, '');
-                        checkRoute($role, $path, $method, 403, 'invalid');
-                        checkRoute($role, $path, $method, $action);
+                        checkRoute($account, $path, $method, 403, '');
+                        checkRoute($account, $path, $method, 403, 'invalid');
+                        checkRoute($account, $path, $method, $action);
                     }
                     break;
                 case 'routes':
                     foreach (['GET', 'POST', 'DELETE', 'PUT', 'PATCH'] as $verb) {
                         $expect = $method === 'GET' ? 'get_required' : 'post_required';
-                        checkRoute($role, $path, $verb, $method === $verb ? $action : $expect);
+                        checkRoute($account, $path, $verb, $method === $verb ? $action : $expect);
                     }
                     break;
                 case 'readonly':

@@ -1,5 +1,5 @@
 'use strict';
-/* Guided, read-only PF inspection. Observations never change a WireGuard tunnel. */
+/* Explicit kill switch controls and a separate read-only PF inspection. */
 window.mvClientCommands = (windows) => {
     const c = (windows ? 'curl.exe' : 'curl') + " -q --noproxy '*' -fsS --connect-timeout 4 --max-time 8";
     return [
@@ -11,7 +11,7 @@ window.mvClientCommands = (windows) => {
             'dig +time=3 +tries=1 "mv-$(date +%s)-$$.example.org." A'
     ].join('\n');
 };
-window.mvRouting = function (element, {profile:p, inventory:inv, t, api, job, notify}) {
+window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api, job, notify, setGuard}) {
     const {el, table, selector, note, tools, button} = window.mvUI;
     const tag = 'MV_NO_WAN_' + p.id.replaceAll('-', '').slice(0, 12).toUpperCase();
     const gateway = f => inv.gateways.find(g => g.uuid === p['gateway' + f]);
@@ -92,9 +92,61 @@ window.mvRouting = function (element, {profile:p, inventory:inv, t, api, job, no
         return {box, label};
     }
     const para = text => el('p', text);
-    element.replaceChildren(el('h3', p.name + ' · ' + nic(p.interface)),
-        note(t('The saved draft does not route any clients. Configure and verify native rules before activation. These steps never change them.',
-            'Der gespeicherte Entwurf routet keine Clients. Native Regeln vor Aktivierung einrichten und prüfen. Dieser Assistent ändert sie nie.')));
+    const guard = el('div');
+    guard.id = 'mv_guard';
+    guard.setAttribute('aria-live', 'polite');
+    const preview = button(t('Preview kill switch', 'Kill Switch prüfen'), inspect);
+    function renderGuard(report) {
+        const saved = status.guard;
+        const scope = saved || report?.guard_plan;
+        const loaded = status.state.guard_loaded === true;
+        const list = values => Array.isArray(values) && values.length && values.every(v => typeof v === 'string' && v.trim());
+        const valid = typeof scope?.lan === 'string' && scope.lan.trim() && list(scope.sources) && list(scope.uplinks);
+        let state = t('Not configured', 'Nicht eingerichtet');
+        if (saved) state = loaded ? t('Rules loaded', 'Regeln geladen') : t('Saved, rules not loaded', 'Gespeichert, Regeln nicht geladen');
+        else if (report) state = valid ? t('Preview', 'Vorschau') : t('No compatible scope', 'Kein passender Bereich');
+        guard.replaceChildren(el('h4', 'Kill Switch · ' + state),
+            para(t('When enabled, the kill switch blocks new direct connections over the listed uplinks. Configure VPN routing separately and test from the client.',
+                'Der eingeschaltete Kill Switch sperrt neue direkte Verbindungen über die aufgeführten Uplinks. VPN-Routing separat einrichten und vom Gerät aus testen.')));
+        if (!valid) {
+            guard.append(para(t('Use a host alias for one device with fixed addresses, one LAN and all direct uplinks.',
+                'Host-Alias für ein Gerät mit festen Adressen, ein LAN und alle direkten Uplinks wählen.')), tools(preview));
+            return;
+        }
+        const target = t('Source IPs', 'Quell-IPs') + ' · ' + scope.sources.join(', ') +
+            ' · LAN ' + scope.lan + ' · Uplinks ' + scope.uplinks.join(', ');
+        const ipv4 = scope.sources.some(ip => ip.includes(':')) ? '' :
+            t('IPv4 only. IPv6 connections are outside this block.', 'Nur IPv4. Diese Sperre erfasst keine IPv6-Verbindungen.');
+        guard.append(para(target));
+        if (ipv4) guard.append(note(ipv4, 'warning'));
+        const action = (label, enabled) => {
+            const control = button(label, () => {
+                const impact = enabled ?
+                    t('Block direct connections. Internet access may stop without working VPN routing.',
+                        'Direkte Verbindungen sperren. Ohne funktionierendes VPN-Routing kann der Internetzugang ausfallen.') :
+                    t('Remove this block. Direct internet access may be possible again.',
+                        'Diese Sperre entfernen. Direkter Internetzugang kann wieder möglich sein.');
+                const caution = t(
+                    'Reloading the firewall may apply other pending firewall changes. Existing connections may continue. Rotation and watchdog settings stay unchanged.',
+                    'Beim Neuladen können weitere ausstehende Firewall-Änderungen wirksam werden. Bestehende Verbindungen können offen bleiben. Rotation und Watchdog bleiben unverändert.');
+                const prompt = [label + '?', target, ipv4, impact, caution].filter(Boolean).join('\n\n');
+                if (control.isConnected && window.confirm(prompt)) return setGuard(enabled, enabled ? scope : null);
+            }, enabled ? 'primary' : 'danger');
+            return control;
+        };
+        const actions = tools();
+        if (!saved) actions.append(action(t('Enable kill switch', 'Kill Switch einschalten'), true), preview);
+        else {
+            if (!loaded) actions.append(action(t('Retry loading rules', 'Regeln erneut laden'), true));
+            actions.append(action(t('Disable kill switch', 'Kill Switch ausschalten'), false));
+        }
+        guard.append(actions);
+    }
+    renderGuard(status.state.audit);
+    element.replaceChildren(el('h3', p.name + ' · ' + nic(p.interface)), guard,
+        el('h4', t('Routing and checks', 'Routing und Prüfungen')),
+        para(t('The steps below only inspect the firewall. Configure and verify native routing rules before activation.',
+            'Die folgenden Schritte prüfen die Firewall nur lesend. Native Routing-Regeln vor der Aktivierung einrichten und prüfen.')));
     step(t('1 · Protected clients and local destinations', '1 · Geschützte Geräte und lokale Ziele'),
         tools(link('Aliases', '/ui/firewall/alias'), link('DHCP', '/ui/dnsmasq/settings'), link('Kea', '/ui/kea/dhcp/v4')),
         copy('IPv4  ' + p.source_alias + '\nIPv6  ' + (p.alias6 || p.source_alias) + '\n' +
@@ -165,8 +217,10 @@ window.mvRouting = function (element, {profile:p, inventory:inv, t, api, job, no
                 formatDelta(r.delta), !audit ? '—' : audit.fingerprint === r.fingerprint ? t('Current', 'Aktuell') : t('Expired', 'Veraltet')]), true));
     }
     async function inspect() {
+        if (!status.guard) renderGuard();
         const result = await job('audit');
         if (!result || !result.findings) return;
+        if (!status.guard) renderGuard(result);
         audit = result;
         start = Date.now();
         const states = {error: t('Error', 'Fehler'), unknown: t('Cannot verify', 'Nicht prüfbar'), plausible: t('Plausible', 'Plausibel')};

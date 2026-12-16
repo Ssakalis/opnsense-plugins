@@ -9,6 +9,7 @@
   #mv .mv-grid { max-height: 34em; overflow: auto; margin-bottom: 1em }
   #mv .mv-grid th { position: sticky; top: 0; background: Canvas; color: CanvasText }
   #mv table th, #mv .mv-grid td { vertical-align: middle }
+  #mv select[multiple] { overflow-y: auto !important }
   #mv #mv_profile_form .form-control { width: 100%; max-width: 100% }
   #mv #mv_profile_form tr > td:last-child { padding-left: 1em }
   #mv #mv_profile_form select[multiple] ~ a { display: none }

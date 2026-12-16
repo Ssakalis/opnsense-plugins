@@ -464,9 +464,56 @@ class Engine:
         self.live['watchdog'] = state
         self.runtime()
 
+    def set_guard(self, args):
+        """Only an explicit, revision-bound UI/API action may change the firewall hook."""
+        enabled, previous = args.get('enabled'), self.row.get('guard')
+        require(type(enabled) is bool and 'plan' in args, 'invalid_request')
+        with self.store.lock('config', wait=True):
+            inv = self.native('check', profile=self.row['draft'])
+            require(inv['supported'] and not inv['ha'], 'guard_scope')
+            plan = None
+            if enabled:
+                if previous:
+                    plan = previous  # retry a pending reload with the same pinned hosts
+                else:
+                    preview = self.live.get('audit', {})
+                    current = self.audit(self.row['draft'], inv)
+                    plan = current.get('guard_plan')
+                    require(plan and plan == preview.get('guard_plan') and
+                            current['fingerprint'] == preview.get('fingerprint'), 'guard_scope')
+                require(args['plan'] == plan, 'guard_scope')
+                for other in profiles.get_rows(self.native).values():
+                    if other['id'] != self.key and other.get('guard'):
+                        require(not set(plan['sources']).intersection(other['guard']['sources']), 'guard_conflict')
+            else:
+                require(previous and args['plan'] is None, 'invalid_request')
+
+            def save(binding):
+                rev = secrets.token_hex(16)
+                self.native('guard', id=self.key, rev=self.row['rev'], next_rev=rev,
+                            guard=binding, routing_hash=inv['routing_hash'])
+                self.row.update(rev=rev, guard=binding)
+
+            for key in ('audit', 'plan', 'preview'):
+                self.live.pop(key, None)
+            self.runtime()
+            if plan != previous:
+                save(plan)
+            try:
+                self.native('reload_guard')
+                require(routing.guard_loaded(self.key, plan, inv), 'guard_reload')
+            except Exception:
+                # Preserve the protected intent on disk if removal could not be confirmed.
+                if not enabled:
+                    save(previous)
+                raise ValueError('guard_reload') from None
+        return {'enabled': enabled}
+
     def run(self, action, args):
         require(not self.store.path(self.journal, False).exists(), 'recovery_required')
         require(self.row['rev'] == args.get('rev'), 'revision_changed')
+        if action == 'guard':
+            return self.set_guard(args)
         if action == 'activate' and profiles.notifications_only(self.row):
             # The active policy is identical in all tunnel and routing fields.
             # Preserve the pause flag, scheduler, baseline and selection history.

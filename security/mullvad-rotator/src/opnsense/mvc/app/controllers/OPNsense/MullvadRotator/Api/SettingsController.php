@@ -4,6 +4,20 @@ namespace OPNsense\MullvadRotator\Api;
 
 class SettingsController extends BridgeController
 {
+    public function guardAction()
+    {
+        $acl = new \OPNsense\Core\ACL();
+        $user = $this->getUserName();
+        if (
+            !$acl->isPageAccessible($user, '/api/firewall/filter/add_rule/') ||
+            !$acl->isPageAccessible($user, '/api/firewall/filter/apply')
+        ) {
+            $this->response->setStatusCode(403);
+            return ['ok' => false, 'error' => 'forbidden'];
+        }
+        return $this->dispatchRequest('guard');
+    }
+
     public function notifytestAction()
     {
         return $this->dispatchRequest('notifytest');

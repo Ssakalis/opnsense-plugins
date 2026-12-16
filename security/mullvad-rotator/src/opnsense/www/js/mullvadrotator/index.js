@@ -11,7 +11,7 @@ window.mvStart = async function () {
         routing: t('Routing and kill switch', 'Routing und Kill Switch'),
         history: t('History and diagnostics', 'Verlauf und Diagnose')
     };
-    let data, inventory, catalog, status, draft, history, zone, entrySamples;
+    let data, inventory, catalog, status, draft, history, zone, entrySamples, opened;
     let current = 'overview', dirty = false, busy = false, generation = 0;
     const localDate = epoch => epoch ? new Date(epoch * 1000).toLocaleString(de ? 'de-DE' : 'en-GB',
         {timeZone: zone, dateStyle:'medium',timeStyle:'medium'}) : unknown;
@@ -39,6 +39,7 @@ window.mvStart = async function () {
             state().pending ? t('Draft not applied', 'Entwurf nicht angewendet') : '';
     };
     function change(key, value) {
+        if (!dirty) get('suggestions')?.remove();
         draft[key] = value;
         dirty = true;
         sync();
@@ -58,6 +59,8 @@ window.mvStart = async function () {
         }
         if (first) {
             show(first.closest('section').id.slice(3));
+            const group = first.closest('details');
+            if (group) group.open = true;
             first.focus();
         }
     }
@@ -98,7 +101,7 @@ window.mvStart = async function () {
             get('work').textContent = '';
         }
     }
-    const settings = new Set(['activate','pause','resume','remove','release','baseline','clear','record','notifytest']);
+    const settings = new Set(['activate','pause','resume','remove','release','baseline','clear','record','notifytest','guard']);
     async function job(action, extra = {}) {
         if (dirty || (!status && action !== 'refresh')) throw new Error(saveHint);
         return exclusive(async () => {
@@ -189,6 +192,8 @@ window.mvStart = async function () {
     }
     function show(key) {
         current = key;
+        const setup = get('tunnel_setup');
+        if (key !== 'profiles' && setup) setup.open = false;
         for (const id of Object.keys(sections)) {
             get(id).hidden = id !== key;
             get('link_' + id).parentNode.classList.toggle('active', id === key);
@@ -219,8 +224,8 @@ window.mvStart = async function () {
             }), button(t('Reload','Neu laden'), async () => {
                 if (discard()) await reload(status?.id || '');
             }),
-            el('span', status ? status.paused ? explain('paused') :
-                status.active ? t('Active','Aktiv') : t('Inactive draft','Inaktiver Entwurf') : '—'),
+            el('span', !status ? '' : !status.active ? t('Inactive draft','Inaktiver Entwurf') :
+                status.paused ? explain('paused') : t('Active','Aktiv')),
             dirtyLabel
         );
         sync();
@@ -288,14 +293,16 @@ window.mvStart = async function () {
             const panel = get('profile_intro');
             panel.replaceChildren(el('h3', t('Profile draft', 'Profilentwurf') + ' · ' + mode(draft)));
             if (status?.active) panel.append(el('p',t('Active rules','Aktive Regeln') + ' · ' + mode(status.active)));
-            if (status) panel.append(el('p',t('Profile UUID','Profil-UUID') + ' · ' + status.id));
-            if (server) panel.append(el('p', serverLabel(server) + ' · ' + server.uuid +
-                ' · Disable Routes ' + explain(server.disableroutes)));
-            if (peer) panel.append(el('p', 'Peer · ' + peer.uuid));
+            if (status || server || peer) {
+                const ids = el('details');
+                ids.append(el('summary',t('Technical details','Technische Details')));
+                if (status) ids.append(el('p',t('Profile UUID','Profil-UUID') + ' · ' + status.id));
+                if (server) ids.append(el('p', serverLabel(server) + ' · ' + server.uuid +
+                    ' · Disable Routes ' + explain(server.disableroutes)));
+                if (peer) ids.append(el('p', 'Peer · ' + peer.uuid));
+                panel.append(ids);
+            }
             panel.append(setupLinks());
-            if (!status) panel.append(el('p', t(
-                'Prepare a dedicated WG gateway and separate source and local destination aliases. Save the draft to generate your rule plan.',
-                'Eigenes WG-Gateway sowie getrennte Aliase für Quellen und lokale Ziele vorbereiten. Entwurf für den individuellen Regelplan speichern.')));
             if (server && !eligible) panel.append(note(t(
                 'Check enabled state, Disable Routes, HA and peer assignment. Write access requires an exclusive enabled peer.',
                 'Aktivierung, Disable Routes, HA und Peer-Zuordnung prüfen. Schreiben erfordert einen exklusiven aktiven Peer.'), 'warning'));
@@ -303,7 +310,7 @@ window.mvStart = async function () {
         function rebind() {
             const server = selectedServer();
             const clients = inv.clients.filter(c => server?.peers.includes(c.uuid));
-            bind('peer','Peer',clients.map(c => [c.uuid, c.name + ' · ' + c.uuid]),details);
+            bind('peer','Peer',clients.map(c => [c.uuid, clients.length === 1 ? c.name : c.name + ' · ' + c.uuid]),details);
             bind('interface','Zugewiesenes Interface', interfaces.filter(([id]) =>
                 inv.interfaces.find(i => i.id === id).device === server?.interface), () => {
                 change('gateway4',''); change('gateway6',''); rebind();
@@ -339,15 +346,45 @@ window.mvStart = async function () {
         bind('alias6','IPv6-Quellalias',aliases);
         bind('ipv6','IPv6-Richtlinie',[['block',t('Block external IPv6','Externes IPv6 sperren')],['tunnel',t('Tunnel IPv6','IPv6 tunneln')]]);
         rebind();
-        const warning = t('Selection alone routes no clients. Configure native aliases, firewall rules and NAT in the routing assistant.',
-            'Die Auswahl allein routet keine Clients. Native Aliase, Firewall-Regeln und NAT anhand des Routing-Assistenten einrichten.');
-        for (const key of ['server','source_alias']) {
-            get(key).closest('tr').lastElementChild.replaceChildren(el('strong',warning));
+        get('server').closest('tr').lastElementChild.textContent = t(
+            'Choose a dedicated tunnel with Disable Routes enabled.', 'Eigenen Tunnel mit aktivem „Disable Routes“ wählen.');
+        get('source_alias').closest('tr').lastElementChild.textContent = t(
+            'Only include the intended clients. For a single device, use a host alias with just its IP. Selection alone routes no clients.',
+            'Nur die gewünschten Clients eintragen. Für ein Gerät einen Hostalias mit genau seiner IP verwenden. Die Auswahl allein routet keine Clients.');
+        get('local_alias').closest('tr').lastElementChild.textContent = t(
+            'Use a separate alias for local networks.', 'Einen eigenen Alias für die lokalen Netze wählen.');
+        get('ipv6').closest('tr').lastElementChild.textContent = t(
+            'Enforce this policy with native firewall rules.', 'Diese Vorgabe mit Firewall-Regeln in OPNsense umsetzen.');
+        let suggestions;
+        if (!status && !dirty) {
+            suggestions = el('div');
+            suggestions.id = 'mv_suggestions';
+            get('profile_intro').querySelector('h3').after(suggestions);
         }
         const actions = get('profile_actions');
         actions.replaceChildren(footer());
-        actions.append(window.mvMullvad({inventory, catalog, status, draft, now:data.now, change,
+        actions.append(window.mvMullvad({inventory, catalog, status, draft, now:data.now, opened, change,
+            suggestions, profiles:data.profiles, refresh:() => run('refresh'),
             redraw:() => { renderProfile(); renderCatalog(); renderOverview(); renderRotation(); }}));
+        if (suggestions) {
+            suggestions.append(window.mvTunnelSetup({inventory, exclusive, reload:async created => {
+                await reload('');
+                const server = inventory.servers.find(s => s.uuid === created?.server);
+                const peer = inventory.clients.find(c => c.uuid === created?.peer);
+                if (server?.enabled === false && peer?.enabled === false && server.peers.includes(peer.uuid)) {
+                    change('name', server.name);
+                    change('server', server.uuid);
+                    change('instance', server.instance);
+                    change('peer', peer.uuid);
+                    if (peer.mullvad) change('multihop', peer.mullvad.entry !== peer.mullvad.exit);
+                    renderProfile();
+                    renderCatalog();
+                    renderRotation();
+                    renderOverview();
+                }
+                return inventory;
+            }}));
+        }
         if (!status) return;
         const admin = tools();
         if (status.active && !state().released) {
@@ -381,7 +418,13 @@ window.mvStart = async function () {
         if (status?.active && s.current_allowed === false) panel.append(note(explain('excluded_current'), 'danger'));
         if (s.critical) panel.append(note(t('Automation stopped. Compare the native peer, loaded endpoint, baseline and history. Resolve conflicts before recovery.',
             'Automatik gestoppt. Nativen Peer, geladenen Endpoint, Baseline und Verlauf vergleichen. Konflikte vor der Wiederherstellung klären.'), 'danger'));
-        if (!status || !status.active || s.pending || s.released || !audit.verified) {
+        if (!status) {
+            panel.append(el('p', t('Use an existing Mullvad tunnel or create one in WireGuard. Saving a profile draft leaves WireGuard and firewall rules unchanged.',
+                'Vorhandenen Mullvad-Tunnel nutzen oder einen neuen in WireGuard anlegen. Beim Speichern eines Profilentwurfs bleiben WireGuard und Firewall-Regeln unverändert.')),
+                button(t('Choose or create a tunnel','Tunnel wählen oder anlegen'), () => show('profiles'), 'primary'));
+            return;
+        }
+        if (!status.active || s.pending || s.released || !audit.verified) {
             const steps = el('ol');
             const step = (needed, key, title) => {
                 if (!needed) return;
@@ -389,14 +432,12 @@ window.mvStart = async function () {
                 line.append(button(title, () => show(key), 'link'));
                 steps.append(line);
             };
-            step(!status,'profiles', t('Choose the existing tunnel and save the draft', 'Vorhandenen Tunnel wählen und Entwurf speichern'));
-            step(!data.catalog.fetched || !status?.active || s.pending, 'catalog', t('Fetch relays and check the allowed countries', 'Relays abrufen und Länder prüfen'));
+            step(!data.catalog.fetched || !status.active || s.pending, 'catalog', t('Check servers and countries', 'Server und Länder prüfen'));
             step(!audit.verified, 'routing', t('Set up protection, audit the rules and document both families', 'Schutz einrichten, Regeln prüfen und beide Familien dokumentieren'));
             step(!s.preview?.ranked?.length,'rotation', t('Preview a rotation', 'Rotation in der Vorschau prüfen'));
-            step(!status?.active || s.pending || s.released,'rotation',t('Apply the draft with a verified switch','Entwurf mit geprüftem Wechsel übernehmen'));
+            step(!status.active || s.pending || s.released,'rotation',t('Apply the draft with a verified switch','Entwurf mit geprüftem Wechsel übernehmen'));
             panel.append(steps);
         }
-        if (!status) return;
         const server = inventory.servers.find(i => i.uuid === p.server);
         const peer = inventory.clients.find(i => i.uuid === p.peer);
         const gateway = k => inventory.gateways.find(g => g.uuid === k)?.name || unknown;
@@ -421,6 +462,10 @@ window.mvStart = async function () {
             ['Peer',peer?.name],['Interface',p.interface],
             ['Gateway IPv4',gateway(p.gateway4)],['Gateway IPv6',p.ipv6 === 'tunnel' ? gateway(p.gateway6) : t('Block externally','Extern sperren')],
             [t('Source alias','Quellalias'),[p.source_alias,p.alias6].filter(Boolean).join(' · ')],
+            ['Kill Switch', status.guard ? [s.guard_loaded ? t('Rules loaded','Regeln geladen') :
+                t('Saved, verify rules','Gespeichert, Regeln prüfen'), status.guard.sources.join(', '),
+                status.guard.uplinks.join(', ')].join(' · ') :
+                button(t('Set up protection','Sperre einrichten'),() => show('routing'),'link')],
             [oneServer ? t('Configured server','Konfigurierter Server') : t('Configured entry','Konfigurierter Entry'),hop(pair[0])],
             [t('Configured endpoint','Konfigurierter Endpoint'),addr ? [addr.serveraddress,'UDP ' + addr.serverport].join(' · ') : unknown],
             [t('Loaded endpoint','Geladener Endpoint'),runtime.loaded_endpoint],
@@ -655,6 +700,7 @@ window.mvStart = async function () {
     }
     async function reload(id) {
         const seq = ++generation;
+        const started = performance.now();
         const next = await api('status/index');
         const row = id === undefined ? next.profiles[0] : next.profiles.find(p => p.id === id);
         // Never bind a stale profile picker to an unrelated remaining profile.
@@ -665,11 +711,13 @@ window.mvStart = async function () {
         ]);
         if (seq !== generation) return;
         data = next;
+        opened = started;
         inventory = data.inventory;
         zone = inventory.timezone || 'UTC';
         if (row?.rev !== status?.rev || row?.id !== status?.id) entrySamples = null;
         status = row;
         draft = structuredClone(row?.draft || data.defaults);
+        if (!row) draft.schedule = false;
         draft.multihop ??= Boolean(row);
         catalog = {relays:[],...relays};
         history = {history:[],checks:[],records:[],...events};
@@ -687,7 +735,8 @@ window.mvStart = async function () {
         const route = get('routing');
         route.replaceChildren();
         if (status) {
-            window.mvRouting(route, {profile:profile(),inventory,status,t,api,job,notify,reload:() => reload(status.id)});
+            window.mvRouting(route, {profile:profile(),inventory,status,t,api,job,notify,reload:() => reload(status.id),
+                setGuard:(enabled,plan) => run('guard',{enabled,plan})});
         } else route.append(note(saveHint), setupLinks());
     }
     get('profile_form').onsubmit = e => {e.preventDefault();};

@@ -16,7 +16,7 @@ for path in Path('src').rglob('*.xml'):
 print('Python and XML syntax OK')
 PY
 if command -v php >/dev/null; then
-    for script in $(find src tests -name '*.php'); do php -l "$script"; done
+    for script in $(find src tests \( -name '*.php' -o -name '*.inc' \)); do php -l "$script"; done
 else
     echo 'Skipped PHP checks. PHP CLI unavailable.'
 fi
