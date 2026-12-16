@@ -1,5 +1,26 @@
 # Testbericht für Mullvad Rotator
 
+## Live-Test mit 0.6.0
+
+**Der hybride Schlüsselaustausch funktionierte mit einem und mit zwei echten Mullvad-Servern.** Am 16. Dezember 2026 haben wir den Rotator und das optionale Hilfsprogramm über die signierte Paketquelle von 0.5.1 auf 0.6.0 aktualisiert. Die Testumgebung lief mit OPNsense CE 26.7.11p1 und FreeBSD 15.1 amd64. Für den Test nutzten wir IPv4 und MTU 1280.
+
+| Prüfung | Beobachtung |
+|---|---|
+| Paket und Herkunft | Drei getrennte FreeBSD-Builds lieferten dieselbe ausführbare Datei. Die installierte Datei entsprach dem signierten Paket. [Quellstand und Prüfsummen](Helper.md) |
+| Multihop | Der zweite Austausch lief durch den geschützten Einstieg. Der temporäre Zusatzschlüssel für den Ausstieg war geladen, die Weiterleitung aktiv. Die Oberfläche zeigte „Sitzung zugeordnet · ML-KEM-1024 + HQC-256“. Die Rotator-Probe ergab rund 16 ms. |
+| Kill-Switch bei Multihop | Vor und nach dem Ausfall erreichte der IPv4-Client dasselbe Prüfziel auf TCP-Port 80 und 443. Bei ausgeschalteter WireGuard-Schnittstelle liefen beide neuen Verbindungen in einen Timeout. Auch HTTPS mit vorgegebener Zieladresse scheiterte. Die Sperrregel blieb geladen. |
+| Wiederverbindung | Nach dem Einschalten bestätigten Rotator und Client erneut denselben erwarteten Ausstieg. Die Zähler für gesendete und empfangene Daten stiegen. |
+| Single-Hop | Der Wechsel auf einen einzelnen Server gelang mit beiden Verfahren. Die Rotator-Probe ergab rund 11 ms. Für beide Betriebsarten bestätigten Client-Anfragen mit und ohne DNS-Auflösung und die HTTPS-Probe des Rotators den gewählten Ausstieg. |
+| Rückkehr | Ursprüngliches Profil, Serverpaar, Zeitplan und MTU 1420 wurden wiederhergestellt. Es blieb kein temporärer Zusatzschlüssel oder Weiterleitungsprozess aktiv. Die Anzeige für die hybride Sitzung verschwand. |
+
+### Was der Nachweis abdeckt
+
+Der [Helfer](https://github.com/Ssakalis/opnsense-plugins/blob/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/pq/exchange.go#L110-L163) verlangt pro Server beide Antworten und kombiniert die beiden Ergebnisse nach dem [Mullvad-Protokoll](https://github.com/mullvad/mullvadvpn-app/blob/main/talpid-tunnel-config-client/proto/ephemeralpeer.proto). Er vergleicht den gesetzten Zusatzschlüssel des Ausstiegs [direkt im WireGuard-Kernel](https://github.com/Ssakalis/opnsense-plugins/blob/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/pq/main.go#L202-L215). Zusammen mit dem Datenverkehr und dem bestätigten Ausstieg ergibt das einen Funktionsnachweis für diese Sitzungen. Die Anzeige ist keine unabhängige Bestätigung durch Mullvad. Die Quantenresistenz bleibt experimentell.
+
+Im [FreeBSD-Labor](https://github.com/Ssakalis/opnsense-plugins/actions/runs/49800534382) prüften wir zusätzlich fehlerhafte und unvollständige Antworten sowie die Übergabe an WireGuard in einem isolierten VNET-Jail. Der Live-Ausfalltest umfasste einen IPv4-Client und ein Prüfziel bei Multihop. IPv6, DNS-Leaks, ein stiller Ausfall bei aktiver Schnittstelle und Langzeitbetrieb wurden nicht getestet. Die Latenzen sind Momentaufnahmen.
+
+[Signierter Build](https://github.com/Ssakalis/opnsense-plugins/actions/runs/49801686710) · [Prüfung der öffentlichen Paketquelle](https://github.com/Ssakalis/opnsense-plugins/actions/runs/49804008883) · [Eigener Testablauf](Lab.md)
+
 ## Live-Test mit 0.5.1
 
 **Multihop mit Quantenresistenz hat im Test funktioniert.** Auf OPNsense CE 26.7.11p1 mit FreeBSD 15.1 amd64 haben wir am 16. Dezember 2026 das Plugin und das optionale Hilfsprogramm über die signierte Paketquelle von 0.5.0 auf 0.5.1 aktualisiert. Die Funktion bleibt experimentell. Neue Profile starten mit ausgeschalteter Quantenresistenz.

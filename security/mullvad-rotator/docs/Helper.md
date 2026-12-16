@@ -4,7 +4,7 @@
 
 **Ab 0.6.0** aktiviert ein Schalter ML-KEM-1024 und HQC-256 gemeinsam. Der Helfer kombiniert die Ergebnisse beider Verfahren für jeden Server zu einem Zusatzschlüssel. Er folgt dabei dem [Protokoll der Mullvad-App](https://github.com/mullvad/mullvadvpn-app/tree/main/talpid-tunnel-config-client). Liefert ein Server nur einen der beiden benötigten Werte, bricht der Helfer die Aushandlung ab. Eine laufende Sitzung aus 0.5.x muss neu ausgehandelt werden.
 
-[Aktueller Quellcode](https://github.com/Ssakalis/opnsense-plugins/tree/main/security/mullvad-rotator/pq) · [Releases](https://github.com/Ssakalis/opnsense-plugins/releases) · [Testbericht](Tests.md) · [English](Helper.en.md)
+[Quellcode von 0.6.0](https://github.com/Ssakalis/opnsense-plugins/tree/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/pq) · [Stable 0.6.0](https://github.com/Ssakalis/opnsense-plugins/releases/tag/opnsense-stable-c92eb359cdeb3d1001972b1021ecf8cd2dd90e31) · [Testbericht](Tests.md) · [English](Helper.en.md)
 
 ## Was passiert bei der Installation?
 
@@ -25,7 +25,7 @@ Bei einem Fehler kann der Internetzugang des Testgeräts gesperrt bleiben. Vor d
 
 ## Wie kann ich das prüfen?
 
-Den genauen Quellstand findest du im Quellarchiv des [Releases](https://github.com/Ssakalis/opnsense-plugins/releases) mit dem Paket `mullvad-rotator-pq-0.6.0.pkg` unter `security/mullvad-rotator/pq`. Für den [Schlüsselaustausch](https://github.com/Ssakalis/opnsense-plugins/blob/main/security/mullvad-rotator/pq/exchange.go) nutzt der Helfer Go mit `crypto/mlkem` und den [mitgelieferten HQC-Code von PQClean](https://github.com/Ssakalis/opnsense-plugins/tree/main/security/mullvad-rotator/pq/internal/hqc). Außerdem kannst du die [Paketinstallation](https://github.com/Ssakalis/opnsense-plugins/blob/main/security/mullvad-rotator/src/opnsense/scripts/MullvadRotator/companion.py), den [Aufruf durch den Rotator](https://github.com/Ssakalis/opnsense-plugins/blob/main/security/mullvad-rotator/src/opnsense/scripts/MullvadRotator/quantum.py) und die [Übergabe an WireGuard](https://github.com/Ssakalis/opnsense-plugins/blob/main/security/mullvad-rotator/pq/main.go) prüfen. Die Quellcode-Links zeigen den aktuellen Entwicklungsstand.
+Den genauen Quellstand findest du im Quellarchiv des [Stable 0.6.0](https://github.com/Ssakalis/opnsense-plugins/releases/tag/opnsense-stable-c92eb359cdeb3d1001972b1021ecf8cd2dd90e31) mit dem Paket `mullvad-rotator-pq-0.6.0.pkg` unter `security/mullvad-rotator/pq`. Für den [Schlüsselaustausch](https://github.com/Ssakalis/opnsense-plugins/blob/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/pq/exchange.go) nutzt der Helfer Go mit `crypto/mlkem` und den [mitgelieferten HQC-Code von PQClean](https://github.com/Ssakalis/opnsense-plugins/tree/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/pq/internal/hqc). Außerdem kannst du die [Paketinstallation](https://github.com/Ssakalis/opnsense-plugins/blob/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/src/opnsense/scripts/MullvadRotator/companion.py), den [Aufruf durch den Rotator](https://github.com/Ssakalis/opnsense-plugins/blob/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/src/opnsense/scripts/MullvadRotator/quantum.py) und die [Übergabe an WireGuard](https://github.com/Ssakalis/opnsense-plugins/blob/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/pq/main.go) prüfen. Die Links zeigen auf den genauen Quellstand von 0.6.0.
 
 Gleiche den SHA-256-Wert des Downloads mit dem Eintrag unter `files` im signaturgeprüften Manifest `release.json` dieses Releases ab. Dazu den [Fingerabdruck des Schlüssels unabhängig bestätigen](../README.md#installation-aus-dem-stable-kanal).
 
@@ -43,6 +43,13 @@ sha256 -q /usr/local/libexec/mullvad-rotator-pq
 ```
 
 Bei einer Abweichung die Installation abbrechen und den Rotator erst nach Klärung wieder öffnen. [So lässt sich der Helfer selbst bauen](Build.md#optional-freebsd-helper)
+
+### SHA-256 für Stable 0.6.0 auf FreeBSD amd64
+
+Drei FreeBSD-Builds und das installierte Hilfsprogramm stimmten bytegenau überein. Im [Live-Test](Tests.md) funktionierten Single-Hop und Multihop mit beiden Verfahren.
+
+- Paket `mullvad-rotator-pq-0.6.0.pkg` · `f948b0a903023f1ce0a72819babce69e597228bc92812a9a8dfdf57d63dbec23`
+- Entpackte Programmdatei · `e728541e9d2cb36297658fa619fc6ef071914203cd2442d91fc5584e3a8720b5`
 
 ### Archivierte Prüfsummen nur für Stable 0.5.1
 

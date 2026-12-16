@@ -12,7 +12,7 @@ Diese Sammlung enthält unabhängige Plugins für OPNsense. Jedes Plugin hat ein
 
 [Über den signierten Stable-Kanal installieren](security/mullvad-rotator/README.md#installation-aus-dem-stable-kanal) · [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releases) · [Schnellstart für ein Gerät](security/mullvad-rotator/docs/Schnellstart.md)
 
-Vor der ersten Installation den Fingerabdruck des öffentlichen Schlüssels über einen unabhängigen, vertrauenswürdigen Kontakt bestätigen. Der [Live-Test mit 0.5.1](security/mullvad-rotator/docs/Tests.md) dokumentiert Multihop mit Quantenresistenz und den IPv4-Ausfalltest für einen Client.
+Vor der ersten Installation den Fingerabdruck des öffentlichen Schlüssels über einen unabhängigen, vertrauenswürdigen Kontakt bestätigen. Der [Live-Test mit 0.6.0](security/mullvad-rotator/docs/Tests.md) dokumentiert Single-Hop und Multihop mit ML-KEM-1024 und HQC-256 und den IPv4-Ausfalltest für einen Client.
 
 ### Neu in 0.6.0
 
@@ -63,7 +63,7 @@ Für die Installation [SsakalisPlugins einrichten](security/mullvad-rotator/READ
 
 Neue Profile verwenden einen Server. Für getrennte Entry- und Exit-Server im Menü **VPN → Mullvad Rotator → Profile** die Option **Multihop** einschalten. Profile aus 0.1.0 behalten Multihop. Eine Änderung wird erst nach Vorschau und erfolgreicher Aktivierung wirksam.
 
-Die Auswahl eines Quellalias routet keine Geräte. Richte Freigaben, NAT, DNS und Gateways in OPNsense ein. Für einen einzelnen IPv4-Client kann der Rotator eine vorhandene LAN-Freigabe anpassen, eine Sperre direkt darunter ergänzen und die Routerprobe absichern. Erst wenn du den Kill Switch gesondert bestätigst, lädt OPNsense die Filterregeln neu. Die LAN-Regeln bleiben nach dem Ausschalten bestehen. Beim Live-Test mit 0.5.1 scheiterten neue Verbindungen eines IPv4-Clients zum Prüfziel auf TCP-Port 80 und 443, solange die WireGuard-Schnittstelle ausgeschaltet war. Prüfe den Schutz für deine eigenen Geräte und Ausfallszenarien im Labor.
+Die Auswahl eines Quellalias routet keine Geräte. Richte Freigaben, NAT, DNS und Gateways in OPNsense ein. Für einen einzelnen IPv4-Client kann der Rotator eine vorhandene LAN-Freigabe anpassen, eine Sperre direkt darunter ergänzen und die Routerprobe absichern. Erst wenn du den Kill Switch gesondert bestätigst, lädt OPNsense die Filterregeln neu. Die LAN-Regeln bleiben nach dem Ausschalten bestehen. Beim Live-Test mit 0.6.0 scheiterten neue Verbindungen eines IPv4-Clients zum Prüfziel auf TCP-Port 80 und 443, solange die WireGuard-Schnittstelle ausgeschaltet war. Prüfe den Schutz für deine eigenen Geräte und Ausfallszenarien im Labor.
 
 [Einrichtung](security/mullvad-rotator/docs/GUI.md) · [Routing und Kill Switch](security/mullvad-rotator/docs/Routing.md) · [Testbericht](security/mullvad-rotator/docs/Tests.md) · [Laborplan](security/mullvad-rotator/docs/Lab.md)
 
@@ -83,7 +83,7 @@ New profiles use a single server. Enable **VPN → Mullvad Rotator → Profiles 
 
 For clients that only use IPv4, choose **IPv4 only** under **Profiles → IPv6 policy**. This mode leaves IPv6 outside the VPN and the checks. The default remains **Block external IPv6**.
 
-The optional [kill switch](security/mullvad-rotator/docs/Routing.md) blocks direct WAN access for one fixed IPv4 address and an optional fixed IPv6 address on one LAN. For a single IPv4 client it can also update an existing LAN pass, add an adjacent block and protect the router probe path. Confirming a change reloads the firewall filter. The LAN rules remain after disabling the switch. In the [0.5.1 live test](security/mullvad-rotator/docs/Tests.md), one IPv4 client could not open new connections to the test target on TCP ports 80 and 443 while the WireGuard interface was down. Test your own clients and failure scenarios in a lab.
+The optional [kill switch](security/mullvad-rotator/docs/Routing.md) blocks direct WAN access for one fixed IPv4 address and an optional fixed IPv6 address on one LAN. For a single IPv4 client it can also update an existing LAN pass, add an adjacent block and protect the router probe path. Confirming a change reloads the firewall filter. The LAN rules remain after disabling the switch. In the [0.6.0 live test](security/mullvad-rotator/docs/Tests.md), one IPv4 client could not open new connections to the test target on TCP ports 80 and 443 while the WireGuard interface was down. Test your own clients and failure scenarios in a lab.
 
 ### Optional features and distribution
 
