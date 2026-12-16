@@ -3,6 +3,7 @@
 const rootUrl = '/ui/mullvadrotator/index';
 const apiUrl = '/api/mullvadrotator/';
 const de = /^de/i.test(document.documentElement.lang);
+const decimals = new Intl.NumberFormat(de ? 'de-DE' : 'en-GB', {maximumFractionDigits:2});
 const t = (en, german) => de ? german : en;
 const unknown = t('Unknown', 'Unbekannt');
 const labels = {
@@ -56,8 +57,10 @@ function timestamp(time, zone) {
     }) : '—';
 }
 
-function place(relay) {
-    return relay ? [relay.country_code, relay.city_name, relay.hostname].filter(Boolean).join(' · ') : unknown;
+function measurement(value, unit) {
+    if (!Number.isFinite(value)) return '—';
+    const text = value > 0 && value < 0.01 ? '<' + decimals.format(0.01) : decimals.format(value);
+    return text + unit;
 }
 
 function spark(samples, key, title, unit, zone) {
@@ -72,7 +75,7 @@ function spark(samples, key, title, unit, zone) {
     const graph = create('svg', {
         viewBox: '0 0 192 22', width: '100%', height: 22,
         preserveAspectRatio: 'none', role: 'img',
-        'aria-label': title + ' · ' + values.map(value => Number.isFinite(value) ? value : '—').join(', ')
+        'aria-label': title + ' · ' + values.map(value => measurement(value,unit)).join(' · ')
     });
     const accent = {ms:'#3284bf', loss:'#d97728', jitter:'#8b77c2', passed:'#249989'};
     graph.style.display = 'block';
@@ -84,7 +87,7 @@ function spark(samples, key, title, unit, zone) {
             x:192 - (values.length - i) * 4, y:21 - height, width:3, height, fill:accent[key]
         });
         const hint = create('title', {});
-        hint.textContent = timestamp(samples[i].time, zone) + ' · ' + title + ' ' + value + unit;
+        hint.textContent = timestamp(samples[i].time, zone) + ' · ' + title + ' ' + measurement(value,unit);
         bar.append(hint);
         graph.append(bar);
     });
@@ -94,6 +97,7 @@ function spark(samples, key, title, unit, zone) {
 export default class MullvadRotator extends BaseWidget {
     constructor(config) {
         super(config);
+        this.resizeHandles = 'e, w';
         this.tickTimeout = 60;
         this.timeoutPeriod = 45000;
         this.retryLimit = 0; // A timed-out POST may already be queued.
@@ -102,18 +106,30 @@ export default class MullvadRotator extends BaseWidget {
         this.selected = null;
     }
 
-    getGridOptions() {
-        return {sizeToContent: 760, minW: 2};
+    onMarkupRendered() {
+        // Inherit dashboard auto-sizing. An explicit grid option makes OPNsense
+        // use the saved height as a cap. Older dashboards also saved the cap itself.
+        const box = document.getElementById('mvr-widget-' + this.id);
+        const cell = box.closest('.grid-stack-item');
+        const node = cell?.gridstackNode;
+        if (Number.isInteger(node?.sizeToContent)) node.grid.update(cell, {sizeToContent:true});
+
+        // The dashboard observes the cell. Its contents can reflow independently
+        // when fonts load, the user selects a profile or job messages change.
+        this.contentObserver = new ResizeObserver(() => this.config.callbacks.updateGrid());
+        this.contentObserver.observe(box);
     }
 
     getMarkup() {
         return $('<div>').attr('id', 'mvr-widget-' + this.id).css({
-            'overflow-wrap': 'anywhere', 'text-align':'left', 'font-variant-numeric':'tabular-nums'
+            'overflow-wrap': 'anywhere', 'text-align':'left', 'font-variant-numeric':'tabular-nums',
+            'text-wrap':'balance', 'padding':'0 5px 6px'
         });
     }
 
     onWidgetClose() {
         this.closed = true;
+        this.contentObserver?.disconnect();
         super.onWidgetClose();
     }
 
@@ -174,10 +190,12 @@ export default class MullvadRotator extends BaseWidget {
 
         const line = (title, value, css = '') => {
             const group = element('div');
-            group.style.cssText = 'display:flex;justify-content:space-between;gap:8px;margin:4px 0';
-            const label = element('span', title);
+            group.style.cssText = 'display:flex;flex-wrap:wrap;align-items:baseline;gap:0 6px;margin:4px 0';
+            const label = element('small', title);
             label.style.opacity = '.82';
-            group.append(label, element('span', value, 'text-right ' + css));
+            const field = element('span', value, 'text-right ' + css);
+            field.style.marginLeft = 'auto';
+            group.append(label, field);
             box.append(group);
             return group;
         };
@@ -194,18 +212,26 @@ export default class MullvadRotator extends BaseWidget {
         const headline = line(flags.join(' · '), status, 'label label-' +
             (alarm ? 'danger' : row.status === 'healthy' ? 'success' : 'default'));
         headline.style.cssText += ';font-weight:600;align-items:center;margin-bottom:8px';
-        headline.lastChild.style.cssText = 'font-size:.88em;white-space:normal;color:#fff;background-color:' +
+        headline.lastChild.style.cssText += ';font-size:.88em;white-space:normal;color:#fff;background-color:' +
             (alarm ? '#a73333' : row.status === 'healthy' ? '#1b7055' : '#596476');
         if (!this.data.catalog_ok) box.append(element('small', t('Check relay catalog', 'Serverkatalog prüfen'), 'text-warning'));
 
+        const relayLine = (label, relay) => {
+            const field = line(label, relay ? '' : unknown).lastChild;
+            if (!relay) return;
+            field.style.cssText += ';display:flex;flex-wrap:wrap;justify-content:flex-end;column-gap:6px';
+            const location = [relay.country_code, relay.city_name].filter(Boolean).join(' · ');
+            if (location) field.append(element('span',location));
+            if (relay.hostname) field.append(element('span',relay.hostname));
+        };
         if (row.entry && row.entry.hostname === row.exit?.hostname) {
-            line('Server', place(row.entry));
+            relayLine('Server', row.entry);
         } else {
-            line('Entry', place(row.entry));
-            line('Exit', place(row.exit));
+            relayLine('Entry', row.entry);
+            relayLine('Exit', row.exit);
         }
         line(t('Loaded endpoint', 'Geladener Endpoint'), row.loaded || unknown);
-        line(t('Last exit confirmation', 'Letzte Exit-Bestätigung'), row.exit_mismatch ?
+        line(t('Exit confirmed', 'Exit bestätigt'), row.exit_mismatch ?
             t('Wrong exit', 'Falscher Exit') : row.confirmed ?
                 timestamp(row.confirmed,row.timezone) : t('No evidence', 'Kein Nachweis'));
         line(t('Handshake age', 'Handshake-Alter'), age(now,row.handshake));
@@ -227,7 +253,7 @@ export default class MullvadRotator extends BaseWidget {
                 ['jitter',t('Jitter','Schwankung'),' ms'], ['passed',t('Checks passed','Prüferfolg'),'']
             ];
             for (const [key,label,unit] of graphs) {
-                const value = Number.isFinite(last[key]) ? last[key] + unit : '—';
+                const value = measurement(last[key],unit);
                 const panel = element('div');
                 panel.style.cssText = 'display:flex;flex-direction:column;justify-content:space-between;gap:4px';
                 const heading = element('div');
@@ -253,6 +279,9 @@ export default class MullvadRotator extends BaseWidget {
 
         const actions = element('div');
         actions.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:8px';
+        const controls = element('div');
+        const links = element('div');
+        controls.style.cssText = links.style.cssText = 'display:flex;flex:1 1 155px;gap:6px';
         if (this.data.can_operate === true) {
             const act = (action, text) => {
                 const button = element('button', text, 'btn btn-xs btn-default');
@@ -260,12 +289,17 @@ export default class MullvadRotator extends BaseWidget {
                 button.dataset.key = action;
                 button.disabled = this.busy;
                 button.addEventListener('click', () => this.run(action,row));
-                actions.append(button);
+                controls.append(button);
             };
             if (row.can_rotate) act('rotate',t('Rotate now','Jetzt wechseln'));
             if (row.can_check) act('check',t('Check only','Nur prüfen'));
         }
-        actions.append(this.link('Details', row), this.link('Rotation', row,'rotation'));
+        if (controls.childElementCount) actions.append(controls);
+        links.append(this.link('Details', row), this.link('Rotation', row,'rotation'));
+        actions.append(links);
+        for (const action of actions.querySelectorAll('.btn')) {
+            action.style.cssText = 'flex:auto;white-space:normal';
+        }
         this.output = element('small', this.notice || '');
         this.output.setAttribute('role','status');
         box.append(actions,this.output);

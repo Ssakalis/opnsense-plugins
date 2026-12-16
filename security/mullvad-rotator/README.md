@@ -2,7 +2,7 @@
 
 [English](README.en.md) · [Schnellstart für ein Gerät](docs/Schnellstart.md) · [Einrichtung](docs/GUI.md) · [Testbericht](docs/Tests.md) · [Paket bauen](docs/Build.md)
 
-Unabhängiges Community-Plugin für OPNsense CE 26.7. Keine offizielle Zugehörigkeit zu OPNsense oder Mullvad. BSD-2-Clause. **Version 0.4.3 ist ein Entwicklungsstand für ein isoliertes Labor.** Paketbau, Installation, WireGuard-Wechsel und Ausfallverhalten dieser Version müssen noch im Labor geprüft werden.
+Unabhängiges Community-Plugin für OPNsense CE 26.7. Keine offizielle Zugehörigkeit zu OPNsense oder Mullvad. BSD-2-Clause. **Version 0.4.4 ist ein Entwicklungsstand für ein isoliertes Labor.** Paketbau, Installation, WireGuard-Wechsel und Ausfallverhalten dieser Version müssen noch im Labor geprüft werden.
 
 Für die Rotation einen bestehenden Mullvad-Tunnel auswählen oder im Rotator [einen neuen Tunnel anlegen](docs/GUI.md). OPNsense speichert neue Instanzen und Peers zunächst deaktiviert unter **VPN → WireGuard**. Für den Betrieb sind eine eigene WireGuard-Instanz, ein aktiver exklusiver Peer und ein zugewiesenes Interface erforderlich. Ein neuer Entwurf bleibt inaktiv.
 
@@ -50,13 +50,13 @@ Ohne Auswahl erzeugen die Neuerungen keinen externen Versand und ändern keine F
 ```sh
 opnsense-version -a
 uname -m
-sha256 -q /tmp/os-mullvad-rotator-0.4.3.pkg
+sha256 -q /tmp/os-mullvad-rotator-0.4.4.pkg
 ```
 
 Nur fortfahren, wenn OPNsense CE `26.7` und `amd64` angezeigt werden, die Herkunft vertrauenswürdig ist und die Prüfsumme exakt mit **SHA-256** im gewählten Lauf übereinstimmt. Jeder neue Build kann eine andere Prüfsumme haben.
 
 ```sh
-pkg add /tmp/os-mullvad-rotator-0.4.3.pkg
+pkg add /tmp/os-mullvad-rotator-0.4.4.pkg
 pkg info os-mullvad-rotator
 ```
 

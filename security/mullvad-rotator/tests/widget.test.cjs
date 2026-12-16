@@ -47,8 +47,57 @@ async function page(t, lang='de-DE', operate=false, profiles=[base]) {
         else throw Error('unexpected network request');
     };
     await widget.onWidgetTick();
-    return {widget, state, w, doc, requests};
+    return {widget, state, w, doc, requests, read};
 }
+
+widgetTest('Saved grid height never caps the widget after loading a dashboard', async t => {
+    const {widget,w,doc,read} = await page(t);
+    w.eval(read('opnsense_widgets.js'));
+    const manager = new w.Widgets.WidgetManager(new w.Widgets.BaseRepository(), {sizeToContent:true});
+    manager.types.set('mullvadrotator', {WidgetClass:widget.constructor});
+    let observed, notify;
+    w.ResizeObserver = class {
+        constructor(callback) { notify = callback; }
+        observe(node) { observed = node; }
+        disconnect() { observed = null; }
+    };
+    for (const saved of [{}, {h:110}, {h:110,sizeToContent:760}, {h:110,sizeToContent:110}]) {
+        const instance = manager._createInstance('mullvadrotator', {id:'saved',...saved});
+        const item = instance.createGridItem({w:2});
+        const cell = doc.createElement('div');
+        cell.className = 'grid-stack-item';
+        cell.innerHTML = item.content;
+        doc.body.replaceChildren(cell);
+        cell.gridstackNode = {...item, grid:{update(el, changes) {
+            assert.equal(el,cell);
+            Object.assign(el.gridstackNode, changes);
+        }}};
+        let resized = 0;
+        instance.widget.config.callbacks.updateGrid = () => resized++;
+        await instance.widget.onMarkupRendered();
+        assert.equal(cell.gridstackNode.sizeToContent ?? manager.gridOptions.sizeToContent,true);
+        assert.equal(cell.gridstackNode.w,2);
+        assert.equal(instance.getResizeHandles(),'e, w');
+        assert.equal(observed, doc.getElementById('mvr-widget-saved'));
+        notify();
+        assert.equal(resized,1);
+        instance.widget.onWidgetClose();
+        assert.equal(observed,null);
+        manager.instances.clear();
+    }
+});
+
+widgetTest('Metrics and chart descriptions localize fractions without changing the samples', async t => {
+    const sample = {time:990,passed:1,ms:30.532,jitter:1.440500000000002,loss:0};
+    for (const [lang,ms,jitter] of [['de','30,53','1,44'], ['en','30.53','1.44']]) {
+        const {doc} = await page(t,lang,false,[{...base,samples:[Object.freeze(sample)]}]);
+        const values = [...doc.querySelectorAll('strong')].map(el => el.textContent);
+        assert.deepEqual(values,[ms + ' ms','0 %',jitter + ' ms','100% (1/1)']);
+        const chart = doc.querySelectorAll('svg')[2];
+        assert.ok(chart.getAttribute('aria-label').includes(jitter + ' ms'));
+        assert.ok(chart.querySelector('title').textContent.endsWith(jitter + ' ms'));
+    }
+});
 
 widgetTest('Native widget reads on mount, shows gaps and verified check ratio, no read-only actions', async t => {
     const {widget,doc,requests} = await page(t);

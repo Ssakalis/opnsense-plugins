@@ -10,6 +10,11 @@ the firewall configuration before testing it on an isolated appliance.
 Plugin Changelog
 ================
 
+0.4.4
+
+* Fit the dashboard widget to its content even with a saved layout.
+* Round displayed tunnel measurements.
+
 0.4.3
 
 * Derive the WireGuard instance public key locally before import.

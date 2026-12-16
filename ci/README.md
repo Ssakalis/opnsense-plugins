@@ -33,19 +33,19 @@ Open [Download Mullvad Rotator](https://github.com/Ssakalis/opnsense-plugins/act
 
 The workflow uses a disposable FreeBSD 15.1 amd64 guest with native `make`, `pkg` and the pinned OPNsense 26.7 plugins framework. It compares all packaged source files, checks metadata and hook syntax, and compares SHA-256 across the guest, runner and upload. It has read-only repository access, uses no signing keys or deployment hosts, and leaves package feeds and Pages untouched. A successful build establishes package integrity. Installation, routing and failover still require [appliance tests](../security/mullvad-rotator/docs/Lab.md).
 
-Take a snapshot and an encrypted backup of an isolated CE test machine with independent console access. Transfer the downloaded file to `/tmp` using SCP or SFTP. In the OPNsense root shell, check the following for 0.4.3.
+Take a snapshot and an encrypted backup of an isolated CE test machine with independent console access. Transfer the downloaded file to `/tmp` using SCP or SFTP. In the OPNsense root shell, check the following for 0.4.4.
 
 ```sh
 opnsense-version -a
 uname -m
-sha256 -q /tmp/os-mullvad-rotator-0.4.3.pkg
-pkg info -l -F /tmp/os-mullvad-rotator-0.4.3.pkg
+sha256 -q /tmp/os-mullvad-rotator-0.4.4.pkg
+pkg info -l -F /tmp/os-mullvad-rotator-0.4.4.pkg
 ```
 
 Proceed only for CE `26.7`, `amd64`, the exact digest in the successful run summary and a trusted source. A checksum cannot authenticate an unsigned package. Use a clean test installation. For upgrades follow the [lifecycle procedure](../security/mullvad-rotator/docs/Build.md).
 
 ```sh
-pkg add /tmp/os-mullvad-rotator-0.4.3.pkg
+pkg add /tmp/os-mullvad-rotator-0.4.4.pkg
 pkg info os-mullvad-rotator
 ```
 

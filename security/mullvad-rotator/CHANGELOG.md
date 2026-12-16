@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.4 · development build
+
+- Let the [dashboard widget](docs/Widget.md) adjust its height automatically. A saved height could hide everything below the profile selector. The width remains adjustable.
+- Round the displayed latency, loss and jitter values.
+
 ## 0.4.3 · development build
 
 - Derive the instance public key from the imported private key in the browser. Without HTTPS and Web Crypto support for X25519, the wizard stops before creating the peer or instance.
