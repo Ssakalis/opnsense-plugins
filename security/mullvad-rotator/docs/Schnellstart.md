@@ -72,6 +72,10 @@ Unter **Lokale manuelle Nachweise** die Ergebnisse einzeln mit **Befund speicher
 2. Serverpaar prüfen und **Regeln mit sofortigem Wechsel anwenden** bestätigen. Offene Verbindungen können abbrechen. Unter **Übersicht** den bestätigten Exit kontrollieren. Die Tests mit beiden Geräten wiederholen.
 3. **Rotationen planen** einschalten. Alle Wochentage wählen, etwa 03:45 Uhr für den Katalog und 04:00 Uhr für die Rotation in der angezeigten Zeitzone. **Speichern und prüfen** wählen, Routing und Vorschau kontrollieren und die Änderung übernehmen. Auch diese Bestätigung kann den Server wechseln. Unter **Übersicht** die **Nächste Rotation** prüfen.
 
+## Optionaler Test der Quantenresistenz
+
+Für den ersten Durchlauf **Quantenresistenz** ausgeschaltet lassen. Mit einem separaten Testtunnel anschließend das [FreeBSD-Hilfsprogramm installieren und das Profil umstellen](GUI.md#quantenresistenz-im-labor). Vor der Rückgabe an WireGuard die Option wieder ausschalten und den Wechsel bestätigen.
+
 ## Einrichtung wiederholen
 
 Für andere Länder oder Zeiten genügt eine Profiländerung. Beim vollständigen Neuaufbau zuerst die Konfiguration sichern und A unabhängig gegen WAN-Zugriff absichern. Bei aktivem Profil **Pausieren** und **Aktuelle Verbindung zurückgeben** wählen. Danach **Kill Switch ausschalten** und **Profil entfernen**. LAN-Regeln, NAT, Gateways und WireGuard-Einträge bleiben in OPNsense. Vor dem Löschen deren Abhängigkeiten prüfen und gemeinsam genutzte Einträge erhalten. Bei Schritt 1 beginnen und alle Wege neu testen.

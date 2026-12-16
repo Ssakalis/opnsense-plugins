@@ -14,6 +14,7 @@ import time
 
 from catalog import public_ip
 import health
+import quantum
 
 CHECK_HOST = "am.i.mullvad.net"
 WG = "/usr/bin/wg"
@@ -240,12 +241,19 @@ class Probes:
             if not runtime["interface_up"]:
                 return runtime
 
+            binding = None
+            if profile.get("quantum"):
+                binding = quantum.session(profile, fields, self.command)
+                if not binding:
+                    return runtime
+            expected = binding["peer"] if binding else fields["pubkey"]
+
             def show(item, columns):
                 text = self.command([WG, "show", device, item], 2)
                 if text is None:
                     raise ValueError("runtime_unavailable")
                 parts = text.split()
-                if len(parts) != columns + 1 or parts[0] != fields["pubkey"]:
+                if len(parts) != columns + 1 or parts[0] != expected:
                     raise ValueError("runtime_peer")
                 return parts[1:]
 
@@ -256,9 +264,14 @@ class Probes:
             if not 1 <= port <= 65535:
                 return runtime
             runtime["loaded_endpoint"] = f"[{ip}]:{port}" if ip.version == 6 else f"{ip}:{port}"
-            runtime["matches"] = ip == ip_address(fields["serveraddress"]) and port == int(fields["serverport"])
+            if binding:
+                runtime["matches"] = binding["endpoint"] == runtime["loaded_endpoint"]
+            else:
+                runtime["matches"] = ip == ip_address(fields["serveraddress"]) and port == int(fields["serverport"])
             runtime["handshake"] = int(show("latest-handshakes", 1)[0])
             runtime["rx"], runtime["tx"] = map(int, show("transfer", 2))
+            if binding and runtime["matches"]:
+                runtime["quantum"] = True
         except (ValueError, TypeError, KeyError):
             pass
         return runtime

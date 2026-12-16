@@ -18,6 +18,7 @@ import dashboard
 import health
 import notifications
 import profiles
+import quantum
 import routing
 import selection
 from engine import Engine, fields, notify
@@ -114,14 +115,15 @@ class Service:
                 if row.get('guard'):
                     status['guard_loaded'] = routing.guard_loaded(row['id'], row['guard'], inv)
                 status['notifications'] = notifications.status(eng)
-                status['notifications_only'] = profiles.notifications_only(row)
+                status['quantum_pending'] = bool(eng.state.get('quantum_pending'))
+                status['notifications_only'] = not status['quantum_pending'] and profiles.notifications_only(row)
                 status.update(pick(eng.live, 'last_check confirmed_exit watchdog preview audit'))
-                status.update(managed=bool(eng.state.get('managed')), pending=row['active'] != row['draft'])
+                status.update(managed=bool(eng.state.get('managed')), pending=status['quantum_pending'] or row['active'] != row['draft'])
                 if self.store.path(eng.journal, False).exists():
                     status['critical'] = status.get('critical') or 'unfinished_transaction'
                 if row['paused'] or not p['watchdog']:
                     status['watchdog'] = {'status': 'paused'}
-                if row['active'] and not row['paused'] and not status.get('critical'):
+                if row['active'] and not row['paused'] and not status.get('critical') and not status['quantum_pending']:
                     status['next_run'] = health.next_run(p, eng.state.get('day'), self.now(), inv['timezone'])
                 checked = self.native('check', profile=p)
                 status['issues'] = list(checked['issues'])
@@ -142,7 +144,7 @@ class Service:
             except ValueError as exc:
                 row.setdefault('state', {}).setdefault('issues', []).append(error_code(exc))
         return dict(ok=True, profiles=rows, inventory=public_inventory(inv, relays),
-                    notify_available=notifications.available(),
+                    notify_available=notifications.available(), quantum_available=quantum.available(),
                     defaults=profiles.DEFAULTS, catalog=meta, now=self.now())
 
     def save(self, data):
@@ -241,7 +243,7 @@ class Service:
                 notifications.dispatch(eng, 'summary', zone=zone)
             return {}
         failure = ''
-        alerts_only = action == 'activate' and profiles.notifications_only(eng.row)
+        alerts_only = action == 'activate' and not eng.state.get('quantum_pending') and profiles.notifications_only(eng.row)
         try:
             if action == 'recover':
                 eng.recover()
@@ -321,9 +323,16 @@ class Service:
                         if boot or not eng.state.get('critical'):
                             self.enqueue('recover', args)
                         continue
-                    if boot or not row['active'] or row['paused'] or eng.state.get('critical'):
+                    if not row['active'] or row['paused'] or eng.state.get('critical') or eng.state.get('quantum_pending'):
                         continue
                     p = row['active']
+                    if p['quantum'] and not 0 < eng.live.get('rekey_after', 0) - self.now() <= 300:
+                        inv = eng.inspect()
+                        if not self.probes.snapshot(p, inv, fields(inv, p)).get('quantum'):
+                            self.enqueue('rekey', args)
+                            continue
+                    if boot:
+                        continue
                     today = health.day(self.now(), zone)
                     meta = self.store.read('calendar')
                     if health.due({'at': p['refresh_at']}, meta.get(row['id']), self.now(), zone):

@@ -177,7 +177,8 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
                 }
             }
             if (!loaded) actions.append(action(t('Retry loading rules', 'Regeln erneut laden'), true));
-            actions.append(action(t('Disable kill switch', 'Kill Switch ausschalten'), false));
+            if (status.active?.quantum || status.state.quantum_pending) actions.append(para(window.mvUI.explain('quantum_required')));
+            else actions.append(action(t('Disable kill switch', 'Kill Switch ausschalten'), false));
         }
         guard.append(actions);
     }

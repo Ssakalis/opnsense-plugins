@@ -145,7 +145,7 @@ function inventory(
         $servers[] = [
             'uuid' => $id, 'name' => (string)$node->name, 'enabled' => (string)$node->enabled === '1',
             'instance' => (int)(string)$node->instance, 'interface' => (string)$node->interface,
-            'gateway' => (string)$node->gateway,
+            'gateway' => (string)$node->gateway, 'mtu' => (int)(string)$node->mtu,
             'disableroutes' => (string)$node->disableroutes === '1', 'carp' => (string)$node->carp_depend_on !== '',
             'peers' => $node->peers->getValues(), 'tunneladdress' => $node->tunneladdress->getValues(),
             'present' => isset($live[(string)$node->interface]), 'current' => interfaceHashCurrent($node),
@@ -155,7 +155,7 @@ function inventory(
         $clients[] = [
             'uuid' => $id, 'name' => (string)$node->name, 'enabled' => (string)$node->enabled === '1',
             'tunneladdress' => $node->tunneladdress->getValues(), 'pubkey' => (string)$node->pubkey,
-            'keepalive' => (string)$node->keepalive,
+            'keepalive' => (string)$node->keepalive, 'has_psk' => (string)$node->psk !== '',
             'serveraddress' => (string)$node->serveraddress, 'serverport' => (int)(string)$node->serverport,
         ];
     }

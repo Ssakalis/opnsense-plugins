@@ -8,9 +8,13 @@ Diese Sammlung enthält unabhängige Plugins für OPNsense. Jedes Plugin hat ein
 
 | Plugin | Funktion | Ziel und Stand |
 | --- | --- | --- |
-| [os-mullvad-rotator](security/mullvad-rotator/README.md) | Serverwechsel für bestehende Mullvad-WireGuard-Tunnel, Zeitplan, Watchdog und ein Assistent für selektives Routing | OPNsense CE 26.7 · [0.4.5](security/mullvad-rotator/CHANGELOG.md) · **Laborversion** |
+| [os-mullvad-rotator](security/mullvad-rotator/README.md) | Serverwechsel für bestehende Mullvad-WireGuard-Tunnel, Zeitplan, Watchdog und ein Assistent für selektives Routing | OPNsense CE 26.7 · [0.5.0](security/mullvad-rotator/CHANGELOG.md) · **Laborversion** |
 
-### Neu in 0.4.5
+### Neu in 0.5.0
+
+Für Single-Hop und Multihop gibt es unter **Profile** die experimentelle [Quantenresistenz](security/mullvad-rotator/docs/GUI.md#quantenresistenz-im-labor). Sie bleibt standardmäßig aus und erfordert ein separates FreeBSD-Hilfsprogramm sowie den vollständigen IPv4-Kill Switch. Die Einrichtung zunächst an einem eigenen Testtunnel durchführen.
+
+### Seit 0.4.5
 
 Für Entry und Exit lässt sich jetzt [eine gemeinsame Länderauswahl](security/mullvad-rotator/docs/GUI.md#von-europa-auf-weltweite-server-umstellen) treffen. **Speichern und prüfen** startet die Routingprüfung und zeigt die Vorschau. Die neuen Filter gelten erst nach erfolgreicher Übernahme.
 
@@ -55,7 +59,7 @@ This collection hosts independent community plugins for OPNsense. Each category 
 
 | Plugin | Purpose | Target and status |
 | --- | --- | --- |
-| [os-mullvad-rotator](security/mullvad-rotator/README.en.md) | Rotate an existing Mullvad WireGuard peer, schedule checks and review selective routing | OPNsense CE 26.7 · [0.4.5](security/mullvad-rotator/CHANGELOG.md) · **Lab build** |
+| [os-mullvad-rotator](security/mullvad-rotator/README.en.md) | Rotate an existing Mullvad WireGuard peer, schedule checks and review selective routing | OPNsense CE 26.7 · [0.5.0](security/mullvad-rotator/CHANGELOG.md) · **Lab build** |
 
 New profiles use a single server. Enable **VPN → Mullvad Rotator → Profiles → Multihop** for separate entry and exit servers. Existing 0.1.0 profiles retain multihop. Preview and verify each mode change before enabling automation. Configure policy routing in OPNsense. The plugin can prefill a new draft from a detected tunnel. New GUI drafts start with scheduling off. Existing settings stay unchanged. Server filters now support scrolling and search.
 
@@ -64,6 +68,8 @@ For clients that only use IPv4, choose **IPv4 only** under **Profiles → IPv6 p
 The optional [kill switch](security/mullvad-rotator/docs/Routing.md) blocks direct WAN access for one fixed IPv4 address and an optional fixed IPv6 address on one LAN. For a single IPv4 client it can also update an existing LAN pass, add an adjacent block and protect the router probe path. Confirming a change reloads the firewall filter. The LAN rules remain after disabling the switch. Native installation and real client failure tests are pending.
 
 ### Optional features and distribution
+
+Version 0.5.0 adds experimental [quantum resistance](security/mullvad-rotator/README.en.md#experimental-quantum-resistance) for single-hop and multihop. It defaults to off and requires a separate FreeBSD helper and full IPv4 kill switch protection. Use a dedicated test tunnel.
 
 The [widget](security/mullvad-rotator/docs/Widget.md) reports observed samples, with separate evidence for client failure tests. [Notifications](security/mullvad-rotator/docs/Notifications.md) are disabled by default. [Mullvad helpers](security/mullvad-rotator/docs/Mullvad.md) work locally. The [signed package repositories](distribution/README.md), [workflow setup](ci/README.md) and [CE compatibility checks](ci/Compatibility.md) are available for private lab use. Build the documentation offline with `python3 site/build.py site-build`. Publication requires operator setup.
 

@@ -46,6 +46,16 @@ Bei Single-Hop müssen die Entry-Filter und die profilweite Ländersperre greife
 
 In einer separaten VM-Kopie den Umstieg von 0.1.0 auf 0.2.0 mit pausierter Automatik und vorhandenem Entwurf sowie aktivem Regelstand prüfen. Fehlt im alten Regelstand `multihop`, muss die bisherige Multihop-Bedeutung erhalten bleiben. Das Update allein darf weder den Tunnel wechseln noch Single-Hop aktivieren. Vor einem gewollten Moduswechsel Vorschau prüfen und explizit übernehmen. Bei gescheiterter Bestätigung die Rücknahme, den unveränderten aktiven Regelstand und den weiter sichtbaren Entwurf kontrollieren. Für einen leeren Multihop-Pool darf es keinen automatischen Wechsel auf Single-Hop geben.
 
+## Zusätzliche Abnahme der Quantenresistenz
+
+Zuerst die beiden Betriebsarten mit der Standardeinstellung aus der Tabelle prüfen. Dann für jede Betriebsart einzeln die [Quantenresistenz](GUI.md#quantenresistenz-im-labor) in einer eigenen Laborkopie mit eigenem Mullvad-Geräteschlüssel testen. Nur Gerät A mit seiner festen IPv4-Adresse über den Tunnel führen. Den Kontrolltunnel und Gerät C unverändert lassen.
+
+1. Fehlendes Hilfsprogramm, unvollständigen Kill Switch, statischen PSK und zu große Multihop-MTU jeweils einzeln nachstellen. Ohne erfüllte Voraussetzungen darf die Aktivierung keine Peer-Werte ändern.
+2. Nach erfolgreicher Aushandlung den [Platzhalter im gespeicherten Peer](Adapter.md#quantenresistenz), die Zuordnung der laufenden Sitzung, Handshake, Datenzuwachs und bestätigten Exit getrennt prüfen. Bei Multihop den lokalen UDP-Endpunkt zum Hilfsprogramm und den verschlüsselten Transport zum Entry kontrollieren. Die Schritte mit einem anderen Server bzw. Serverpaar wiederholen.
+3. Die erste Aushandlung nach der nativen Speicherung abbrechen. Die Automatik muss bis zur ausdrücklichen erneuten Aktivierung gesperrt bleiben. Die Ausfallmatrix mit frischen Verbindungen wiederholen. Keine direkte WAN-Verbindung aus dem geschützten Bereich und keine automatische Rückkehr zu normalem WireGuard zulassen.
+4. Bei einer bestätigten Sitzung WireGuard neu laden und die VM neu starten. Den Wiederaufbau jeweils bei laufendem Profil und die ausbleibende Automatik bei Pause prüfen. Zusätzlich bei Multihop den Ausfall des Hilfsprogramms simulieren.
+5. Die Option ausdrücklich ausschalten und den Wechsel bestätigen. Die normale Zuordnung laut Tabelle und die Schutzregeln erneut prüfen. Erst dann den Tunnel zurückgeben.
+
 ## A · Bestandsaufnahme und statische Prüfung
 
 Auf der OPNsense-VM als autorisierter Administrator. Gerätenamen und Tabellen müssen dem tatsächlich eingerichteten Labor entsprechen. Nur lokal ansehen. Keine Rohdaten exportieren.

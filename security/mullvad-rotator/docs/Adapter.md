@@ -52,6 +52,16 @@ Endpoint mit der Tabelle und die extern bestätigte Identität mit dem
 erwarteten Server bzw. Exit vergleichen. Der Offline-Test des Adapters
 ersetzt diese Überprüfung auf einer OPNsense-VM nicht.
 
+## Quantenresistenz
+
+Die Tabelle beschreibt die normale Zuordnung. Bei [aktivierter Quantenresistenz](GUI.md#quantenresistenz-im-labor) bleiben Adresse und Port in OPNsense erhalten. Als öffentlichen Peer-Schlüssel speichert der Adapter einen aus einem Hash abgeleiteten Platzhalter. Damit kann ein Neuladen der nativen Konfiguration keine gewöhnliche Verbindung zum Mullvad-Server herstellen. Den Platzhalter während der Verwaltung durch den Rotator nicht durch den öffentlichen Server-Schlüssel ersetzen.
+
+Das separate Hilfsprogramm liest nach ausdrücklicher Aktivierung den ursprünglichen privaten Instanzschlüssel lokal aus der von OPNsense erzeugten Datei `/usr/local/etc/wireguard/wgN.conf`. Es nutzt einen WireGuard-Tunnel im Arbeitsspeicher für den Schlüsselaustausch über gRPC mit ML-KEM-1024. Private Schlüssel und ausgehandelte Geheimnisse gehören weder in die Rotator-API noch in den Profilzustand oder das Protokoll.
+
+Bei Single-Hop läuft die Nutzverbindung direkt über WireGuard im Kernel. Bei Multihop verwenden beide Server denselben temporären öffentlichen Geräteschlüssel. Für jeden Server handelt das Hilfsprogramm ein eigenes gemeinsames Geheimnis aus. Der Kernel verbindet sich für den Exit über einen lokalen UDP-Endpunkt mit dem Hilfsprogramm, das den Entry-Tunnel im Userspace betreibt. Ein lokaler Endpoint in der Laufzeitansicht ist hier beabsichtigt. Ein gewöhnlicher WireGuard-Handshake oder eine bestätigte Exit-IP allein belegt den zusätzlichen Schlüsselaustausch nicht.
+
+Die [Mullvad-Architektur](https://github.com/mullvad/mullvadvpn-app/blob/main/docs/architecture.md#quantum-resistant-tunnels--multihop) beschreibt die beiden Aushandlungen. Das [Protokoll](https://github.com/mullvad/mullvadvpn-app/blob/main/talpid-tunnel-config-client/proto/ephemeralpeer.proto) unterscheidet reguläre und temporäre Peers. Der experimentelle Rotator benötigt noch einen Ende-zu-Ende-Test mit Mullvad auf einer isolierten OPNsense.
+
 ## Was die native Schnittstelle tatsächlich macht
 
 * Die [WireGuard-API](https://docs.opnsense.org/development/api/core/wireguard.html)

@@ -2,11 +2,11 @@
 
 [Deutsch](README.md) · [Build and install](docs/Build.md) · [Test report](docs/Tests.md)
 
-Independent BSD-2-Clause community plugin for OPNsense CE 26.7. No official affiliation with Mullvad or OPNsense. **0.4.5 is a development build for an isolated lab.** Native FreeBSD package installation, live WireGuard changes and client leak checks remain unverified.
+Independent BSD-2-Clause community plugin for OPNsense CE 26.7. No official affiliation with Mullvad or OPNsense. **0.5.0 is a development build for an isolated lab.** Native FreeBSD package installation, live WireGuard changes and client leak checks remain unverified.
 
 Select an existing tunnel or choose **Create tunnel** in the toolbar to add a disabled WireGuard peer and instance. Load a Mullvad `.conf` or enter the device private key and the Mullvad server public key manually. The wizard requires HTTPS and Web Crypto with X25519. It derives the instance public key locally before sending the private key directly to OPNsense. If derivation fails, the wizard stops before the first POST. Protect the native configuration and its backups. Verify both entries in **VPN → WireGuard** before enabling them. Rotation requires a dedicated instance with one enabled, exclusive peer and an assigned interface.
 
-| Mode | Selection | Managed fields in the existing peer |
+| Mode | Selection | Peer with quantum resistance off |
 |---|---|---|
 | **Single-hop** · default for new profiles | One server selected by entry filters | That server's address and public key, UDP 51820 |
 | **Multihop** · optional per profile | Distinct entry and exit servers | Entry address, exit multihop port and exit public key |
@@ -29,6 +29,17 @@ For a single IPv4 address, the plugin can restrict an existing LAN pass to nonlo
 
 **Test on the client.** Existing connection states can remain valid. Try fresh connections with a silent tunnel and after recalculating rules without the gateway. Other addresses, including temporary IPv6 addresses, need separate protection. Before uninstalling, set up and verify independent protection. The next filter reload cannot regenerate the blocks without the plugin.
 
+## Experimental quantum resistance
+
+**Profiles → Quantum resistance** is off by default, including after an upgrade. Test it on an isolated tunnel with independent management access. Live Mullvad negotiation on OPNsense still needs lab verification.
+
+1. Install the [separate FreeBSD helper](docs/Build.md#optional-freebsd-helper) from the same reviewed revision as the plugin. Reload the page. A missing helper prevents enabling the option.
+2. Use a dedicated instance with one Mullvad IPv4 tunnel address in `10.0.0.0/8`, only default routes as Allowed IPs and no static preshared key. For multihop, explicitly set the WireGuard MTU to 1280 bytes. Check that the full managed IPv4 kill switch is loaded.
+3. Select **Quantum resistance**. Choose **Multihop** if desired. Save the draft, check routing and preview the selection. Only apply the change when a tunnel interruption is safe.
+4. In **Overview**, check **Session matched**, a recent handshake, traffic counters and the confirmed exit. Test new connections and failures from the client. Multihop requires a separate key exchange with each relay.
+
+The native peer keeps a placeholder public key so that a reload cannot silently restore standard WireGuard. A failed first activation can leave traffic blocked. If the placeholder was saved, automation stops until you explicitly apply the draft again. After a successful activation, running profiles retry at the minute check if policy and routing checks permit. A paused profile needs a new preview and explicit reapplication, which resumes it. To switch back, turn off quantum resistance, save and apply. Verify the tunnel before releasing it, removing the kill switch, downgrading or uninstalling.
+
 ## Other options
 
 Add the [dashboard widget](docs/Widget.md) to review observed tunnel checks. Enable [notifications](docs/Notifications.md) per profile for the OPNsense bell, ntfy, Gotify or a webhook. Configure [provider exclusions, RAM-only filters and location preferences](docs/Selection.md) under **Servers and countries**. Under **Profiles**, the [Mullvad helpers](docs/Mullvad.md) match an existing peer locally and calculate optional in-tunnel DNS filter addresses. The configuration file stays in your browser. Existing profiles keep their current mode and have all new options disabled until selected.
@@ -37,7 +48,7 @@ For private builds and native updates, see [signed package channels](../../distr
 
 ## Safe lab setup
 
-1. Use independent management access, a snapshot, two WireGuard instances and a control client. For CE 26.7 amd64, sign in to [GitHub Actions](https://github.com/Ssakalis/opnsense-plugins/actions/workflows/manual-package.yml) and [download the unsigned package](../../ci/README.md#manual-download) within seven days of a successful run. Check the package contents and SHA-256 against the selected run. Install with `pkg add ./os-mullvad-rotator-0.4.5.pkg` on the test firewall only. See [Build](docs/Build.md) for local builds and upgrades.
+1. Use independent management access, a snapshot, two WireGuard instances and a control client. For CE 26.7 amd64, sign in to [GitHub Actions](https://github.com/Ssakalis/opnsense-plugins/actions/workflows/manual-package.yml) and [download the unsigned package](../../ci/README.md#manual-download) within seven days of a successful run. Check the package contents and SHA-256 against the selected run. Install with `pkg add ./os-mullvad-rotator-0.5.0.pkg` on the test firewall only. See [Build](docs/Build.md) for local builds and upgrades.
 2. Open **VPN → Mullvad Rotator → Profiles**. Use a detected tunnel or select the instance, peer and assigned interface manually. Leave **Multihop** off for one server or select it for two hops. Check Disable Routes, inner Allowed IPs, dedicated gateways per family, entry uplink, all possible WANs, source interfaces, protected alias, applicable IPv6 settings and local destinations. Keep schedule and watchdog disabled during commissioning. Save the draft.
 3. In **Servers and countries**, fetch the catalog. Review the countries for a single server or separate entry and exit lists. Expand **Advanced server filters** to scroll, search or clear long lists. Global exclusions apply in both modes. Empty include lists allow nothing. Scheduled rotation changes the single server or both multihop relays. Germany has no special treatment.
 4. For the manual multi-client lab, set up static leases for A and B in MULLVAD_CLIENTS. Keep C outside. For the optional single-client switch, use a separate host alias with just the intended IP. Preserve local restrictions. On each source network, place specific VPN DNS handling and narrow local exceptions before the tagged nonlocal WG gateway pass, followed immediately by the corresponding unconditional nonlocal block. Use quick inbound rules before broad passes. Block that tag outbound on every direct uplink, source and destination any. Check WG source NAT and test both gateway failure modes. For clients with IPv6, either tunnel it fully or block it externally. An IPv4 list cannot cover temporary IPv6 addresses. Consider a separate VLAN.

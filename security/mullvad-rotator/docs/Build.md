@@ -1,6 +1,6 @@
 # Build and test os-mullvad-rotator
 
-Version 0.4.5 is a development build. Its target is **OPNsense Community 26.7**.
+Version 0.5.0 is a development build. Its target is **OPNsense Community 26.7**.
 The [release notes](https://github.com/opnsense/changelog/blob/master/community/26.7/26.7)
 and [build settings](https://github.com/opnsense/tools/blob/master/config/26.7/build.conf)
 specify FreeBSD 15.1, PHP 8.5 and Python 3.13. Check the actual patch levels
@@ -17,12 +17,33 @@ python3 -V
 [Core 26.7](https://github.com/opnsense/core/blob/532c909592b6baa3dc690ca6c2f8fcdbdf91862b/Mk/version.mk)
 already supplies configd, PHP/Phalcon, Python, the flock utility and
 [WireGuard integration](https://github.com/opnsense/core/blob/532c909592b6baa3dc690ca6c2f8fcdbdf91862b/src/opnsense/service/conf/actions.d/actions_wireguard.conf).
-The plugin requires no additional daemon, pip installation or legacy
+The default setup requires no additional daemon, pip installation or legacy
 `os-wireguard` package. Use the same architecture for builder and lab firewall.
 
 ## Download a lab package
 
 For CE 26.7 amd64, [download and verify the single .pkg](../../../ci/README.md#manual-download) from a successful GitHub Actions run. The temporary artifact expires after seven days. The hosted builder uses FreeBSD 15.1 and the pinned plugins framework below. It checks the archive without executing OPNsense hooks. Keep the independent installation and network tests below.
+
+## Optional FreeBSD helper
+
+The experimental **Quantum resistance** option requires a separate executable. The plugin package contains no helper binary. Build the helper on a trusted host with Go 1.26 or later from the same reviewed revision as the plugin. Start in `security/mullvad-rotator`. The first run downloads Go modules.
+
+```sh
+cd pq
+go test -mod=readonly ./...
+CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -mod=readonly -trimpath -o /tmp/mullvad-rotator-pq .
+openssl dgst -sha256 /tmp/mullvad-rotator-pq
+```
+
+Alternatively, open a successful [FreeBSD quantum transport](https://github.com/Ssakalis/opnsense-plugins/actions/workflows/quantum.yml) push run for that commit. Within seven days, extract `mullvad-rotator-pq` and `SHA256` from `mullvad-rotator-pq-freebsd-amd64-<commit>`. Use a trusted build source. A matching digest alone cannot authenticate a download.
+
+Copy the executable over SSH to `/root/mullvad-rotator-pq` on the isolated CE 26.7 amd64 lab appliance. Compare `sha256 -q /root/mullvad-rotator-pq` against the original build digest. Only after a match, install it as root.
+
+```sh
+install -o root -g wheel -m 0755 /root/mullvad-rotator-pq /usr/local/libexec/mullvad-rotator-pq
+```
+
+Reload the GUI and follow the [profile procedure](../README.en.md#experimental-quantum-resistance). A successful build alone leaves live negotiation, the OPNsense lifecycle and client failure handling unverified. The helper is installed manually. When upgrading, review its compatibility separately. Before removing it, turn off quantum resistance on every affected profile, apply the changes and verify regular WireGuard connectivity.
 
 ## Create the package locally
 
@@ -37,7 +58,7 @@ git clone --branch stable/26.7 --single-branch https://github.com/opnsense/plugi
 git -C /usr/plugins-rotator checkout --detach 79dbe8caaa0445850861a360923566638a10ec7f
 python3 -B tests/test_package.py -v
 sh tools/build.sh /usr/plugins-rotator
-pkg info -l -F work/pkg/os-mullvad-rotator-0.4.5.pkg
+pkg info -l -F work/pkg/os-mullvad-rotator-0.5.0.pkg
 ```
 
 The helper stages a copy under the framework's `security` directory,
@@ -62,9 +83,9 @@ to the VM, compare its digest with the builder output and inspect its contents.
 Local packages are unsigned. Confirm their provenance before installing.
 
 ```sh
-sha256 ./os-mullvad-rotator-0.4.5.pkg
-pkg info -l -F ./os-mullvad-rotator-0.4.5.pkg
-pkg add ./os-mullvad-rotator-0.4.5.pkg
+sha256 ./os-mullvad-rotator-0.5.0.pkg
+pkg info -l -F ./os-mullvad-rotator-0.5.0.pkg
+pkg add ./os-mullvad-rotator-0.5.0.pkg
 pkg info -l os-mullvad-rotator
 configctl configd actions | grep mullvadrotator
 ```
@@ -81,12 +102,13 @@ configctl configd actions | grep mullvadrotator
    twice and verify no rotation or WireGuard reload. On a configured system
    this command can perform real work. The startup hook invokes
    `configctl mullvadrotator recover` before the core starts cron.
-4. To test an upgrade, start from a separate 0.1.0, 0.2.0, 0.3.0, 0.4.0, 0.4.1, 0.4.2, 0.4.3 or 0.4.4 snapshot. Pause all
+4. To test an upgrade, start from a separate 0.1.0, 0.2.0, 0.3.0, 0.4.0, 0.4.1, 0.4.2, 0.4.3, 0.4.4 or 0.4.5 snapshot. Pause all
    profiles, confirm there is no pending recovery and install the reviewed
-   package with `pkg add -f ./os-mullvad-rotator-0.4.5.pkg`. Verify that
+   package with `pkg add -f ./os-mullvad-rotator-0.5.0.pkg`. Verify that
    legacy drafts and active policies without the `multihop` field still use
    multihop. A blank GUI draft should default to single-hop on UDP 51820
-   with scheduling off and **Block external IPv6** selected. Verify that
+   with scheduling off and **Block external IPv6** selected. Check that
+   quantum resistance is off on both new and upgraded profiles. Verify that
    the upgrade preserves existing schedules, IPv6 policies and kill switches.
    Compare the live peer with its pre-upgrade values and check that one
    cron entry, the expected actions and all three privileges remain.
@@ -103,7 +125,8 @@ configctl configd actions | grep mullvadrotator
    reload and reboot, including while rotation is paused. Inspect existing
    states and test fresh client connections with the tunnel up, silent and
    unavailable after gateway recalculation. Also test a separate control client.
-6. Before removal, arrange and verify independent protection for the
+6. Before removal, turn off quantum resistance on affected profiles,
+   apply and verify the standard connection. Arrange and verify independent protection for the
    client, then turn off the plugin kill switch. Without the plugin hook,
    the next filter reload cannot regenerate the WAN blocks or probe rules.
    Both native LAN rules remain. Review them against the backup. Pause all profiles,

@@ -62,8 +62,8 @@ def _describe(service, row, now, relays, locations, fresh):
     checks = live['checks']
     check = checks[-1] if checks else {}
     watch = live.get('watchdog', {}).get('status', 'waiting') if running and p['watchdog'] else 'paused'
-    critical = bool(state.get('critical') or service.store.path(eng.journal, False).exists())
-    pending = active and row['draft'] != row['active']
+    critical = bool(state.get('critical') or state.get('quantum_pending') or service.store.path(eng.journal, False).exists())
+    pending = bool(state.get('quantum_pending') or (active and row['draft'] != row['active']))
     item = dict(
         id=row['id'], rev=row['rev'], name=p['name'], instance=p['instance'],
         multihop=p['multihop'], active=active, paused=row['paused'], pending=pending,

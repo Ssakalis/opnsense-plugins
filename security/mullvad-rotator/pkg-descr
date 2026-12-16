@@ -10,6 +10,12 @@ the firewall configuration before testing it on an isolated appliance.
 Plugin Changelog
 ================
 
+0.5.0
+
+* Add experimental quantum resistance for single-hop and multihop.
+* Require a separate FreeBSD helper and full IPv4 kill switch protection.
+* Keep quantum resistance off for new and existing profiles by default.
+
 0.4.5
 
 * Offer a shared country selection for matching multihop filters.

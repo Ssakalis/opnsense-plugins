@@ -1,0 +1,60 @@
+name: FreeBSD quantum transport
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  helper:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: security/mullvad-rotator/pq/go.sum
+      - name: Test local WireGuard relays and cross-build the optional companion
+        working-directory: security/mullvad-rotator/pq
+        run: |
+          set -eu
+          go mod verify
+          go vet -mod=readonly ./...
+          go test -mod=readonly -race -count=3 ./...
+          export GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0
+          go vet -mod=readonly ./...
+          go test -mod=readonly -c -o "$GITHUB_WORKSPACE/pq.test" .
+          go build -mod=readonly -trimpath -buildvcs=false -o "$GITHUB_WORKSPACE/mullvad-rotator-pq" .
+          sh notices.sh > "$GITHUB_WORKSPACE/NOTICES.txt"
+          cd "$GITHUB_WORKSPACE"
+          sha256sum mullvad-rotator-pq | cut -d' ' -f1 > SHA256
+      - name: Boot a disposable FreeBSD guest
+        uses: cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360
+        with:
+          operating_system: freebsd
+          version: '15.1'
+          architecture: x86-64
+      - name: Exercise only the in-memory peers on loopback
+        shell: cpa.sh {0}
+        run: |
+          set -eu
+          test "$(sha256 -q mullvad-rotator-pq)" = "$(cat SHA256)"
+          test "$(./mullvad-rotator-pq version)" = mvr-pq-1
+          ./pq.test -test.v -test.timeout=120s
+      - name: Upload optional companion
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mullvad-rotator-pq-freebsd-amd64-${{ github.sha }}
+          path: |
+            mullvad-rotator-pq
+            SHA256
+            NOTICES.txt
+          retention-days: 7
+          if-no-files-found: error

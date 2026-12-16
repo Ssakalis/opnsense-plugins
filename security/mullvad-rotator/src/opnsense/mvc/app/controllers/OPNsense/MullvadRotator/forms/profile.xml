@@ -10,6 +10,11 @@
         <label>Multihop</label>
     </field>
     <field>
+        <id>mv_quantum</id>
+        <type>checkbox</type>
+        <label>Quantum resistance</label>
+    </field>
+    <field>
         <id>mv_server</id>
         <type>dropdown</type>
         <style>form-control</style>

@@ -96,6 +96,7 @@ zusammenhängende Bereiche mit Umschalt auswählen. Die Eingaben bleiben beim We
 | --- | --- | --- |
 | Profilname | Privat | Lokale Bezeichnung |
 | Multihop | aus | Standard für neue Profile. Ausgeschaltet wird ein Server mit UDP 51820 gewählt. Eingeschaltet verwendet das Profil getrennte Entry- und Exit-Server. |
+| Quantenresistenz | aus | [Experimenteller Schlüsselaustausch](#quantenresistenz-im-labor) für einen oder beide Server. Erfordert den vollständigen IPv4-Kill Switch für ein Gerät. |
 | WireGuard-Instanz | Mullvad Privat · wg7 · Instanz 7 | Die UUID steht unter **Technische Details**. |
 | Peer | Mullvad Router | Nur zugeordnete Peers. Beim Instanzwechsel neu wählen. |
 | Zugewiesenes Interface | MVWG · opt7 (wg7) | Keine andere WireGuard-Instanz wählen. |
@@ -171,6 +172,38 @@ Gespeicherte Profile aus Version 0.1.0 ohne Schalterwert behalten Multihop.
 
 Bis zur erfolgreichen Übernahme laufen geplante Wechsel mit den bisherigen Filtern weiter. **Jetzt rotieren** bleibt währenddessen ausgeblendet. Nach einem Test auf demselben Weg **Europa** wählen und wieder übernehmen.
 
+## Quantenresistenz im Labor
+
+**Standardmäßig aus.** Die Option gilt für neue und bestehende Profile. Für den ersten Versuch einen separaten Testtunnel mit eigenem Mullvad-Geräteschlüssel verwenden. Bei einem Fehler kann der Internetzugang des Testgeräts gesperrt bleiben. Einen unabhängigen Verwaltungszugang bereithalten.
+
+### Hilfsprogramm installieren
+
+1. Für CE 26.7 auf amd64 das Plugin installieren. Das Hilfsprogramm ist separat erhältlich. Im GitHub-Workflow [FreeBSD quantum transport](https://github.com/Ssakalis/opnsense-plugins/actions/workflows/quantum.yml) einen erfolgreichen Push-Lauf zum **selben geprüften Commit** öffnen. Das Archiv bleibt sieben Tage verfügbar. Das Archiv `mullvad-rotator-pq-freebsd-amd64-<Commit>` herunterladen und entpacken. Alternativ [aus dem Quellcode bauen](Build.md#optional-freebsd-helper).
+2. Die Datei `mullvad-rotator-pq` per SCP oder SFTP nach `/root` auf der Test-Firewall kopieren. In der Shell als root die Prüfsumme ermitteln.
+
+```sh
+sha256 -q /root/mullvad-rotator-pq
+```
+
+3. Den Wert mit `SHA256` aus dem Archiv oder dem Ergebnis des eigenen Builds vergleichen. Nur bei exakter Übereinstimmung und vertrauenswürdiger Herkunft fortfahren. Die Prüfsumme allein bestätigt die Herkunft nicht.
+
+```sh
+install -o root -g wheel -m 0755 /root/mullvad-rotator-pq /usr/local/libexec/mullvad-rotator-pq
+```
+
+### Profil umstellen
+
+1. Unter **VPN → WireGuard** die Instanz prüfen. Sie braucht genau eine von Mullvad zugeteilte IPv4-Tunneladresse aus `10.0.0.0/8`. Eine zusätzliche IPv6-Adresse ist möglich. Unter **Allowed IPs** nur `0.0.0.0/0` und optional `::/0` zulassen. Einen Peer ohne statischen **Preshared Key** wählen. Für Multihop die MTU ausdrücklich auf **1280 Byte** setzen. Die Obergrenze beträgt 1320 Byte bei äußerem IPv4 und 1300 Byte bei äußerem IPv6. Native Änderungen anwenden.
+2. Den [vollständigen IPv4-Kill Switch](Schnellstart.md#4-routing-und-kill-switch-einrichten) für ein Gerät einrichten. Unter **Routing und Kill Switch** müssen die Regeln geladen sein. Den [Ausfalltest](Lab.md) vor und nach dem Wechsel durchführen.
+3. Im Rotator **Neu laden → Profile → Quantenresistenz** wählen. Für zwei Server zusätzlich **Multihop** einschalten. **Entwurf speichern**. Bei einem aktiven Profil oben **Entwurf prüfen** wählen. Bei einem neuen Profil Routing, manuelle Nachweise und Vorschau wie beim [ersten Wechsel](#von-der-serverliste-zum-ersten-wechsel) prüfen.
+4. Unter **Rotation** die Übernahme bestätigen. Bestehende Verbindungen können abbrechen. Unter **Übersicht → Laufzeit und Prüfungen** auf **Sitzung zugeordnet** achten. Zusätzlich Handshake, Datenverkehr und den extern bestätigten Exit prüfen. Die Anzeige **Quantenresistenz erforderlich** beschreibt nur die gewählte Richtlinie.
+
+**Erste Aktivierung fehlgeschlagen?** Ist der [Platzhalter im nativen Peer](Adapter.md#quantenresistenz) bereits gespeichert, bleibt die Automatik gesperrt. Die Fehler unter **Übersicht** klären, das Profil erneut prüfen und die Übernahme bestätigen. Den Platzhalter nicht von Hand überschreiben.
+
+**Nach einem Neustart oder Neuladen von WireGuard** kann die Verbindung bis zur neuen Aushandlung gesperrt bleiben. Bei laufendem Profil und gültigen Prüfungen versucht der Rotator den Wiederaufbau über seinen Minutentakt. Bei pausiertem Profil unter **Rotation** eine neue **Vorschau** erstellen und **Erneut anwenden und wechseln** bestätigen. Das setzt die Automatik fort.
+
+**Zurück zu normalem WireGuard** geht es unter **Profile**. Quantenresistenz ausschalten, speichern, prüfen und den Wechsel bestätigen. Erst nach erfolgreicher Übernahme und Verbindungskontrolle den Tunnel zurückgeben, den Kill Switch entfernen, eine ältere Version installieren oder das Plugin deinstallieren.
+
 ## Betrieb und Rückgabe
 
 **Profile → Pausieren** stoppt die Automatik. **Wiederaufnehmen** nutzt die aktivierte Version.
@@ -187,6 +220,7 @@ enthält nur die sichtbaren Verlaufsfelder. **Verlauf löschen** entfernt auch d
 Nachweise. Vor der nächsten Änderung erneut prüfen. Eine Löschung entfernt keine nativen
 OPNsense-Konfigurationssicherungen.
 
+Eine aktive [Quantenresistenz](#quantenresistenz-im-labor) zuerst ausschalten und den Wechsel bestätigen.
 Vor dem Entfernen **Aktuelle Verbindung zurückgeben** oder bei ausdrücklich gewünschtem Rückwechsel
 **Mit Baseline zurückgeben** wählen. Nur bei erfolgreicher Verifikation **Profil entfernen**.
 Bei kritischem Status die native Zuordnung und den Verlauf prüfen, Schutzregeln beibehalten

@@ -9,7 +9,7 @@ const uuid = i => '00000000-0000-4000-8000-' + String(i).padStart(12, '0');
 const profile = {
     notify_channels:[],notify_events:['problem','recovery'],notify_summary:'off',
     prefer_owned:false,ram_only:false,excluded_providers:[],preferred_cities:[],preferred_hosts:[],
-    multihop:true, ban_minutes:60, id:uuid(1), name:'Home', server:uuid(2), peer:uuid(3), instance:7, interface:'opt7', gateway4:uuid(4),
+    multihop:true, quantum:false, ban_minutes:60, id:uuid(1), name:'Home', server:uuid(2), peer:uuid(3), instance:7, interface:'opt7', gateway4:uuid(4),
     gateway6:'', wan:'wan', uplinks:['wan','wan2'], source_interfaces:['lan'], source_alias:'CLIENTS', local_alias:'LOCAL',
     alias6:'', outer:4, ipv6:'block', entry_countries:['DE'], exit_countries:['FR'], excluded_countries:[],
     different_countries:true, different_providers:false, no_swap:true, entry_mode:'include', exit_mode:'include',
@@ -569,6 +569,148 @@ test('New profiles default to one relay on UDP 51820, legacy profiles keep multi
     assert.equal(legacy.get('multihop').checked,true);
     assert.ok(legacy.get('exit_mode'));
     legacy.w.close();
+});
+
+test('Quantum resistance is optional, requires the helper and edits only the draft for either mode',async t => {
+    const fresh = await page('de',true);
+    t.after(() => fresh.w.close());
+    assert.equal(fresh.get('quantum').checked,false);
+    assert.ok(fresh.get('quantum').disabled);
+    assert.match(fresh.get('profiles').textContent,/Quantenresistenz.*FreeBSD/);
+    for (const variant of ['single','multi']) {
+        const {get,w,button,requests} = await page('en',false,false,variant,{quantum_available:true});
+        t.after(() => w.close());
+        const checkbox = get('quantum');
+        assert.ok(!checkbox.disabled && !checkbox.checked);
+        checkbox.click();
+        assert.match(get('overview').textContent,/Draft mode.*Quantum resistance required/);
+        assert.match(get('catalog').textContent,/Save to compute eligibility/);
+        assert.match(get('profiles').textContent,/experimental/i);
+        assert.ok(!requests.some(r=>r.method === 'POST'));
+        button('Save draft').click();
+        await tick();
+        const posts = requests.filter(r=>r.method === 'POST');
+        assert.deepEqual(posts.map(r=>r.endpoint),['settings/save']);
+        assert.equal(posts[0].body.profile.quantum,true);
+        assert.equal(posts[0].body.profile.multihop,variant === 'multi');
+    }
+});
+
+function quantumRow(enabled, requested) {
+    return {id:profile.id,rev:'v1',draft:{...profile,quantum:requested},active:{...profile,quantum:enabled},guard:fullPlan,
+        state:{managed:true,guard_loaded:true,pending:enabled !== requested,audit:{verified:true,probe_safe:true},
+            preview:{rev:'v1',ranked:[{entry:'a',exit:'b'}]}}};
+}
+
+test('Quantum activation checks prerequisites and confirms the consequences before switching',async t => {
+    for (const failure of ['helper','basic','unloaded',null]) {
+        const row = quantumRow(false,true);
+        if (failure === 'basic') row.guard = guardPlan;
+        if (failure === 'unloaded') row.state.guard_loaded = false;
+        const {get,w,requests} = await page('de',false,false,'multi',{profiles:[row],quantum_available:failure !== 'helper'});
+        t.after(() => w.close());
+        let prompt;
+        w.confirm = text => {prompt=text;return false;};
+        assert.equal(get('apply').disabled,!!failure);
+        get('apply').click();
+        if (failure) {
+            assert.equal(prompt,undefined);
+            assert.match(get('decision').textContent,failure === 'helper' ? /FreeBSD/ : /Kill Switch/);
+        } else {
+            assert.match(prompt,/Multihop.*Quantenresistenz/);
+            assert.match(prompt,/gesperrt/);
+        }
+        assert.ok(!requests.some(r=>r.method === 'POST'));
+    }
+});
+
+test('Missing helper preserves requested protection and still allows an explicit downgrade',async t => {
+    const row = quantumRow(true,true);
+    row.state.last_check = {runtime:{quantum:true}};
+    const {get,w,button,requests} = await page('en',false,false,'multi',{profiles:[row]});
+    t.after(() => w.close());
+    assert.ok(get('quantum').checked && !get('quantum').disabled);
+    assert.match(get('overview').textContent,/FreeBSD/);
+    assert.doesNotMatch(get('overview').textContent,/Session matched/);
+    assert.ok(!button('Disable kill switch') && !button('Release current connection') && !button('Release with baseline'));
+    get('quantum').click();
+    assert.ok(get('quantum').disabled && !get('quantum').checked);
+    button('Save draft').click();
+    await tick();
+    assert.equal(requests.find(r=>r.endpoint==='settings/save').body.profile.quantum,false);
+    const off = quantumRow(true,false);
+    off.state.runtime = {quantum:true};
+    const ui = await page('en',false,false,'multi',{profiles:[off]});
+    t.after(() => ui.w.close());
+    assert.match(ui.get('overview').textContent,/Session matched/);
+    let prompt;
+    ui.w.confirm = text => {prompt=text;return false;};
+    ui.get('apply').click();
+    assert.match(prompt,/Disable quantum resistance/);
+    assert.ok(!ui.requests.some(r=>r.method==='POST'));
+});
+
+test('Reapply a paused quantum profile only with a fresh preview and explicit resume',async t => {
+    const row = quantumRow(true,true);
+    row.paused = true;
+    row.state.runtime = {quantum:false};
+    for (const fresh of [false,true]) {
+        row.state.preview.rev = fresh ? row.rev : 'v0';
+        const {get,w,requests} = await page('de',false,false,'multi',{profiles:[row],quantum_available:true});
+        t.after(() => w.close());
+        assert.match(get('overview').textContent,/Sitzung unbestätigt/);
+        assert.equal(get('apply').disabled,!fresh);
+        let prompt;
+        w.confirm = text => {prompt=text;return false;};
+        get('apply').click();
+        if (fresh) assert.match(prompt,/Profil wird fortgesetzt/);
+        else assert.equal(prompt,undefined);
+        assert.ok(!requests.some(r=>r.method==='POST'));
+    }
+});
+
+test('Quantum recovery can reapply a matched session after a failed check or operation',async t => {
+    for (const failure of [{last_check:{verified:false}},{error:'quantum_failed'},{}]) {
+        const row = quantumRow(true,true);
+        Object.assign(row.state,{runtime:{quantum:true}},failure);
+        const {button,w} = await page('en',false,false,'multi',{profiles:[row],quantum_available:true});
+        t.after(() => w.close());
+        assert.equal(!!button('Reapply and switch now'),!!Object.keys(failure).length);
+    }
+});
+
+test('Quantum setup interrupted after writing the placeholder always requires explicit recovery',async t => {
+    for (const active of [null,profile]) {
+        for (const retry of [false,true]) {
+            const row = quantumRow(false,retry);
+            row.active = active;
+            row.paused = !active;
+            Object.assign(row.state,{quantum_pending:true,pending:true});
+            const {get,w,button,requests} = await page('en',false,false,'multi',{profiles:[row],quantum_available:retry});
+            t.after(() => w.close());
+            assert.match(get('overview').textContent,/Automation stopped/);
+            for (const action of ['Release current connection','Disable kill switch','Resume','Remove profile',
+                'Clear history','Restore last working pair','Rotate now']) assert.ok(!button(action),action);
+            let prompt;
+            w.confirm = text => {prompt=text;return false;};
+            get('apply').click();
+            await tick();
+            assert.match(prompt,retry ? /Quantum resistance required/ : /Disable quantum resistance/);
+            assert.ok(!requests.some(r=>r.method === 'POST'));
+            w.confirm = () => true;
+            get('apply').click();
+            await tick();
+            assert.deepEqual(requests.filter(r=>r.method==='POST').map(r=>r.endpoint),['settings/activate']);
+        }
+    }
+    const row = quantumRow(false,true);
+    Object.assign(row.state,{quantum_pending:true,guard_loaded:false});
+    const {w,get,button,requests} = await page('en',false,false,'multi',{profiles:[row],quantum_available:true});
+    t.after(() => w.close());
+    assert.ok(get('apply').disabled);
+    button('Retry loading rules').click();
+    await tick();
+    assert.deepEqual(requests.find(r=>r.endpoint==='settings/guard').body.plan,fullPlan);
 });
 
 test('Single-hop catalogue, selection, preview and manual job use one relay',async () => {

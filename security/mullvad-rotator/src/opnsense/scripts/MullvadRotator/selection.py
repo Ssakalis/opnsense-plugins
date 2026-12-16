@@ -8,13 +8,14 @@ import statistics
 from collections import Counter, defaultdict
 
 from catalog import LABEL, valid_key
+import quantum
 
 EU = 'AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE'.split()
 EUROPE = sorted(EU + 'AD AL BA BY CH GB IS LI MC MD ME MK NO RS RU SM UA VA XK'.split())
 ROLES = ('entry', 'exit')
 SINGLE_PORT = 51820
 OPTIONAL = {
-    'prefer_owned': False, 'ram_only': False, 'excluded_providers': [],
+    'quantum': False, 'prefer_owned': False, 'ram_only': False, 'excluded_providers': [],
     'preferred_cities': [], 'preferred_hosts': [],
 }
 DEFAULTS = {
@@ -67,7 +68,9 @@ def identify(relays, fields):
         port = int(port)
         valid = [r for r in relays if not r['errors']]
         entry, = [r for r in valid if r[f'ipv{addr.version}_addr_in'] == str(addr)]
-        exit_relay, = [r for r in valid if r['pubkey'] == key]
+        exit_relay, = [r for r in valid if r['pubkey'] == key
+                       or (port == (SINGLE_PORT if entry is r else r['multihop_port'])
+                           and quantum.marker(entry['pubkey'], r['pubkey']) == key)]
         if port != (SINGLE_PORT if entry is exit_relay else exit_relay['multihop_port']):
             raise ValueError
     except (ValueError, KeyError, TypeError):
@@ -87,6 +90,8 @@ def _reasons(relay, role, p):
         errors.append('no_transport_ip')
     if role == 'exit' and relay['multihop_port'] is None:
         errors.append('no_multihop_port')
+    if role == 'exit' and p['quantum'] and not relay['ipv4_addr_in']:
+        errors.append('no_transport_ip')
     cc = relay['country_code']
     if cc in p['excluded_countries']:
         errors.append('excluded_country')
@@ -163,7 +168,7 @@ def mapping(relays, pair, profile):
         raise ValueError(reason)
     return {'serveraddress': a[f'ipv{p["outer"]}_addr_in'],
             'serverport': b['multihop_port'] if p['multihop'] else SINGLE_PORT,
-            'pubkey': b['pubkey']}
+            'pubkey': quantum.marker(a['pubkey'], b['pubkey']) if p['quantum'] else b['pubkey']}
 
 
 def allowed(relays, pair, profile):
@@ -182,7 +187,9 @@ def _configured_allowed(relays, fields, profile, original_mode):
         # the same role filters as a normal choice in that mode.
         if original_mode:
             p['multihop'] = pair[0] != pair[1]
-        return allowed(relays, pair, p) and ipaddress.ip_address(fields['serveraddress']).version == p['outer']
+        expected = mapping(relays, pair, p)
+        return (expected['pubkey'] == fields['pubkey']
+                and ipaddress.ip_address(fields['serveraddress']).version == p['outer'])
     except ValueError:
         return False
 
@@ -298,6 +305,8 @@ def _site(a, b):
 
 
 def _comparable(sample, profile):
+    if sample.get('quantum', False) != profile.get('quantum', False):
+        return False
     for key in ('wan', 'outer', 'ipv6'):
         if key in sample and profile.get(key) != sample[key]:
             return False

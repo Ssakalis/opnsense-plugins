@@ -1,4 +1,4 @@
-# HTTP API 0.4.5
+# HTTP API 0.5.0
 
 Alle Pfade beginnen mit `/api/mullvadrotator/`. Der native OPNsense-Controller authentifiziert die Websitzung. POST erfordert im Browser das gültige Sitzungstoken im Header `X-CSRFToken`. Die native Oberfläche setzt es über den OPNsense-AJAX-Hook. Ein bereits eingerichteter externer OPNsense-API-Client kann die native Authentifizierung nutzen. Das Plugin benötigt keinen eigenen API-Schlüssel. Kein Schlüssel gehört in Anfragekörper, Browsercode, Screenshots oder URLs. TLS-Zertifikate prüfen.
 
@@ -20,7 +20,7 @@ POST nutzt `Content-Type: application/json` und echte JSON-Zahlen und boolesche 
 
 | Verb und Pfad | Recht | Eingabe | Ausgabe bzw. Job |
 |---|---|---|---|
-| GET status/index | R | – | now, inventory, defaults, catalog, profiles mit id, rev, draft, active, paused, state |
+| GET status/index | R | – | now, inventory, defaults, catalog, quantum_available, profiles mit id, rev, draft, active, paused, state |
 | GET status/dashboard | R | – | now, catalog_ok, can_operate, profiles mit aktivem Modus, Standort, Messreihe und Prüfstand |
 | GET status/catalog | R | – | Katalog und Ländergruppen nach Vorgaben |
 | GET status/catalog/{id} | R | Profil-UUID | relays, summary (countries, pairs, reason, eu, europe, orphans), Rollenfehler im jeweiligen Relay nach Entwurf |
@@ -48,10 +48,11 @@ POST nutzt `Content-Type: application/json` und echte JSON-Zahlen und boolesche 
 
 ## Profil
 
-Zusätzliche Felder in 0.3.0 sind optional. Die API erhält beim Bearbeiten fehlende Zusatzfelder des gespeicherten Entwurfs. Ohne Konfiguration sind alle neuen Optionen aus.
+Die Zusatzfelder sind optional. Die API erhält beim Bearbeiten fehlende Zusatzfelder des gespeicherten Entwurfs. Ohne Konfiguration sind alle neuen Optionen aus.
 
 | Feld im Profil | Typ und Wirkung |
 | --- | --- |
+| `quantum` | Boolean ab 0.5.0. Ohne Angabe in älteren Profilen `false`. Verlangt bei Multihop einen gesonderten Schlüsselaustausch mit jedem Server. |
 | `prefer_owned`, `ram_only` | Boolean für weiche Eigentumspräferenz bzw. zwingend bestätigtes `stboot` |
 | `excluded_providers`, `preferred_cities`, `preferred_hosts` | Listen aus Betreibernamen, Stadtcodes bzw. Hostnamen für beide Rollen |
 | `notify_channels` | Teilmenge aus `native`, `ntfy`, `gotify`, `webhook`. Standard ist die leere Liste. |
@@ -111,6 +112,21 @@ Beim Anlegen `status/index.defaults` kopieren. Bei einer Bearbeitung das **volls
 - `schedule`, `days` (ISO 1–7), `at` und `refresh_at` (HH:MM lokal), `attempts` (1–3), `ban_minutes` (5–1440 Minuten), `target_ms` (1–5000), `retention` (1–90 Tage). `watchdog`, `interval` (1–60 min), `threshold` (1–10), `grace` (30–3600 s), `retries` (0–2), `cooldown` (1–120 min), `limit` (1–6 pro Stunde), `targets` (mindestens zwei verschiedene aus cloudflare, quad9, google).
 - `record` enthält `fingerprint` aus dem Audit, `scenario` (normal/silent/down/restored/review), `family` (4/6), `device` (A/B/C oder bei review admin), `result` (untested/passed/failed/leak), `local` und `dns` (bool), `counters` (Zählerstand vor dem Test). Ausschließlich tatsächliche eigene Befunde protokollieren. Die GUI hält ein zehnminütiges Beobachtungsfenster. Der Server prüft den aktuellen Fingerabdruck erneut.
 - `verified` beim Audit bezeichnet die **manuelle Konfigurationsprüfung**. Bei `ipv4_only=true` akzeptiert das Audit nur Nachweise mit `family=4`. Dann genügt für die manuelle Prüfung ein bestandener IPv4-Nachweis mit `scenario=review` und `device=admin`. Praktische Nachweise stehen einzeln in `records`. `verified` beim Tunnelcheck bezeichnet den geprüften Routerpfad.
+
+## Quantenresistenz
+
+`GET status/index` meldet mit `quantum_available` die lokale Verfügbarkeit des Hilfsprogramms. `draft.quantum` beschreibt den Wunsch im Entwurf, `active.quantum` die aktive Vorgabe. Bei angeforderter Quantenresistenz nur `state.runtime.quantum=true` als erfolgreiche Prüfung der aktuellen Sitzungszuordnung werten. Zusätzlich Handshake, Datenfluss und erwarteten Exit prüfen. Keine privaten Schlüssel, PSKs oder Hilfsprogramm-Pfade an die API senden.
+
+Nach [Einrichtung](GUI.md#quantenresistenz-im-labor) die Änderung mit `settings/save`, Routingprüfung, `status/preview` und `settings/activate` übernehmen. Bei `state.quantum_pending=true` die Ursache des fehlgeschlagenen Wechsels prüfen und das Profil ausdrücklich erneut aktivieren. Die Automatik bleibt bis dahin gesperrt. Vor `settings/release`, `settings/baseline` oder dem Abschalten des Kill Switch die Vorgabe ausdrücklich auf `false` setzen und übernehmen.
+
+| Fehler | Prüfung |
+| --- | --- |
+| `quantum_unavailable` | Installation und Rechte des Hilfsprogramms |
+| `quantum_guard` | Vollständiger verwalteter IPv4-Kill Switch und geladene Regeln |
+| `quantum_conflict` | Zuordnung, Allowed IPs und fremder PSK |
+| `quantum_mtu` | Ausdrücklich konfigurierte MTU bei Multihop |
+| `quantum_failed`, `quantum_runtime` | Schlüsselaustausch oder Sitzungszuordnung unbestätigt. Tunnel und Verlauf prüfen. |
+| `quantum_required` | Erst die Quantenresistenz ausschalten und den Entwurf übernehmen. |
 
 ## Manuelle Wahl und Ergebnisformat
 

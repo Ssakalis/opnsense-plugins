@@ -26,7 +26,15 @@ window.mvStart = async function () {
     const profile = () => status && {...status.draft, id:status.id, rev:status.rev};
     const active = () => status?.active || draft;
     const multi = p => p.multihop !== false;
-    const mode = p => multi(p) ? 'Multihop' : 'Single-Hop · UDP 51820';
+    const sameMode = (a,b) => multi(a) === multi(b) && !!a.quantum === !!b.quantum;
+    const quantumLabel = t('Quantum resistance','Quantenresistenz');
+    const mode = p => (multi(p) ? 'Multihop' : 'Single-Hop · UDP 51820') +
+        (p.quantum ? t(' · Quantum resistance required',' · Quantenresistenz erforderlich') : '');
+    const quantumProtected = () => status?.active?.quantum || state().quantum_pending;
+    const quantumIssue = p => p?.quantum && data.quantum_available !== true ? 'quantum_unavailable' :
+        (p?.quantum || quantumProtected()) && (!status?.guard?.managed || state().guard_loaded !== true) && 'quantum_guard';
+    const quantumWarning = t('Experimental. No automatic fallback. If key exchange fails, the tunnel may remain blocked.',
+        'Experimentell. Kein automatischer Rückfall. Scheitert der Schlüsselaustausch, kann der Tunnel gesperrt bleiben.');
     const relay = t('Server','Server');
     const describe = pair => Array.isArray(pair) ? (pair[0] === pair[1] ? pair[0] : pair.join(' → ')) : '—';
     const warnIP = t('Changing the public IP may interrupt connections. Continue?',
@@ -264,7 +272,8 @@ window.mvStart = async function () {
             }), button(t('Reload','Neu laden'), async () => {
                 if (discard()) await reload(status?.id || '');
             }),
-            el('span', !status ? '' : !status.active ? t('Inactive draft','Inaktiver Entwurf') :
+            el('span', !status ? '' : state().quantum_pending ? t('Activation incomplete','Aktivierung unvollständig') :
+                !status.active ? t('Inactive draft','Inaktiver Entwurf') :
                 status.paused ? explain('paused') : t('Active','Aktiv')),
             dirtyLabel, review
         );
@@ -301,7 +310,7 @@ window.mvStart = async function () {
     }
     function renderCatalog() {
         window.mvCatalog(get('catalog'), {catalog,cache:data.catalog,draft,change,field,age,refresh:() => run('refresh'),footer:() => footer(true),
-            modeChanged: multi(draft) !== multi(status?.draft || data.defaults)});
+            modeChanged: !sameMode(draft,status?.draft || data.defaults)});
     }
     function renderProfile() {
         const inv = inventory;
@@ -375,15 +384,33 @@ window.mvStart = async function () {
         const hopSwitch = get('multihop');
         hopSwitch.checked = multi(draft);
         hopSwitch.closest('tr').lastElementChild.textContent = t(
-            'Off selects one server on UDP 51820. On selects separate entry and exit servers using the exit multihop port. No automatic fallback.',
-            'Aus wählt einen Server mit UDP 51820. Ein wählt getrennte Entry- und Exit-Server mit dem Multihop-Port des Exits. Kein automatischer Rückfall.');
-        hopSwitch.onchange = () => {
-            change('multihop', hopSwitch.checked);
+            'Use separate entry and exit servers. Otherwise use one server on UDP 51820.',
+            'Getrennte Entry- und Exit-Server nutzen. Sonst einen Server über UDP 51820 nutzen.');
+        const quantum = get('quantum');
+        quantum.checked = draft.quantum === true;
+        quantum.setAttribute('aria-label', quantumLabel);
+        document.querySelector('#control_label_mv_quantum b').textContent = quantumLabel;
+        const hint = quantum.closest('tr').lastElementChild;
+        hint.id = 'mv_quantum_hint';
+        quantum.setAttribute('aria-describedby',hint.id);
+        function quantumHint() {
+            quantum.disabled = !quantum.checked && data.quantum_available !== true;
+            const issue = quantumIssue(draft);
+            hint.textContent = quantum.disabled ? t('Experimental. ','Experimentell. ') + explain('quantum_unavailable') :
+                [quantumWarning, issue && explain(issue), quantum.checked && multi(draft) &&
+                    t('Required on both hops.','Für beide Hops erforderlich.')].filter(Boolean).join(' ');
+        }
+        quantumHint();
+        const editMode = (key, control) => {
+            change(key, control.checked);
+            quantumHint();
             details();
             renderCatalog();
             renderRotation();
             renderOverview();
         };
+        hopSwitch.onchange = () => editMode('multihop',hopSwitch);
+        quantum.onchange = () => editMode('quantum',quantum);
         bind('server','WireGuard-Instanz',inv.servers.map(s => [s.uuid, serverLabel(s)]), () => {
             change('instance', selectedServer()?.instance ?? null);
             for (const k of ['peer','interface','gateway4','gateway6']) change(k,'');
@@ -459,11 +486,13 @@ window.mvStart = async function () {
         }
         if (!status) return;
         const admin = tools();
-        if (status.active && !state().released) {
+        if (status.active && !state().released && !state().quantum_pending) {
             admin.append(status.paused ? button(t('Resume','Wiederaufnehmen'), () => run('resume')) :
                 button(t('Pause','Pausieren'), () => run('pause')));
         }
-        if (state().managed && !state().released) {
+        if (quantumProtected()) {
+            admin.append(el('span',explain('quantum_required')));
+        } else if (state().managed && !state().released) {
             admin.append(button(t('Release current connection','Aktuelle Verbindung zurückgeben'), () =>
                 run('release',{},t('Verify the current connection and return management to WireGuard?', 'Aktuelle Verbindung prüfen und Verwaltung an WireGuard zurückgeben?'))),
                 button(t('Release with baseline','Mit Baseline zurückgeben'), () =>
@@ -485,8 +514,9 @@ window.mvStart = async function () {
                 data.catalog.error && explain(data.catalog.error)].filter(Boolean).join(' · '),'warning'));
         }
         const audit = s.audit || {};
-        const problems = [s.critical,s.error,...(s.issues || [])].filter(Boolean);
+        const problems = [...new Set([s.critical,s.error,quantumIssue(status?.active),...(s.issues || [])].filter(Boolean))];
         if (problems.length) panel.append(note(explain(problems), 'danger'));
+        if (s.quantum_pending) panel.append(note(explain('quantum_pending'), 'warning'));
         if (status?.active && s.current_allowed === false) panel.append(note(explain('excluded_current'), 'danger'));
         if (s.critical) panel.append(note(t('Automation stopped. Compare the native peer, loaded endpoint, baseline and history. Resolve conflicts before recovery.',
             'Automatik gestoppt. Nativen Peer, geladenen Endpoint, Baseline und Verlauf vergleichen. Konflikte vor der Wiederherstellung klären.'), 'danger'));
@@ -534,7 +564,7 @@ window.mvStart = async function () {
         const columns = el('div',null,'mv-columns');
         columns.append(details(status.active ? t('Active profile','Aktives Profil') : t('Draft','Entwurf'), [
             [t('Mode','Modus'),mode(p)],
-            ...(status.active && multi(draft) !== multi(p) ? [[t('Draft mode','Entwurfsmodus'),mode(draft)]] : []),
+            ...(status.active && !sameMode(draft,p) ? [[t('Draft mode','Entwurfsmodus'),mode(draft)]] : []),
             [t('Instance','Instanz'),server ? serverLabel(server) : unknown],
             ['Peer',peer?.name],['Interface',p.interface],
             ['Gateway IPv4',gateway(p.gateway4)],
@@ -553,6 +583,8 @@ window.mvStart = async function () {
                 hop(s.confirmed_exit.host) + ' · ' + localDate(s.confirmed_exit.time) : unknown],
             [t('Most recent exit check','Letzte Exit-Prüfung'),[explain(check.exit_status),check.exit_host].filter(Boolean).join(' · ')]
         ]), details(t('Runtime and checks','Laufzeit und Prüfungen'),[
+            ...(status.active?.quantum ? [[quantumLabel, s.runtime?.quantum === true ?
+                t('Session matched','Sitzung zugeordnet') : explain('quantum_runtime')]] : []),
             [t('Handshake age','Handshake-Alter'),age(runtime.handshake)],
             [t('Measured at','Messzeit'),localDate(check.time) + ' · ' + age(check.time)],
             [t('Latency / loss','Latenz / Verlust'), number(check.ms) + ' / ' + number(check.loss,' %') +
@@ -572,7 +604,7 @@ window.mvStart = async function () {
     function renderRotation() {
         const panel = get('rotation'), s = state(), preview = s.preview || {};
         const two = multi(draft);
-        const modeChanged = status && two !== multi(status.draft);
+        const modeChanged = status && !sameMode(draft,status.draft);
         const settings = el('div',null,'mv-columns');
         const days = (de ? ['Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag','Sonntag'] :
             ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday']).map((day,i) => [i+1, day]);
@@ -623,7 +655,7 @@ window.mvStart = async function () {
             const value = v => Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? explain(v) : v;
             changes.append(el('summary',t('Compare draft with active settings','Entwurf mit aktiven Einstellungen vergleichen')),
                 table([t('Field','Feld'),t('Active','Aktiv'),t('Saved draft','Gespeicherter Entwurf')],
-                fields.map(k => [k, value(status.active[k]),value(status.draft[k])])));
+                fields.map(k => [k === 'quantum' ? quantumLabel : k, value(status.active[k]),value(status.draft[k])])));
             panel.append(changes);
         }
         if (preview.time) panel.append(el('p',t('Preview generated at ', 'Vorschau erstellt am ') + localDate(preview.time) + ' · ' + zone));
@@ -638,21 +670,28 @@ window.mvStart = async function () {
             preview.ranked.map(r => [r.entry,...(two ? [r.exit] : []),number(r.score) + (r.explore ? t(' · explore',' · erkunden') : ''),
                 number(r.entry_ms),number(r.e2e_ms),number(r.estimate_ms),number(r.loss,' %'),number(r.jitter),age(r.time),
                 r.history_days,...(two ? [number(r.provider_penalty)] : []),number(r.preference_penalty)])));
-        const activate = button(status.active ? t('Apply and switch now','Übernehmen und wechseln') :
+        const reapply = status.active?.quantum && !s.pending &&
+            (s.runtime?.quantum !== true || s.last_check?.verified === false || s.error);
+        const warning = status.draft.quantum ? quantumWarning : quantumProtected() &&
+            t('Disable quantum resistance and return to standard WireGuard?', 'Quantenresistenz ausschalten und zu normalem WireGuard zurückkehren?');
+        const activate = button(reapply ? t('Reapply and switch now','Erneut anwenden und wechseln') :
+            status.active ? t('Apply and switch now','Übernehmen und wechseln') :
             t('Apply rules and switch now','Regeln mit sofortigem Wechsel anwenden'),
-            () => run('activate',{},[mode(status.draft), status.draft.ipv6 === 'ipv4_only' && explain('ipv4_only'), warnIP]
+            () => run('activate',{},[mode(status.draft), warning, status.active && status.paused &&
+                t('This resumes the profile.', 'Das Profil wird fortgesetzt.'), status.draft.ipv6 === 'ipv4_only' && explain('ipv4_only'), warnIP]
                 .filter(Boolean).join('\n')), 'primary');
         activate.id = 'mv_apply';
         const outdated = (preview.version && preview.version !== data.catalog.version) || (preview.rev && preview.rev !== status.rev);
         if (outdated) panel.append(note(explain('preview_required'),'warning'));
-        const issue = s.critical || (data.catalog.error === 'catalog_stale' && 'catalog_stale') ||
+        const issue = s.critical || quantumIssue(status.draft) || (data.catalog.error === 'catalog_stale' && 'catalog_stale') ||
             (s.audit?.errors && 'routing_conflict') || (s.audit?.probe_safe === false && 'probe_path') ||
             (s.audit && !s.audit.verified && 'manual_review_required') || reasons[0];
         activate.disabled = !!issue || !preview.ranked?.length || !s.audit?.verified || !!outdated;
         if (s.notifications_only) panel.append(notificationButton());
-        else if (!status.active || s.pending) {
+        else if (!status.active || s.pending || reapply) {
             const message = issue ? explain(issue) : !activate.disabled ?
                 t('Checks passed. Confirm to switch servers.', 'Prüfungen bestanden. Zum Serverwechsel bestätigen.') :
+                reapply ? t('Check routing and run a preview before reapplying.', 'Vor erneutem Anwenden Routing prüfen und Vorschau starten.') :
                 status.active ? t('Select “Review draft” to check routing and preview the change.',
                     '„Entwurf prüfen“ prüft das Routing und zeigt die Vorschau.') :
                     t('Check routing, record the manual review and run a preview.',
@@ -660,7 +699,7 @@ window.mvStart = async function () {
             const decision = tools(el('span', message), activate);
             decision.id = 'mv_decision';
             decision.hidden = dirty;
-            if (!status.active || (s.audit && (s.audit.errors || !s.audit.verified || s.audit.probe_safe === false))) {
+            if (!status.active || issue === 'quantum_guard' || (s.audit && (s.audit.errors || !s.audit.verified || s.audit.probe_safe === false))) {
                 decision.append(button(t('Check routing','Routing prüfen'),() => show('routing')));
             }
             if (status.active) {
@@ -669,7 +708,7 @@ window.mvStart = async function () {
             } else panel.append(decision);
             sync();
         }
-        if (!status.active || status.paused || s.released) return;
+        if (!status.active || status.paused || s.released || s.quantum_pending) return;
         const actions = tools();
         if (!s.pending || s.notifications_only) actions.append(button(t('Rotate now','Jetzt rotieren'),() => run('rotate',{},warnIP)));
         actions.append(button(multi(status.active) ? t('Restore last working pair','Letztes funktionierendes Paar wiederherstellen') :
@@ -791,7 +830,7 @@ window.mvStart = async function () {
                 link.download = 'mullvad-rotator.json';
                 link.click();
                 setTimeout(() => URL.revokeObjectURL(link.href), 1500);
-            }), button(t('Clear history','Verlauf löschen'),() =>
+            }), state().quantum_pending ? '' : button(t('Clear history','Verlauf löschen'),() =>
                 run('clear',{},t('Delete local history including checks and manual evidence? You must verify the rules again.', 'Verlauf einschließlich Prüfungen und manueller Nachweise löschen? Die Regeln müssen erneut verifiziert werden.')),'danger')),
             table([zone,t('Trigger','Auslöser'),t('Old','Alt'),t('New','Neu'),t('Latency','Latenz'),t('Loss','Verlust'),
                 t('Decision','Entscheidung'),t('Error','Fehler'),t('Rollback','Rücknahme')],

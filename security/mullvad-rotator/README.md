@@ -2,11 +2,11 @@
 
 [English](README.en.md) · [Schnellstart für ein Gerät](docs/Schnellstart.md) · [Einrichtung](docs/GUI.md) · [Testbericht](docs/Tests.md) · [Paket bauen](docs/Build.md)
 
-Unabhängiges Community-Plugin für OPNsense CE 26.7. Keine offizielle Zugehörigkeit zu OPNsense oder Mullvad. BSD-2-Clause. **Version 0.4.5 ist ein Entwicklungsstand für ein isoliertes Labor.** Paketbau, Installation, WireGuard-Wechsel und Ausfallverhalten dieser Version müssen noch im Labor geprüft werden.
+Unabhängiges Community-Plugin für OPNsense CE 26.7. Keine offizielle Zugehörigkeit zu OPNsense oder Mullvad. BSD-2-Clause. **Version 0.5.0 ist ein Entwicklungsstand für ein isoliertes Labor.** Paketbau, Installation, WireGuard-Wechsel und Ausfallverhalten dieser Version müssen noch im Labor geprüft werden.
 
 Für die Rotation einen bestehenden Mullvad-Tunnel auswählen oder im Rotator [einen neuen Tunnel anlegen](docs/GUI.md). OPNsense speichert neue Instanzen und Peers zunächst deaktiviert unter **VPN → WireGuard**. Für den Betrieb sind eine eigene WireGuard-Instanz, ein aktiver exklusiver Peer und ein zugewiesenes Interface erforderlich. Ein neuer Entwurf bleibt inaktiv.
 
-| Modus | Serverauswahl | Verwaltete Werte im vorhandenen Peer |
+| Modus | Serverauswahl | Peer bei ausgeschalteter Quantenresistenz |
 |---|---|---|
 | **Single-Hop** · Standard für neue Profile | Ein Server nach den Entry-Filtern | IP und öffentlicher Schlüssel dieses Servers, UDP 51820 |
 | **Multihop** · optional je Profil | Getrennte Server für Entry und Exit | IP des Entry, Multihop-Port und öffentlicher Schlüssel des Exit |
@@ -31,6 +31,12 @@ Für eine einzelne IPv4-Adresse kann der Rotator eine vorhandene LAN-Freigabe au
 
 **Schutz am Client prüfen.** Bestehende Verbindungszustände können weiter gelten. Neue Verbindungen bei stummem Tunnel und nach einer Neuberechnung ohne Gateway testen. Weitere Adressen und wechselnde IPv6-Adressen separat absichern. Vor der Deinstallation einen unabhängigen Schutz einrichten und testen. Ohne das Plugin fehlen seine Sperren beim nächsten Laden der Regeln. Siehe [Routing und Ausfalltests](docs/Routing.md).
 
+## Optionale Quantenresistenz
+
+Die [Einrichtung im Labor](docs/GUI.md#quantenresistenz-im-labor) gilt für neue und bestehende Tunnel. **Profile → Quantenresistenz** bleibt standardmäßig aus. Der Schalter erfordert ein separates FreeBSD-Hilfsprogramm. Für die Aktivierung muss der vollständige IPv4-Kill Switch geladen sein. Bei Multihop handelt der Rotator mit jedem Server einen eigenen Sitzungsschlüssel aus.
+
+**Ein Fehler kann die Verbindung sperren.** Den Versuch mit einem eigenen Testtunnel durchführen. Vor der Rückgabe an WireGuard, einem Downgrade oder der Deinstallation die Option ausschalten, den Entwurf übernehmen und die Verbindung prüfen.
+
 ## Weitere Optionen
 
 | Wunsch | Einrichtung |
@@ -52,13 +58,13 @@ Ohne Auswahl erzeugen die Neuerungen keinen externen Versand und ändern keine F
 ```sh
 opnsense-version -a
 uname -m
-sha256 -q /tmp/os-mullvad-rotator-0.4.5.pkg
+sha256 -q /tmp/os-mullvad-rotator-0.5.0.pkg
 ```
 
 Nur fortfahren, wenn OPNsense CE `26.7` und `amd64` angezeigt werden, die Herkunft vertrauenswürdig ist und die Prüfsumme exakt mit **SHA-256** im gewählten Lauf übereinstimmt. Jeder neue Build kann eine andere Prüfsumme haben.
 
 ```sh
-pkg add /tmp/os-mullvad-rotator-0.4.5.pkg
+pkg add /tmp/os-mullvad-rotator-0.5.0.pkg
 pkg info os-mullvad-rotator
 ```
 
