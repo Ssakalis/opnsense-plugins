@@ -71,14 +71,15 @@ namespace OPNsense\Core {
         public function object()
         {
             $config = new \SimpleXMLElement('<opnsense><system/></opnsense>');
-            $all = 'page-mullvadrotator-read,page-mullvadrotator-config,page-mullvadrotator-operate,page-filter-api';
+            $all = 'page-mullvadrotator-read,page-mullvadrotator-config,page-mullvadrotator-operate,page-filter-api,page-filter-snat-api';
             $uid = 2000;
             foreach ([
                 'read' => 'page-mullvadrotator-read',
                 'operate' => 'page-mullvadrotator-operate',
                 'config' => 'page-mullvadrotator-config',
                 'firewall' => 'page-filter-api',
-                'guard' => 'page-mullvadrotator-config,page-filter-api',
+                'filteronly' => 'page-mullvadrotator-config,page-filter-api',
+                'guard' => 'page-mullvadrotator-config,page-filter-api,page-filter-snat-api',
                 'readonly' => $all . ',user-config-readonly',
                 'all' => $all,
                 'none' => ''
@@ -246,8 +247,9 @@ namespace {
                     checkRoute($account, $path, $method, 401, 'invalid_external');
                     checkRoute('anonymous', $path, $method, 401);
                     checkRoute('expired', $path, $method, 401);
-                    foreach (['none', 'read', 'operate', 'config', 'firewall', 'guard', 'all'] as $other) {
-                        $allowed = $other === 'all' || $other === $account || ($other === 'guard' && $role === 'config');
+                    foreach (['none', 'read', 'operate', 'config', 'firewall', 'guard', 'filteronly', 'all'] as $other) {
+                        $allowed = $other === 'all' || $other === $account || ($other === 'guard' && $role === 'config')
+                            || ($other === 'filteronly' && $role === 'config' && $action !== 'guard');
                         $expected = $allowed ? $action : 403;
                         checkRoute($other, $path, $method, $expected);
                         checkRoute($other, $path, $method, $expected, 'external');

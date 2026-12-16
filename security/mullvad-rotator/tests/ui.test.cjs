@@ -33,6 +33,9 @@ const inv = {servers:[server(7,2,3),server(12,8,9)], clients:[3,9].map(n => ({
 gateways:[{uuid:uuid(4),interface:'opt7',family:4,name:'VPN',gateway:'10.0.0.2'}],
 interfaces:['lan','wan','wan2','opt7','opt12'].map(id => ({id, device:id.replace('opt','wg'), name:id})),timezone:'Europe/Berlin'};
 const guardPlan = {sources:['192.0.2.10'],lan:'lan',uplinks:['wan','wan2']};
+const fullPlan = {...guardPlan,managed:{
+    alias:'CLIENTS',local:'LOCAL',probe:'10.0.0.1',gateway:'VPN_GW',device:'wg7',next_hop:'10.0.0.2'
+}};
 
 async function page(lang = 'en-US', fresh = false, draft = false, variant = 'multi', fixture = {}) {
     // Render only the native profile form's control contract (no fake backend in package).
@@ -99,12 +102,13 @@ async function page(lang = 'en-US', fresh = false, draft = false, variant = 'mul
         if (endpoint === 'status/job/' + uuid(17) && saveError) return {ok:true,status:'error',result:saveError};
         if (endpoint.startsWith('status/job/')) return {ok:true,status:'done',progress:100,result};
         if (endpoint === 'service/measure') {
-            result = {'test-wg-002':{ms:30,loss:12,jitter:5,time:2000}};
+            result = {'test-wg-002':{ms:30,loss:12,jitter:0.0009999999999994458,time:2000}};
             return {ok:true,job:uuid(20)};
         }
         if (endpoint === 'status/audit' || endpoint === 'settings/record') {
             result = {verified:endpoint === 'settings/record', fingerprint:'test',sources:['192.0.2.10'],findings:[],counters:{7:1}};
             if (variant === 'guard') result.guard_plan = guardPlan;
+            if (variant === 'fullGuard') result.guard_plan = fullPlan;
             return {ok:true,job:uuid(14)};
         }
         if (endpoint === 'settings/guard') {
@@ -276,6 +280,10 @@ test('Validation errors shown at field. No POST on cancelled rotation.',async ()
 
 test('Read-only audit does not activate. Manual evidence sent only via the record endpoint.',async () => {
     const {get,button,w,d,requests} = await page('en-US',false,true);
+    assert.equal(get('ipv6').value,'block');
+    assert.equal(get('routing').querySelector('[aria-label="IP"]').options.length,2);
+    assert.match(get('routing').textContent,/IPv6 any/);
+    assert.match(get('routing').textContent,/ -6 /);
     const activate = () => button('Apply rules and switch now');
     assert.ok(activate().disabled);
     get('link_routing').click();
@@ -295,6 +303,76 @@ test('Read-only audit does not activate. Manual evidence sent only via the recor
     assert.equal(writes[1].body.record.device,'admin');
     assert.equal(writes[1].body.record.family,4);
     assert.equal(activate().disabled,false);
+    w.close();
+});
+
+test('IPv4 only requires explicit selection and clears obsolete IPv6 bindings in the draft',async () => {
+    const tunnel = {...profile,ipv6:'tunnel',alias6:'CLIENTS6',gateway6:uuid(6)};
+    const row = {id:profile.id,rev:'v1',draft:tunnel,active:tunnel,state:{}};
+    const {get,submit,button,requests,w} = await page('de-DE',false,false,'multi',{profiles:[row]});
+    assert.equal(get('alias6').value,'CLIENTS6');
+    assert.equal(get('gateway6').value,uuid(6));
+    submit('ipv6','ipv4_only');
+    assert.match(get('profiles').textContent,/IPv6.*weder gefiltert noch geprüft.*VPN umgehen/);
+    assert.doesNotMatch(get('watchdog').textContent,/IPv6|2606:4700/);
+    for (const id of ['alias6','gateway6']) {
+        assert.equal(get(id).value,'');
+        assert.ok(get(id).disabled && get(id).closest('tr').hidden);
+    }
+    submit('ipv6','block');
+    assert.match(get('watchdog').textContent,/IPv6/);
+    assert.ok(!get('alias6').disabled && !get('alias6').closest('tr').hidden);
+    assert.equal(get('gateway6').value,'');
+    assert.doesNotMatch(get('profiles').textContent,/VPN umgehen/);
+    submit('ipv6','ipv4_only');
+    button('Entwurf speichern').click();
+    await tick();
+    const posts = requests.filter(r=>r.method === 'POST');
+    assert.deepEqual(posts.map(r=>r.endpoint),['settings/save']);
+    assert.deepEqual(posts[0].body.profile,{...tunnel,rev:'v1',ipv6:'ipv4_only',alias6:'',gateway6:''});
+    assert.equal(get('gateway6').disabled,false);
+    w.close();
+});
+
+test('IPv4-only review excludes IPv6 rules and probes, retains the guard and requires explicit evidence',async () => {
+    const row = {id:profile.id,rev:'v1',draft:{...profile,ipv6:'ipv4_only'},paused:true,guard:guardPlan,
+        state:{guard_loaded:true,preview:{ranked:[{entry:'test-wg-000',exit:'test-wg-001'}]}}};
+    const {get,w,button,requests} = await page('en-US',false,true,'multi',{profiles:[row]});
+    for (const id of ['profiles','overview','routing']) {
+        assert.match(get(id).textContent,/IPv6.*neither filtered nor checked.*bypass the VPN/);
+        assert.doesNotMatch(get(id).textContent,/both families/);
+    }
+    assert.ok(get('gateway6').disabled && get('alias6').disabled);
+    assert.match(get('guard').textContent,/Rules loaded.*192\.0\.2\.10/);
+    const panel = get('routing');
+    assert.match(panel.textContent,/IPv4 any/);
+    assert.match(panel.textContent,/ -4 /);
+    assert.doesNotMatch(panel.textContent,/IPv6 any|IPv6  CLIENTS| -6 /);
+    const field = name => panel.querySelector('[aria-label="' + name + '"]');
+    assert.deepEqual([...field('IP').options].map(o=>o.value),['4']);
+    button('Read rules and start 10-minute window').click();
+    await tick();
+    assert.ok(button('Apply rules and switch now').disabled);
+    field('Scenario').value = 'review';
+    field('Scenario').dispatchEvent(new w.Event('change'));
+    field('Result').value = 'passed';
+    w.confirm = () => false;
+    button('Record observation').click();
+    await tick();
+    const posts = () => requests.filter(r=>r.method === 'POST');
+    assert.deepEqual(posts().map(r=>r.endpoint),['status/audit']);
+    w.confirm = () => true;
+    button('Record observation').click();
+    await tick();
+    assert.deepEqual(posts().map(r=>r.endpoint),['status/audit','settings/record']);
+    assert.equal(posts()[1].body.record.family,4);
+    assert.match(panel.textContent,/Recorded for IPv4/);
+    let prompt;
+    w.confirm = text => {prompt = text; return false;};
+    button('Apply rules and switch now').click();
+    await tick();
+    assert.match(prompt,/IPv6.*bypass the VPN/);
+    assert.equal(posts().length,2);
     w.close();
 });
 
@@ -319,12 +397,17 @@ test('Preset requires confirmation and copy preserves the chosen countries',asyn
 });
 
 test('Active WAN entry probe results are labelled separately from previews',async () => {
-    const {get,button,requests,w} = await page();
+    const row = {id:profile.id,rev:'v1',draft:profile,state:{preview:{ranked:[
+        {entry:'test-wg-000',exit:'test-wg-001',jitter:0.0009999999999994458,entry_ms:12.3456789}
+    ]}}};
+    const {get,button,requests,w} = await page('en-US',false,false,'multi',{profiles:[row]});
     get('link_rotation').click();
+    assert.match(get('rotation').textContent,/12\.346 ms.*0\.001 ms/);
     button('Actively measure entries over WAN').click();
     await tick();
     assert.match(get('rotation').textContent,/Active WAN measurements/);
-    assert.match(get('rotation').textContent,/test-wg-002.*30 ms/);
+    assert.match(get('rotation').textContent,/test-wg-002.*30 ms.*0\.001 ms/);
+    assert.doesNotMatch(get('rotation').textContent,/0\.000999/);
     assert.deepEqual(requests.filter(r=>r.method === 'POST').map(r=>r.endpoint),['service/measure']);
     w.close();
 });
@@ -479,10 +562,10 @@ test('Native creation selects the disabled pair locally without touching an exis
     fill('Tunnel addresses','10.2.3.4/32');
     fill('Endpoint (IPv4:port)','198.51.100.10:51820');
     w.$.ajaxSettings = {beforeSend:xhr=>xhr.setRequestHeader('X-CSRFToken','fixture')};
-    w.fetch = async url => {
+    w.fetch = async (url,req) => {
         const peer = url.endsWith('/client/add_client/');
         if (peer) inventory.clients.push({uuid:uuid(20),name:'New_peer',enabled:false});
-        else inventory.servers.push({...server(14,21,20),enabled:false,name:'New'});
+        else inventory.servers.push({...server(14,21,20),enabled:false,name:'New',gateway:JSON.parse(req.body).server.gateway});
         return {ok:true,json:async()=>({result:'saved',uuid:uuid(peer ? 20 : 21)})};
     };
     panel.querySelector('button').click();
@@ -495,6 +578,119 @@ test('Native creation selects the disabled pair locally without touching an exis
     assert.equal(get('tunnel_setup'),null);
     assert.deepEqual(inventory.servers[0],existing);
     assert.ok(requests.every(r=>r.method === 'GET'));
+});
+
+function needsGateway() {
+    const fixture = detectedTunnel(), inv = fixture.inventory;
+    inv.ha = inv.gateway_switching = false;
+    inv.gateway_groups = [];
+    inv.gateways = [];
+    inv.servers[1].tunneladdress = ['10.0.0.20/32'];
+    Object.assign(inv.servers[0],{gateway:'10.0.0.2',carp:false});
+    inv.clients[0].default4 = true;
+    Object.assign(inv.interfaces.find(i=>i.id==='opt7'),{up:true,addresses:['10.0.0.1/32']});
+    Object.assign(fixture.defaults,{server:uuid(2),instance:7,peer:uuid(3),interface:'opt7',name:'Unsaved'});
+    return fixture;
+}
+
+function nativeGateways(w, fixture, overrides = {}) {
+    const writes = [];
+    const upstream = {name:'WAN',interface:'wan',ipprotocol:'inet',gateway:'192.0.2.1',priority:'255',
+        defaultgw:true,upstream:true,disabled:false,...overrides};
+    w.$.ajaxSettings = {beforeSend:xhr=>xhr.setRequestHeader('X-CSRFToken','fixture')};
+    w.fetch = async (url,request) => {
+        if (url === 'https://test.invalid/api/routing/settings/search_gateway/') {
+            const rows = [upstream,...fixture.inventory.gateways.map(g=>({...g,ipprotocol:'inet',
+                priority:'255',defaultgw:false,upstream:false}))];
+            return {ok:true,json:async()=>({rows,total:rows.length})};
+        }
+        writes.push({url,request,body:JSON.parse(request.body)});
+        const gw = writes.at(-1).body.gateway_item;
+        fixture.inventory.gateways.push({uuid:uuid(31),interface:gw.interface,gateway:gw.gateway,name:gw.name,
+            family:4,enabled:true,default:false,far:true,monitor_disabled:true,monitor_noroute:true});
+        return {ok:true,json:async()=>({result:'saved',uuid:uuid(31)})};
+    };
+    return writes;
+}
+
+test('Assigned WG gateway requires confirmation, verified native creation and preserves unsaved fields', async t => {
+    const fixture = needsGateway();
+    const {w,get,button,requests} = await page('en-US',false,false,'multi',fixture);
+    t.after(()=>w.close());
+    const writes = nativeGateways(w,fixture);
+    assert.match(get('gateway4').closest('tr').textContent,/10\.0\.0\.2/);
+    get('name').value = 'Keep draft';
+    get('name').dispatchEvent(new w.Event('input'));
+    let prompt;
+    w.confirm = text => {prompt=text;return false;};
+    const action = button('Create IPv4 gateway');
+    action.click();
+    await tick();
+    for (const text of ['10.0.0.2','opt7','wg7','Far Gateway','WAN']) assert.ok(prompt.includes(text),text);
+    assert.equal(writes.length,0);
+    w.confirm = () => true;
+    action.click();
+    action.click();
+    await tick();
+    assert.equal(writes.length,1,get('msg').textContent);
+    const {url,request,body} = writes[0];
+    assert.equal(url,'https://test.invalid/api/routing/settings/add_gateway/');
+    assert.equal(request.headers['X-CSRFToken'],'fixture');
+    assert.equal(request.mode,'same-origin');
+    assert.equal(request.redirect,'error');
+    assert.deepEqual(body,{gateway_item:{name:'MVR_WG7',interface:'opt7',ipprotocol:'inet',gateway:'10.0.0.2',
+        disabled:'0',defaultgw:'0',fargw:'1',monitor_disable:'1',monitor_noroute:'1',priority:'255'}});
+    assert.equal(get('gateway4').value,uuid(31),get('msg').textContent);
+    assert.equal(get('name').value,'Keep draft');
+    assert.ok(!button('Create IPv4 gateway'));
+    assert.ok(requests.every(r=>r.method==='GET'));
+});
+
+test('Gateway creation refuses unsafe, conflicting and stale inventory or an ambiguous system default', async t => {
+    for (const change of [i=>i.ha=true,i=>i.gateway_switching=true,i=>i.servers[0].gateway='',
+        i=>i.servers[0].gateway='10.0.0.1',i=>i.servers[0].gateway='198.51.100.1',i=>i.servers[0].current=false,
+        i=>i.clients[0].default4=false,i=>i.servers[1].gateway='10.0.0.2',
+        i=>i.gateway_groups.push('MVR_WG7'),i=>i.interfaces[0].addresses=['10.0.0.10/24'],
+        i=>i.gateways.push({name:'Other',interface:'opt7',family:4,disabled:true})]) {
+        const fixture = needsGateway();
+        change(fixture.inventory);
+        const {w,button} = await page('en-US',false,false,'multi',fixture);
+        t.after(()=>w.close());
+        assert.ok(!button('Create IPv4 gateway'),String(change));
+    }
+    for (const stale of [false,true]) {
+        const fixture = needsGateway();
+        const {w,button} = await page('en-US',false,false,'multi',fixture);
+        t.after(()=>w.close());
+        const writes = nativeGateways(w,fixture,{upstream:stale});
+        if (stale) fixture.inventory.servers[0].gateway = '10.0.0.3';
+        button('Create IPv4 gateway').click();
+        await tick();
+        assert.equal(writes.length,0);
+    }
+});
+
+test('Uncertain native save does not select or repeat a gateway when the default changes',async t => {
+    const fixture = needsGateway();
+    const {w,button,get} = await page('en-US',false,false,'multi',fixture);
+    t.after(()=>w.close());
+    const writes = nativeGateways(w,fixture);
+    const native = w.fetch;
+    w.fetch = async (...args) => {
+        const response = await native(...args);
+        if (writes.length && args[0].endsWith('search_gateway/')) {
+            const data = await response.json();
+            data.rows[0].defaultgw = false;
+            data.rows[1].defaultgw = true;
+        }
+        return response;
+    };
+    button('Create IPv4 gateway').click();
+    await tick();
+    assert.equal(writes.length,1);
+    assert.equal(get('gateway4').value,'');
+    assert.ok(!button('Create IPv4 gateway'));
+    assert.match(get('msg').textContent,/Save not confirmed/);
 });
 
 test('A detected tunnel fills only the matching binding and countries before saving',async () => {
@@ -600,6 +796,68 @@ test('A later audit without a validated plan removes the cached kill switch prev
     assert.ok(!button('Enable kill switch'));
     assert.match(get('guard').textContent,/No compatible scope/);
     assert.deepEqual(requests.filter(r=>r.method==='POST').map(r=>r.endpoint),['status/audit']);
+    w.close();
+});
+
+test('Managed firewall changes are previewed and explicitly confirmed for new and existing guards',async () => {
+    for (const existing of [false,true]) {
+        const row = {id:profile.id,rev:'v1',draft:profile,guard:existing ? guardPlan : null,
+            state:{guard_loaded:existing,audit:existing ? {guard_plan:fullPlan} : null}};
+        const {get,button,w,requests} = await page('en-US',false,true,'fullGuard',{profiles:[row]});
+        const label = existing ? 'Complete protection' : 'Enable kill switch';
+        assert.ok(!button(label));
+        button(existing ? 'Check full protection' : 'Preview kill switch').click();
+        await tick();
+        const stale = button(label);
+        assert.ok(stale);
+        let prompt;
+        w.confirm = text => {prompt = text; return false;};
+        stale.click();
+        await tick();
+        for (const text of [get('guard').textContent,prompt]) {
+            for (const value of [...Object.values(fullPlan.managed),'192.0.2.10','wan, wan2','No NAT','MV_NO_WAN_','LAN','remain']) {
+                assert.ok(text.includes(value),value);
+            }
+        }
+        const posts = () => requests.filter(r=>r.method === 'POST');
+        assert.deepEqual(posts().map(r=>r.endpoint),['status/audit']);
+        w.confirm = () => true;
+        button(label).click();
+        await tick();
+        assert.deepEqual(posts().map(r=>r.endpoint),['status/audit','settings/guard']);
+        assert.deepEqual(posts()[1].body,{id:profile.id,rev:'v1',enabled:true,plan:fullPlan});
+        w.close();
+    }
+});
+
+test('Saved guards retain their own scope and cannot be expanded to different clients, LAN or uplinks',async () => {
+    for (const changes of [{sources:['192.0.2.99']},{lan:'lan2'},{uplinks:['wan']}]) {
+        const guard = {...guardPlan,...changes};
+        const row = {id:profile.id,rev:'v1',draft:profile,guard,state:{guard_loaded:false}};
+        const {button,w,requests} = await page('de-DE',false,true,'fullGuard',{profiles:[row]});
+        button('Vollständigen Schutz prüfen').click();
+        await tick();
+        assert.ok(!button('Schutz vervollständigen'));
+        assert.ok(button('Kill Switch ausschalten'));
+        button('Regeln erneut laden').click();
+        await tick();
+        assert.deepEqual(requests.find(r=>r.endpoint==='settings/guard').body.plan,guard);
+        w.close();
+    }
+});
+
+test('Disabling a managed kill switch discloses persistent LAN changes and submits no replacement plan',async () => {
+    const row = {id:profile.id,rev:'v1',draft:profile,guard:fullPlan,state:{guard_loaded:true}};
+    const {get,button,w,requests} = await page('de-DE',false,true,'fullGuard',{profiles:[row]});
+    assert.ok(!button('Vollständigen Schutz prüfen'));
+    let prompt;
+    w.confirm = text => {prompt = text; return true;};
+    button('Kill Switch ausschalten').click();
+    await tick();
+    for (const text of [get('guard').textContent,prompt]) {
+        for (const value of [...Object.values(fullPlan.managed),'LAN','bleiben','No NAT']) assert.ok(text.includes(value),value);
+    }
+    assert.deepEqual(requests.find(r=>r.endpoint==='settings/guard').body,{id:profile.id,rev:'v1',enabled:false,plan:null});
     w.close();
 });
 

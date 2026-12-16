@@ -1,4 +1,4 @@
-# HTTP API 0.4.0
+# HTTP API 0.4.1
 
 Alle Pfade beginnen mit `/api/mullvadrotator/`. Der native OPNsense-Controller authentifiziert die Websitzung. POST erfordert im Browser das gültige Sitzungstoken im Header `X-CSRFToken`. Die native Oberfläche setzt es über den OPNsense-AJAX-Hook. Ein bereits eingerichteter externer OPNsense-API-Client kann die native Authentifizierung nutzen. Das Plugin benötigt keinen eigenen API-Schlüssel. Kein Schlüssel gehört in Anfragekörper, Browsercode, Screenshots oder URLs. TLS-Zertifikate prüfen.
 
@@ -8,6 +8,11 @@ Die optionale Tunnelanlage nutzt unmittelbar die nativen HTTPS-Endpunkte
 `/api/wireguard/client/add_client/` und `/api/wireguard/server/add_server/` mit
 `page-wireguard-config`. Sie ruft keine globale Rekonfiguration auf. Keine Schlüssel
 an die nachfolgenden Rotator-Endpunkte übergeben.
+
+Die [Gateway-Einrichtung](Gateway.md) liest die native Gateway-Liste und verwendet
+`/api/routing/settings/add_gateway/` mit den nativen Routing-Rechten.
+Das Inventar enthält dafür `servers[].gateway`, `clients[].default4`,
+`gateway_groups` und `gateway_switching`. Der Rotator wendet keine Systemrouten an.
 
 Rechte sind additiv. **R** steht für `page-mullvadrotator-read`, **K** für `page-mullvadrotator-config`, **B** für `page-mullvadrotator-operate`. Die native Berechtigung `user-config-readonly` unterbindet K- und B-Aktionen zusätzlich. R umfasst Oberfläche, sämtliche Profile, Jobausgaben, Testbefunde und Exporte. Es gibt keine Benutzertrennung innerhalb eines Profils. Betrieb und Konfiguration benötigen zusätzlich R für die Bedienung und Abfrage des Resultats. Bei K auch die Fähigkeit zur Übernahme eines Entwurfs mit realem Peer-Wechsel beachten.
 
@@ -22,7 +27,7 @@ POST nutzt `Content-Type: application/json` und echte JSON-Zahlen und boolesche 
 | GET status/history/{id} | R | Profil-UUID | history, checks, records chronologisch. Die UI exportiert nur die Spalten der Historie lokal als JSON. |
 | GET status/job/{job} | R | Job-UUID | status, progress, ggf. result oder error |
 | POST status/audit | R | P | Job mit PF-Befunden zum Entwurf, fingerprint, counters, sources, probe_safe, verified und ggf. guard_plan |
-| POST settings/guard | K und Firewall Rules | P, enabled, plan | Job speichert oder entfernt die WAN-Sperre und lädt den Filter neu. |
+| POST settings/guard | K, Firewall Rules und Source NAT | P, enabled, plan | Job für WAN-Sperre, ggf. LAN-Regeln und Routerprobe mit Neuladen des Filters. |
 | POST status/preview | R | P | Job mit ranked, issues, reason, current_allowed, time, rev, version. Kein Peer-Wechsel und keine aktiven Messungen. |
 | POST settings/save | K | profile | Synchron. id oder feldbezogene Fehler. Ändert nur den Entwurf. |
 | POST settings/notifytest | K | P | Job für einen expliziten Test an die aktiven Kanäle, auch bei Pause. Pro Profil höchstens einmal pro Minute. |
@@ -61,13 +66,23 @@ Das [Widget](Widget.md) liest `status/dashboard` per GET. Beispiel bei leerem Be
 {"ok":true,"now":1782648000,"catalog_ok":false,"can_operate":false,"profiles":[]}
 ```
 
-`settings/guard` setzt zusätzlich die nativen Rechte für Firewall-Regeln voraus. Zum Einschalten nach
-`status/audit` den angezeigten Bereich bestätigen und `enabled=true` mit dem unveränderten
-`guard_plan` als `plan` senden. Der Server prüft Quelle, LAN, Uplinks, Revision und Regelsatz
-erneut. Bei `guard_reload` den Stand über `status/index` neu lesen. `profiles[].guard` enthält den
+`settings/guard` erfordert **Firewall: Rules** und **Firewall: NAT: Source NAT**. Der Controller
+prüft unter `/api/firewall/` die Rechte für `filter/add_rule/`, `filter/set_rule/`,
+`filter/apply` und `source_nat/add_rule/`. Zum Einschalten oder Erweitern nach `status/audit`
+die vorgeschlagenen Änderungen bestätigen und `enabled=true` mit dem unveränderten
+`guard_plan` als `plan` senden. Der Server prüft Quelle, LAN, Uplinks, Revision und Regelsatz erneut.
+
+Der Basisplan enthält `sources`, `lan` und `uplinks`. Das optionale Objekt
+`guard_plan.managed` enthält `alias`, `local`, `probe`, `gateway`, `device` und `next_hop`.
+Bei genau einer IPv4-Quelle kann die Aktion damit die passende LAN-Freigabe anpassen,
+die folgende LAN-Sperre ergänzen und Regeln für die Tunneladresse der Routerprobe erzeugen.
+Eine vorhandene WAN-Sperre lässt sich nur bei identischem Schutzbereich erweitern.
+
+Bei `guard_reload` den Stand über `status/index` neu lesen. `profiles[].guard` enthält den
 gespeicherten Bereich oder null. `state.guard_loaded` meldet, ob die erwarteten Regeln geladen sind.
 Für einen erneuten Ladeversuch den gespeicherten Bereich verwenden. Ausschalten erfordert
-`enabled=false` mit `plan=null`. Nach einer Änderung die neue Profilrevision abrufen.
+`enabled=false` mit `plan=null`. Die nativen LAN-Regeln bleiben dabei erhalten.
+Nach einer Änderung die neue Profilrevision abrufen.
 Die [Grenzen der Sperre](Routing.md) vor dem Einsatz prüfen.
 
 `status/index` kennzeichnet reine Benachrichtigungsänderungen mit `state.notifications_only=true`. Der Server prüft die Revision und vergleicht beide vollständigen Richtlinien erneut. Nur wenn ausschließlich die drei Meldungsfelder abweichen, bleiben Peer, Aktivitätszustand und Zeitplan bei der Übernahme unverändert. Ein neues Profil durchläuft immer die vollständige Aktivierung.
@@ -89,11 +104,13 @@ Beim Anlegen `status/index.defaults` kopieren. Bei einer Bearbeitung das **volls
 }}
 ```
 
-- Nur `inventory.servers[].uuid`, dessen `peers` und die passenden `gateways[].uuid` verwenden. Interface-Werte sind Zuweisungsschlüssel. Aliaswerte sind Namen. Bei `ipv6=tunnel` zusätzlich `gateway6` angeben. IPv6-Transport erfordert `outer=6`.
+- Nur `inventory.servers[].uuid`, dessen `peers` und die passenden `gateways[].uuid` verwenden. Interface-Werte sind Zuweisungsschlüssel. Aliaswerte sind Namen. Der äußere IPv6-Transport erfordert `outer=6` und ist unabhängig von der IPv6-Richtlinie der Clients.
+- `ipv6` ist standardmäßig `block`. Bei `tunnel` zusätzlich `gateway6` angeben. Beide Richtlinien erfordern eine Prüfung für IPv4 und IPv6. Nur für reine IPv4-Clients `ipv6=ipv4_only` explizit setzen. `alias6` und `gateway6` müssen dann leer sein. Enthält die geladene Quelltabelle IPv6-Adressen, meldet die Prüfung einen Fehler. IPv6-Verkehr kann in diesem Modus das VPN umgehen.
 - `multihop` ist ein JSON-Boolean. Neue Profile verwenden `false`. Beim Lesen von Entwürfen und aktiven Richtlinien aus 0.1.0 ohne dieses Feld gilt `true`. Das Einlesen allein ändert den gespeicherten Stand nicht. Beim Speichern den gewünschten Wert explizit mitsenden. Eine Modusänderung erfordert eine neue Vorschau und Aktivierung.
 - Die Filter `entry_` bzw. `exit_` umfassen `mode` (include/exclude), `countries` (ISO groß), `cities` (Stadtcodes klein), `hosts`, `providers` (je Listen) und `owned` (any/owned/rented). Im Single-Hop gelten nur `entry_*`, `excluded_countries` und `outer` für die Serverauswahl. Der Server liefert Adresse und Schlüssel, der Port ist UDP 51820. Bei Multihop kommen die Exit-Filter und die Schalter `different_countries`, `different_providers`, `no_swap` hinzu. Siehe [Auswahl](Selection.md).
 - `schedule`, `days` (ISO 1–7), `at` und `refresh_at` (HH:MM lokal), `attempts` (1–3), `ban_minutes` (5–1440 Minuten), `target_ms` (1–5000), `retention` (1–90 Tage). `watchdog`, `interval` (1–60 min), `threshold` (1–10), `grace` (30–3600 s), `retries` (0–2), `cooldown` (1–120 min), `limit` (1–6 pro Stunde), `targets` (mindestens zwei verschiedene aus cloudflare, quad9, google).
-- `record` enthält `fingerprint` aus dem Audit, `scenario` (normal/silent/down/restored/review), `family` (4/6), `device` (A/B/C oder bei review admin), `result` (untested/passed/failed/leak), `local` und `dns` (bool), `counters` (Zählerstand vor dem Test). Ausschließlich tatsächliche eigene Befunde protokollieren. Die GUI hält ein zehnminütiges Beobachtungsfenster. Der Server prüft den aktuellen Fingerabdruck erneut. `verified` beim Audit bezeichnet die **manuelle Konfigurationsprüfung beider Familien**. Praktische Nachweise stehen einzeln in records. `verified` beim Tunnelcheck bezeichnet den geprüften Routerpfad.
+- `record` enthält `fingerprint` aus dem Audit, `scenario` (normal/silent/down/restored/review), `family` (4/6), `device` (A/B/C oder bei review admin), `result` (untested/passed/failed/leak), `local` und `dns` (bool), `counters` (Zählerstand vor dem Test). Ausschließlich tatsächliche eigene Befunde protokollieren. Die GUI hält ein zehnminütiges Beobachtungsfenster. Der Server prüft den aktuellen Fingerabdruck erneut.
+- `verified` beim Audit bezeichnet die **manuelle Konfigurationsprüfung**. Bei `ipv4_only=true` akzeptiert das Audit nur Nachweise mit `family=4`. Dann genügt für die manuelle Prüfung ein bestandener IPv4-Nachweis mit `scenario=review` und `device=admin`. Praktische Nachweise stehen einzeln in `records`. `verified` beim Tunnelcheck bezeichnet den geprüften Routerpfad.
 
 ## Manuelle Wahl und Ergebnisformat
 
@@ -139,7 +156,7 @@ Die native Authentifizierung kann HTTP 401 oder 403 zurückgeben. Fachliche Able
 |---|---|
 | invalid_request, invalid_id, post_required, get_required, validation | Typen, vollständige Daten, UUID und Verb korrigieren |
 | revision_changed, revision_conflict, catalog_changed, preview_required | Neu laden, Änderungen anderer prüfen und Vorschau wiederholen |
-| audit_required, manual_review_required, routing_conflict, source_conflict, probe_path | [Regeln](Routing.md), beide Familien und [Routerpfad](Health.md) prüfen |
+| audit_required, manual_review_required, routing_conflict, source_conflict, probe_path | [Regeln](Routing.md), erforderliche IP-Familien und [Routerpfad](Health.md) prüfen |
 | busy, maintenance, job_missing, timeout | Jobstatus, Update und Verlauf prüfen |
 | activation_required, paused, release_first | Entwurf kontrolliert aktivieren, wiederaufnehmen oder zuerst zurückgeben |
 | catalog_missing, catalog_stale, catalog_rate_limit, catalog_network | Katalog abrufen oder Backoff abwarten |

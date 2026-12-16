@@ -9,6 +9,26 @@
 3. [Build und Installation](Build.md) durchführen. Unter **VPN → Mullvad Rotator** einen Entwurf für den Testtunnel speichern, Übernahme zunächst auslassen. Watchdog und Rotation für die Fehlersimulation pausieren. Die [Regeln im Beispielnetz](Routing.md) zuerst in der nativen GUI umsetzen. Kontrollieren, dass kein voriger PF-State eine neue Regel übergeht. Im Assistenten ausdrücklich **A → Regeln lesen und 10-Minuten-Fenster starten** wählen. Das Fenster beobachtet manuell dokumentierte Tests und führt keine Umschaltung aus.
 4. Über **System → Gateways → Configuration** ein dediziertes, nur im Labor benutztes, im Normalzustand über den Tunnel erreichbares Monitorziel wählen. Nicht die DNS- oder Gegenprobenziele umleiten. Den Zeitpunkt von Gateway down anhand des Status und der tatsächlichen Neuberechnung abgrenzen. Erfolgt keine Neuberechnung oder bleibt der Monitor unklar, ist das Szenario nicht geprüft.
 
+### Variante für reine IPv4-Clients
+
+Einen getrennten Durchlauf mit einem Client ohne externen IPv6-Zugang vorsehen. Am Gerät
+kontrollieren, dass kein IPv6-Pfad ins Internet besteht. **Nur IPv4 · kein IPv6-Schutz**
+wählen und den Quellalias ausschließlich mit IPv4-Adressen belegen. Die Schritte A, B und C
+einschließlich DNS, lokaler Ausnahmen und Kontrollgerät für IPv4 durchführen. Ausschließlich
+die tatsächlichen Ergebnisse und die manuelle IPv4-Prüfung dokumentieren. Mit einer
+zusätzlichen IPv6-Quelle im Alias muss die Prüfung fehlschlagen. Bei Rückkehr zu
+**Externes IPv6 sperren** wieder beide Familien prüfen.
+
+In einer Kopie mit einer einzelnen IPv4-Freigabe zum WG-Gateway den Basisschutz mit
+**Vollständigen Schutz prüfen** und **Schutz vervollständigen** erweitern. Nur die
+Freigabe dieses Clients und die direkt folgende Sperre dürfen sich im LAN ändern.
+Je Uplink No NAT, `route-to` und Sperre für die Tunneladresse prüfen. Bei fehlender
+Gateway-Zuordnung müssen No NAT und Sperre erhalten bleiben, die Freigabe der Probe
+muss fehlen. Die globale Einstellung **Skip rules** und den Weg von C vergleichen.
+Bei belegter Folgesequenz ohne passende Sperre muss der Versuch ohne Änderung abbrechen.
+Nach dem Ausschalten prüfen, dass die beiden LAN-Regeln bestehen bleiben und nur die
+generierten Regeln entfallen.
+
 ## Zwei Betriebsarten ab 0.2.0
 
 Die gesamte Abnahme einschließlich der Ausfallmatrix getrennt für beide Betriebsarten durchführen. Dafür dieselbe isolierte VM jeweils aus dem gesicherten Ausgangszustand starten oder das Profil kontrolliert umstellen. Den Modus je Durchlauf mit dem Testergebnis festhalten. Keine zwei Profile gleichzeitig derselben Instanz zuordnen.

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.1 · development build
+
+- The tunnel wizard proposes a WireGuard IPv4 gateway. After interface assignment, Profiles can create a matching non-upstream system gateway with a separate confirmation. Existing gateways are preserved.
+- Added an explicit **IPv4 only** policy for clients without usable IPv6. IPv6 can bypass the VPN in this mode. The default remains **Block external IPv6**. IPv4 review, client tests and a protected router probe path are still required.
+- A kill switch pinned to one IPv4 address can stay enabled while switching between **Block external IPv6** and **IPv4 only** if the binding remains unchanged. Review the new policy before activation.
+- Added optional setup for a single IPv4 client. After confirmation the plugin can restrict an existing LAN pass, add an adjacent block and protect the router probe path without changing global firewall options. The LAN rules remain after disabling the switch. Kill switch changes now require **Firewall: NAT: Source NAT** as well as **Firewall: Rules** and plugin configuration rights.
+- Updated router probe checks to recognize an empty `miniupnpd` NAT anchor and the CARP exemption. A populated or unreadable anchor before the tunnel source's No-NAT rule still prevents verification.
+- Rounded jitter values for display in the rotation preview.
+
 ## 0.4.0 · development build
 
 - Refresh changed JavaScript files on a normal page reload after a plugin update, even when the OPNsense core version stays the same.

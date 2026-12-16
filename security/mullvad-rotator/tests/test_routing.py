@@ -197,6 +197,50 @@ class StaticChecks(unittest.TestCase):
         self.assertTrue(routing.audit(self.p, self.inv, lambda *args: None)['errors'])
         self.assertFalse(routing.probe_safe(self.p, self.inv, SRC, lambda *args: None))
 
+    def test_ipv4_only_still_requires_matching_review_and_ipv4_rules(self):
+        self.p['alias6'] = ''
+        self.lines.remove(V6)
+        legacy = self.check()
+        self.assertTrue(legacy['errors'])
+        self.p['ipv6'] = 'ipv4_only'
+        report = self.check()
+        self.assertTrue(report['ipv4_only'])
+        self.assertFalse(report['errors'])
+        self.assertFalse(routing.verified([], report))
+        self.assertNotEqual(report['fingerprint'], legacy['fingerprint'])
+        self.assertNotEqual(report['policy_id'], legacy['policy_id'])
+        review = dict(fingerprint=report['fingerprint'], scenario='review', family=4, device='admin', result='passed')
+        passed = routing.record(review, report, 10)
+        self.assertTrue(routing.verified([passed], report))
+        self.assertFalse(routing.verified([passed], report | dict(ipv4_only=False)))
+        self.assertFalse(routing.verified([passed], report | dict(ipv4_only='true')))
+        self.assertFalse(routing.verified([passed | dict(fingerprint=legacy['fingerprint'])], report))
+        with self.assertRaisesRegex(ValueError, 'invalid_observation'):
+            routing.record(review | dict(family=6), report, 10)
+        leak = routing.record(review | dict(scenario='down', device='A', result='leak'), report, 11)
+        self.assertFalse(routing.verified([passed, leak], report))
+        for line in (PASS, BLOCK, WAN, WAN2):
+            position = self.lines.index(line)
+            self.lines.remove(line)
+            self.assertTrue(self.check()['errors'])
+            self.lines.insert(position, line)
+
+    def test_ipv4_only_rejects_mixed_sources_and_stale_bindings(self):
+        self.p.update(ipv6='ipv4_only', alias6='')
+        self.assertFalse(self.check()['errors'])
+        for field, value in (('alias6', 'CLIENTS6'), ('gateway6', 'ignored')):
+            self.p[field] = value
+            self.assertTrue(self.check()['errors'])
+            self.p[field] = ''
+        self.tables['MULLVAD_CLIENTS'] = '192.0.2.10\n2001:db8:2::10\n'
+        self.inv.update(supported=True, enabled=True)
+        for alias in self.inv['aliases']:
+            alias['hosts'] = self.tables[alias['name']].splitlines()
+        self.lines = ['pass in quick on igb1 inet from 192.0.2.10 to any']
+        self.assertIsNone(self.check()['guard_plan'])
+        self.lines = [WAN, WAN2, PASS, BLOCK]
+        self.assertIn('scope', [f['code'] for f in self.check()['findings'] if f['status'] == 'error'])
+
     def test_policy_requires_skip_and_no_nat_and_all_guards(self):
         self.lines.insert(0, 'pass out quick on igb0 inet proto udp from any port = 68 to any port = 67')
         self.assertTrue(routing.probe_safe(self.p, self.inv, SRC, self.pf))

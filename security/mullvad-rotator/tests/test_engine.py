@@ -179,15 +179,67 @@ class Transaction(unittest.TestCase):
         self.assertEqual(self.eng().p['notify_channels'], ['native'])
         self.assertFalse(self.lab.actions)
 
+    def test_ipv4_only_requires_explicit_mode_and_empty_ipv6_bindings(self):
+        self.assertEqual(self.eng().p['ipv6'], 'block')
+        for field, value in (('alias6', 'CLIENTS6'), ('gateway6', OTHER), ('ipv6', 'off')):
+            result = self.edit(**{'ipv6': 'ipv4_only', field: value})
+            self.assertEqual(result['fields'][field], 'invalid_family')
+        self.assertTrue(self.edit(ipv6='ipv4_only')['ok'])
+        self.restart()
+        self.assertEqual(self.eng().p['ipv6'], 'ipv4_only')
+        self.assertIn('gateway6', self.edit(ipv6='tunnel')['fields'])
+        self.assertTrue(self.edit(ipv6='block')['ok'])
+        self.assertFalse(self.lab.actions)
+
     def test_public_match_exposes_only_known_relays_transport_and_digest(self):
         client = self.service.index()['inventory']['clients'][0]
         signature = f"{BASE['serveraddress']}|51820|{BASE['pubkey']}"
-        self.assertEqual(client, dict(uuid=PEER, mullvad=dict(entry=A, exit=A, outer=4,
+        self.assertEqual(client, dict(uuid=PEER, default4=False, mullvad=dict(entry=A, exit=A, outer=4,
             digest=hashlib.sha256(signature.encode()).hexdigest())))
         self.lab.values['serveraddress'] = ALL[0]['ipv6_addr_in']
         self.assertEqual(self.service.index()['inventory']['clients'][0]['mullvad']['outer'], 6)
         self.lab.values['pubkey'] = 'unknown'
-        self.assertEqual(self.service.index()['inventory']['clients'], [dict(uuid=PEER)])
+        self.assertEqual(self.service.index()['inventory']['clients'], [dict(uuid=PEER, default4=False)])
+
+    def test_guard_upgrade_requires_fresh_inventory_and_identical_pins(self):
+        base = dict(sources=['192.0.2.10'], lan='lan', uplinks=['wan'])
+        plan = dict(base, managed=dict(probe='10.1.1.1'))
+        self.lab.rows[self.key]['guard'] = base
+        calls = []
+
+        def guarded(op, **args):
+            if op == 'check':
+                return dict(supported=True, ha=False, revision='wg', routing_hash='test',
+                            guards={self.key: self.lab.rows[self.key]['guard']})
+            if op == 'guard':
+                self.assertEqual(args['revision'], 'wg')
+                self.lab.rows[self.key].update(guard=args['guard'], rev=args['next_rev'])
+                calls.append(args['guard'])
+                return {}
+            if op == 'reload_guard':
+                return {}
+            return self.lab.native(op, **args)
+
+        self.service.native = guarded
+        self.service.kwargs['audit'] = lambda p, inv: dict(fingerprint='fp', guard_plan=plan, errors=True)
+        with self.assertRaisesRegex(ValueError, 'guard_scope'):
+            self.act('guard', enabled=True, plan=plan)
+        plan['lan'] = 'opt2'
+        self.act('audit')
+        with self.assertRaisesRegex(ValueError, 'guard_scope'):
+            self.act('guard', enabled=True, plan=plan)
+        plan['lan'] = 'lan'
+        self.act('audit')
+        with patch('routing.guard_loaded', side_effect=lambda k, guard, inv: inv['guards'][k] == guard):
+            self.assertTrue(self.act('guard', enabled=True, plan=plan)['enabled'])
+            self.assertTrue(self.act('guard', enabled=True, plan=plan)['enabled'])
+        self.assertEqual(calls, [plan])
+        self.assertTrue(self.eng().row['paused'])
+        with patch('routing.guard_loaded', return_value=False), patch.object(self.service, 'native', wraps=guarded) as native:
+            with self.assertRaisesRegex(ValueError, 'guard_reload'):
+                self.act('guard', enabled=False, plan=None)
+            self.assertEqual([c.kwargs['restore'] for c in native.call_args_list if c.args[0] == 'guard'], [False, True])
+        self.assertEqual(self.eng().row['guard'], plan)
 
     def test_guard_is_separate_from_activation_and_never_takes_a_client_from_the_request(self):
         plan = dict(sources=['192.0.2.10'], lan='lan', uplinks=['wan', 'wan2'])

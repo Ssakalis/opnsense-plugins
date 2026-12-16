@@ -6,7 +6,7 @@ declare(strict_types=1);
 use OPNsense\Core\Config;
 use OPNsense\Firewall\Plugin;
 
-/** Validate the entire pinned binding before registering any part of it. */
+/** Keep the client guard independent of the optional probe rules. */
 function mullvadrotator_guard(string $encoded): ?stdClass
 {
     if ($encoded === '' || strlen($encoded) > 4096) {
@@ -16,9 +16,9 @@ function mullvadrotator_guard(string $encoded): ?stdClass
     if ($raw === false || base64_encode($raw) !== str_replace("\n", '', $encoded)) {
         return null;
     }
-    $guard = json_decode($raw, false, 4);
+    $guard = json_decode($raw);
     if (
-        !is_object($guard) || count((array)$guard) !== 3 ||
+        !is_object($guard) || count((array)$guard) !== (property_exists($guard, 'managed') ? 4 : 3) ||
         !isset($guard->lan, $guard->uplinks, $guard->sources) ||
         !is_array($guard->sources) || count($guard->sources) < 1 || count($guard->sources) > 2 ||
         !is_array($guard->uplinks) || count($guard->uplinks) < 1 || count($guard->uplinks) > 64
@@ -41,7 +41,57 @@ function mullvadrotator_guard(string $encoded): ?stdClass
     return $guard;
 }
 
-/** A match only marks traffic. Native firewall policy still decides whether to pass it. */
+/** Only the tunnel address may receive a route-to pass. Never pass the client here. */
+function mullvadrotator_probe_rules(Plugin $fw, stdClass $guard, string $tag): void
+{
+    $managed = $guard->managed ?? null;
+    if (count($guard->sources) !== 1 || !is_object($managed) || count((array)$managed) !== 6) {
+        return;
+    }
+    foreach (['alias', 'local'] as $key) {
+        if (!is_string($managed->$key ?? null) || !preg_match('/\A[A-Za-z_][A-Za-z0-9_]{0,30}\z/', $managed->$key)) {
+            return;
+        }
+    }
+    foreach (['probe', 'next_hop'] as $key) {
+        if (!is_string($managed->$key ?? null) || !filter_var($managed->$key, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+            return;
+        }
+    }
+    if (
+        $managed->alias === $managed->local ||
+        count(array_unique([$guard->sources[0], $managed->probe, $managed->next_hop])) !== 3 ||
+        !is_string($managed->device ?? null) || !preg_match('/\Awg[0-9]{1,5}\z/', $managed->device) ||
+        !is_string($managed->gateway ?? null) || !preg_match('/\A[A-Za-z0-9_-]{1,32}\z/', $managed->gateway) ||
+        $managed->gateway === '0'
+    ) {
+        return;
+    }
+
+    // CE 26.7 indexes the map directly and warns on absent gateways. A missing
+    // route-to would otherwise turn a policy pass into an ordinary WAN pass.
+    $gw = @$fw->getGateway($managed->gateway);
+    $routed = ($gw['type'] ?? null) === 'gateway' && ($gw['proto'] ?? null) === 'inet' &&
+        ($gw['interface'] ?? null) === $managed->device && ($gw['gateway'] ?? null) === $managed->next_hop &&
+        ($gw['logic'] ?? null) === "route-to ( {$managed->device} {$managed->next_hop} )";
+    foreach ($guard->uplinks as $uplink) {
+        $scope = [
+            'interface' => $uplink, 'ipprotocol' => 'inet', 'from' => $managed->probe, 'to' => 'any',
+            'descr' => "Mullvad Rotator probe {$managed->probe}",
+        ];
+        $fw->registerSourceNatRule(10, $scope + ['nonat' => true]);
+        $scope += ['direction' => 'out', 'quick' => true, 'disablereplyto' => true];
+        if ($routed) {
+            $fw->registerFilterRule(10001, $scope + [
+                'type' => 'pass', 'gateway' => $managed->gateway, 'skip_rules_gw_down' => true,
+                'label' => md5("mvr-probe:$tag:$uplink:{$managed->probe}"),
+            ]);
+        }
+        $fw->registerFilterRule(10001, $scope + ['type' => 'block']);
+    }
+}
+
+/** A match only marks traffic. Native firewall policy still decides whether to pass the client. */
 function mullvadrotator_firewall(Plugin $fw): void
 {
     $root = Config::getInstance()->object();
@@ -73,5 +123,6 @@ function mullvadrotator_firewall(Plugin $fw): void
                 ]);
             }
         }
+        mullvadrotator_probe_rules($fw, $guard, $tag);
     }
 }

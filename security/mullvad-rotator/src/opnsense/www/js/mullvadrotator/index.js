@@ -21,7 +21,7 @@ window.mvStart = async function () {
         return seconds < 60 ? seconds + ' s' : seconds < 3600 ? Math.floor(seconds/60) + ' min' :
             Math.floor(seconds/3600) + ' h ' + Math.floor(seconds % 3600 / 60) + ' min';
     };
-    const number = (value, units = ' ms') => value == null ? unknown : value + units;
+    const number = (value, units = ' ms') => Number.isFinite(value) ? Number(value.toFixed(3)) + units : unknown;
     const state = () => status?.state || {};
     const profile = () => status && {...status.draft, id:status.id, rev:status.rev};
     const active = () => status?.active || draft;
@@ -285,7 +285,19 @@ window.mvStart = async function () {
                 then();
             };
         };
+        function gatewaySetup() {
+            window.mvGatewaySetup(get('gateway4').closest('tr').lastElementChild, {
+                inventory:inv, draft, exclusive, read:async () => (await api('status/index')).inventory,
+                select:gateway => {
+                    inv.gateways.push(gateway);
+                    change('gateway4',gateway.uuid);
+                    rebind();
+                    renderOverview();
+                }
+            });
+        }
         function details() {
+            gatewaySetup();
             const server = selectedServer();
             const peer = inv.clients.find(c => c.uuid === draft.peer);
             const eligible = server?.enabled && server.disableroutes && !server.carp &&
@@ -315,7 +327,7 @@ window.mvStart = async function () {
                 inv.interfaces.find(i => i.id === id).device === server?.interface), () => {
                 change('gateway4',''); change('gateway6',''); rebind();
             });
-            bind('gateway4','IPv4-Gateway',gateways(4));
+            bind('gateway4','IPv4-Gateway',gateways(4),gatewaySetup);
             bind('gateway6','IPv6-Gateway',gateways(6));
             details();
         }
@@ -344,8 +356,33 @@ window.mvStart = async function () {
         bind('source_alias','Quellalias',aliases);
         bind('local_alias','Lokale Zielausnahmen',aliases);
         bind('alias6','IPv6-Quellalias',aliases);
-        bind('ipv6','IPv6-Richtlinie',[['block',t('Block external IPv6','Externes IPv6 sperren')],['tunnel',t('Tunnel IPv6','IPv6 tunneln')]]);
+        function showIPv6Policy(clearBindings = false) {
+            const ipv4Only = draft.ipv6 === 'ipv4_only';
+            for (const key of ['alias6','gateway6']) {
+                const input = get(key);
+                input.disabled = input.closest('tr').hidden = ipv4Only;
+                if (ipv4Only && clearBindings) {
+                    change(key,'');
+                    input.value = '';
+                }
+            }
+            const hint = get('ipv6').closest('tr').lastElementChild;
+            hint.id = 'mv_ipv6_hint';
+            get('ipv6').setAttribute('aria-describedby', hint.id);
+            if (ipv4Only) hint.replaceChildren(note(explain('ipv4_only'), 'warning'));
+            else hint.textContent = t('Enforce this policy with native firewall rules.', 'Diese Vorgabe mit Firewall-Regeln in OPNsense umsetzen.');
+        }
+        bind('ipv6','IPv6-Richtlinie',[
+            ['block',t('Block external IPv6','Externes IPv6 sperren')],
+            ['tunnel',t('Tunnel IPv6','IPv6 tunneln')],
+            ['ipv4_only',t('IPv4 only · no IPv6 protection','Nur IPv4 · kein IPv6-Schutz')]
+        ], () => {
+            showIPv6Policy(true);
+            renderOverview();
+            renderWatchdog();
+        });
         rebind();
+        showIPv6Policy();
         get('server').closest('tr').lastElementChild.textContent = t(
             'Choose a dedicated tunnel with Disable Routes enabled.', 'Eigenen Tunnel mit aktivem „Disable Routes“ wählen.');
         get('source_alias').closest('tr').lastElementChild.textContent = t(
@@ -353,8 +390,6 @@ window.mvStart = async function () {
             'Nur die gewünschten Clients eintragen. Für ein Gerät einen Hostalias mit genau seiner IP verwenden. Die Auswahl allein routet keine Clients.');
         get('local_alias').closest('tr').lastElementChild.textContent = t(
             'Use a separate alias for local networks.', 'Einen eigenen Alias für die lokalen Netze wählen.');
-        get('ipv6').closest('tr').lastElementChild.textContent = t(
-            'Enforce this policy with native firewall rules.', 'Diese Vorgabe mit Firewall-Regeln in OPNsense umsetzen.');
         let suggestions;
         if (!status && !dirty) {
             suggestions = el('div');
@@ -424,6 +459,8 @@ window.mvStart = async function () {
                 button(t('Choose or create a tunnel','Tunnel wählen oder anlegen'), () => show('profiles'), 'primary'));
             return;
         }
+        const ipv4Only = p.ipv6 === 'ipv4_only';
+        if (ipv4Only) panel.append(note(explain('ipv4_only'), 'warning'));
         if (!status.active || s.pending || s.released || !audit.verified) {
             const steps = el('ol');
             const step = (needed, key, title) => {
@@ -433,7 +470,9 @@ window.mvStart = async function () {
                 steps.append(line);
             };
             step(!data.catalog.fetched || !status.active || s.pending, 'catalog', t('Check servers and countries', 'Server und Länder prüfen'));
-            step(!audit.verified, 'routing', t('Set up protection, audit the rules and document both families', 'Schutz einrichten, Regeln prüfen und beide Familien dokumentieren'));
+            step(!audit.verified, 'routing', status.draft.ipv6 === 'ipv4_only'
+                ? t('Set up protection, audit the rules and document IPv4', 'Schutz einrichten, Regeln prüfen und IPv4 dokumentieren')
+                : t('Set up protection, audit the rules and document both families', 'Schutz einrichten, Regeln prüfen und beide Familien dokumentieren'));
             step(!s.preview?.ranked?.length,'rotation', t('Preview a rotation', 'Rotation in der Vorschau prüfen'));
             step(!status.active || s.pending || s.released,'rotation',t('Apply the draft with a verified switch','Entwurf mit geprüftem Wechsel übernehmen'));
             panel.append(steps);
@@ -460,8 +499,10 @@ window.mvStart = async function () {
             ...(status.active && multi(draft) !== multi(p) ? [[t('Draft mode','Entwurfsmodus'),mode(draft)]] : []),
             [t('Instance','Instanz'),server ? serverLabel(server) : unknown],
             ['Peer',peer?.name],['Interface',p.interface],
-            ['Gateway IPv4',gateway(p.gateway4)],['Gateway IPv6',p.ipv6 === 'tunnel' ? gateway(p.gateway6) : t('Block externally','Extern sperren')],
-            [t('Source alias','Quellalias'),[p.source_alias,p.alias6].filter(Boolean).join(' · ')],
+            ['Gateway IPv4',gateway(p.gateway4)],
+            ['Gateway IPv6',ipv4Only ? t('Outside profile','Außerhalb des Profils') :
+                p.ipv6 === 'tunnel' ? gateway(p.gateway6) : t('Block externally','Extern sperren')],
+            [t('Source alias','Quellalias'),ipv4Only ? p.source_alias : [p.source_alias,p.alias6].filter(Boolean).join(' · ')],
             ['Kill Switch', status.guard ? [s.guard_loaded ? t('Rules loaded','Regeln geladen') :
                 t('Saved, verify rules','Gespeichert, Regeln prüfen'), status.guard.sources.join(', '),
                 status.guard.uplinks.join(', ')].join(' · ') :
@@ -558,7 +599,8 @@ window.mvStart = async function () {
                 number(r.entry_ms),number(r.e2e_ms),number(r.estimate_ms),number(r.loss,' %'),number(r.jitter),age(r.time),
                 r.history_days,...(two ? [number(r.provider_penalty)] : []),number(r.preference_penalty)])));
         const activate = button(t('Apply rules and switch now','Regeln mit sofortigem Wechsel anwenden'),
-            () => run('activate',{},mode(status.draft) + '\n' + warnIP), 'primary');
+            () => run('activate',{},[mode(status.draft), status.draft.ipv6 === 'ipv4_only' && explain('ipv4_only'), warnIP]
+                .filter(Boolean).join('\n')), 'primary');
         const outdated = (preview.version && preview.version !== data.catalog.version) || (preview.rev && preview.rev !== status.rev);
         if (outdated) panel.append(note(explain('preview_required'),'warning'));
         activate.disabled = !preview.ranked?.length || !s.audit?.verified || !!s.audit.errors || !!reasons.length ||
@@ -592,6 +634,7 @@ window.mvStart = async function () {
     }
     function renderWatchdog() {
         const panel = get('watchdog'), wd = state().watchdog || {};
+        const probeColumns = row => draft.ipv6 === 'ipv4_only' ? row.slice(0, 2) : row;
         const settings = el('div',null,'mv-columns');
         settings.append(field('watchdog', t('Enable watchdog independently','Watchdog unabhängig aktivieren'), 'checkbox'),
             field('targets',t('Probe targets (select at least two)','Prüfziele (mindestens zwei wählen)'),
@@ -605,11 +648,11 @@ window.mvStart = async function () {
         panel.replaceChildren(el('h3', t('Watchdog draft', 'Watchdog-Entwurf')), settings, footer(),
             note(t('ICMP and TCP 443 probes use the tunnel. WAN checks can ping the endpoint. External exit verification uses HTTPS to am.i.mullvad.net and the system DNS resolver. If the probe path is missing, see Routing for the source policy and WAN block.',
                 'ICMP- und TCP-443-Proben nutzen den Tunnel. WAN-Gegenproben können den Endpoint anpingen. Externe Exit-Prüfung per HTTPS an am.i.mullvad.net mit System-DNS. Bei fehlendem Prüfpfad unter Routing die Quellregel und WAN-Sperre prüfen.')),
-            table([t('Probe target', 'Prüfziel'),'IPv4','IPv6'],[
+            table(probeColumns([t('Probe target', 'Prüfziel'),'IPv4','IPv6']),[
                 ['Cloudflare','1.1.1.1','2606:4700:4700::1111'],
                 ['Quad9','9.9.9.9','2620:fe::fe'],
                 ['Google','8.8.8.8','2001:4860:4860::8888']
-            ]));
+            ].map(probeColumns)));
         if (!status) return;
         panel.append(tools(button(t('Check only · no repair', 'Nur prüfen · ohne Reparatur'), () => run('check'), 'primary'),
             el('span',[explain(status.paused ? 'paused' : wd.status),wd.reason && explain(wd.reason),

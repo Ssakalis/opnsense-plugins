@@ -5,6 +5,8 @@ use OPNsense\Core\Type;
 use OPNsense\MullvadRotator\Rotator;
 use OPNsense\Core\AppConfig;
 
+require_once __DIR__ . '/guards.php';
+
 function readPolicy($field)
 {
     if ($field->isEmpty()) {
@@ -16,12 +18,47 @@ function readPolicy($field)
 function validGuard(array $draft, mixed $guard): bool
 {
     $sources = $guard['sources'] ?? null;
+    if (is_array($guard) && array_key_exists('managed', $guard)) {
+        $managed = $guard['managed'];
+        if (
+            !is_array($managed) || count($managed) !== 6 || !is_array($sources) || count($sources) !== 1 ||
+            ($managed['alias'] ?? null) !== $draft['source_alias'] || ($managed['local'] ?? null) !== $draft['local_alias'] ||
+            ($managed['device'] ?? null) !== 'wg' . $draft['instance'] ||
+            !is_string($managed['gateway'] ?? null) || !preg_match('/^[A-Za-z0-9_-]{1,32}$/D', $managed['gateway']) ||
+            $managed['gateway'] === '0' || $managed['alias'] === $managed['local'] ||
+            !filter_var($managed['probe'] ?? null, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) ||
+            !filter_var($managed['next_hop'] ?? null, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) ||
+            count(array_unique([$sources[0] ?? null, $managed['probe'], $managed['next_hop']])) !== 3
+        ) {
+            return false;
+        }
+        unset($guard['managed']);
+    }
     return is_array($guard) && count($guard) === 3 &&
         isset($guard['lan'], $guard['uplinks']) && [$guard['lan']] === $draft['source_interfaces'] &&
         $guard['uplinks'] === $draft['uplinks'] &&
         is_array($sources) && array_is_list($sources) && count($sources) >= 1 && count($sources) <= 2 &&
         filter_var($sources[0], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) &&
-        (count($sources) === 1 || filter_var($sources[1], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6));
+        (count($sources) === 1 || ($draft['ipv6'] !== 'ipv4_only' &&
+            filter_var($sources[1], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)));
+}
+
+function guardAllowsPolicy(array $row, array $policy): bool
+{
+    $previous = $row['draft'];
+    foreach (['server', 'peer', 'instance', 'interface', 'gateway4', 'gateway6', 'source_interfaces',
+        'source_alias', 'alias6', 'local_alias', 'uplinks', 'wan'] as $field) {
+        if (($policy[$field] ?? null) !== ($previous[$field] ?? null)) {
+            return false;
+        }
+    }
+    if ($policy['ipv6'] === $previous['ipv6']) {
+        return true;
+    }
+    // The pinned IPv4 rule is identical in these two modes. Never unpin an IPv6 source.
+    return in_array($policy['ipv6'], ['block', 'ipv4_only'], true) &&
+        in_array($previous['ipv6'], ['block', 'ipv4_only'], true) &&
+        validGuard($policy, $row['guard']) && count($row['guard']['sources']) === 1;
 }
 
 function profiles(array $req): array
@@ -73,15 +110,18 @@ function profiles(array $req): array
         ) {
             return ['ok' => false, 'error' => 'revision_changed'];
         }
+        if ($req['op'] === 'put' && (!MullvadRotator\validClientFamily($req['draft']) ||
+            (isset($req['active']) && !MullvadRotator\validClientFamily($req['active'])))) {
+            return ['ok' => false, 'error' => 'invalid_family'];
+        }
         if (isset($rows[$id]['guard']) && $req['op'] !== 'guard') {
-            if ($req['op'] === 'remove') {
+            $stored = $rows[$id];
+            if (
+                $req['op'] === 'remove' || !guardAllowsPolicy($stored, $req['draft']) ||
+                (isset($req['active']) && $req['active'] !== $stored['active'] &&
+                    !guardAllowsPolicy($stored, $req['active']))
+            ) {
                 return ['ok' => false, 'error' => 'guard_enabled'];
-            }
-            foreach (['server', 'peer', 'instance', 'interface', 'gateway4', 'gateway6', 'source_interfaces',
-                'source_alias', 'alias6', 'ipv6', 'local_alias', 'uplinks', 'wan'] as $field) {
-                if (($req['draft'][$field] ?? null) !== ($rows[$id]['draft'][$field] ?? null)) {
-                    return ['ok' => false, 'error' => 'guard_enabled'];
-                }
             }
         }
         if ($req['op'] === 'guard') {
@@ -96,12 +136,45 @@ function profiles(array $req): array
                 if (!validGuard($rows[$id]['draft'], $guard)) {
                     return ['ok' => false, 'error' => 'invalid_request'];
                 }
-                if (isset($rows[$id]['guard']) && $rows[$id]['guard'] !== $guard) {
+                $previous = $rows[$id]['guard'];
+                $base = $guard;
+                unset($base['managed']);
+                if ($previous !== null && $previous !== $guard && !(isset($guard['managed']) && $base == $previous)) {
                     return ['ok' => false, 'error' => 'guard_enabled'];
                 }
                 require_once __DIR__ . '/native.php';
-                if (MullvadRotator\routingHash($config->object()) !== ($req['routing_hash'] ?? null)) {
+                $root = $config->object();
+                $hash = MullvadRotator\routingHash($root);
+                // Only the root worker can request a rollback of its own just-cleared revision.
+                // Restore the stored pins only. Never replay a LAN edit during recovery.
+                $restoring = $previous === null && ($req['restore'] ?? false) === true;
+                if (!$restoring && $hash !== ($req['routing_hash'] ?? null)) {
                     return ['ok' => false, 'error' => 'routing_changed'];
+                }
+                if (!$restoring && isset($guard['managed'])) {
+                    $draft = $rows[$id]['draft'];
+                    if (MullvadRotator\revision($root, $hash, $draft['peer']) !== ($req['revision'] ?? null)) {
+                        return ['ok' => false, 'error' => 'routing_changed'];
+                    }
+                    $m = $guard['managed'];
+                    $servers = $root->xpath("OPNsense/wireguard/server/servers/server[@uuid='{$draft['server']}']");
+                    $gw = $root->xpath("OPNsense/Gateways/gateway_item[@uuid='{$draft['gateway4']}']");
+                    if (
+                        count($servers) !== 1 || (string)$servers[0]->instance !== (string)$draft['instance'] ||
+                        (string)$servers[0]->gateway !== $m['next_hop'] ||
+                        !in_array($m['probe'] . '/32', explode(',', (string)$servers[0]->tunneladdress), true) ||
+                        count($gw) !== 1 || (string)$gw[0]->name !== $m['gateway'] ||
+                        (string)$gw[0]->interface !== $draft['interface']
+                    ) {
+                        return ['ok' => false, 'error' => 'guard_scope'];
+                    }
+                    require_once __DIR__ . '/lan.php';
+                    try {
+                        $tag = 'MV_NO_WAN_' . strtoupper(substr(str_replace('-', '', $id), 0, 12));
+                        $applyLan = mullvadrotatorPrepareLan($guard, $tag);
+                    } catch (Throwable $e) {
+                        return ['ok' => false, 'error' => 'guard_lan'];
+                    }
                 }
             }
             $row = $model->getNodeByReference('profiles.profile.' . $id);
@@ -126,6 +199,13 @@ function profiles(array $req): array
             return ['ok' => false, 'error' => 'model_validation'];
         }
         $model->serializeToConfig();
+        if (isset($applyLan)) {
+            try {
+                $applyLan();
+            } catch (Throwable $e) {
+                return ['ok' => false, 'error' => 'guard_lan'];
+            }
+        }
         if ($config->hasChanged() || $snapshot !== hash_file('sha256', $path)) {
             return ['ok' => false, 'error' => 'revision_changed'];
         }

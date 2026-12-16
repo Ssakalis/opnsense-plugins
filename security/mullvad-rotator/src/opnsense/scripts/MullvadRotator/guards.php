@@ -54,6 +54,15 @@ function triple(array $peer): array
     return ['serveraddress' => $ip, 'serverport' => $port, 'pubkey' => $key];
 }
 
+function validClientFamily(array $p): bool
+{
+    return match ($p['ipv6'] ?? null) {
+        'block', 'tunnel' => true,
+        'ipv4_only' => ($p['alias6'] ?? null) === '' && ($p['gateway6'] ?? null) === '',
+        default => false,
+    };
+}
+
 function bindings(array $inv, array $p): array
 {
     $errors = [];
@@ -130,7 +139,7 @@ function bindings(array $inv, array $p): array
     } catch (Refusal $e) {
         $errors[] = $e->getMessage();
     }
-    if (!in_array($p['ipv6'] ?? null, ['tunnel', 'block'], true) || !in_array($p['outer'] ?? null, [4, 6], true)) {
+    if (!validClientFamily($p) || !in_array($p['outer'] ?? null, [4, 6], true)) {
         return [...$errors, 'invalid_family'];
     }
     foreach ($p['ipv6'] === 'tunnel' ? [4, 6] : [4] as $family) {

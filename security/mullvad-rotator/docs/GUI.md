@@ -33,7 +33,9 @@ mit **Disable Routes** direkt in OPNsense. Dazu ist das native WireGuard-Konfigu
 erforderlich. Der private Schlüssel geht über HTTPS an die native Instanzverwaltung und steht
 danach in der OPNsense-Konfiguration und ihren Sicherungen. Im Rotator-Profil stehen nur die
 Zuordnungen. Die neue Instanz und den Peer unter **VPN → WireGuard** prüfen und dort gezielt
-aktivieren. Interface und Gateway zuweisen, den Tunnel prüfen und das Inventar neu laden.
+aktivieren. Das Interface zuweisen und das Inventar neu laden. Bei fehlendem System-Gateway
+unter **Profile** das [IPv4-Gateway anlegen](Gateway.md), unter **System → Gateways**
+prüfen und anwenden. Anschließend den Tunnel prüfen.
 Nach einem Abbruch zuerst in WireGuard nach den neu angelegten Einträgen sehen. Die beiden
 Speichervorgänge sind getrennt. Das Verwerfen eines Entwurfs löscht keine WireGuard-Objekte.
 
@@ -50,8 +52,22 @@ Den Zeitplan lässt die Oberfläche für neue Profile aus. Vorhandene Zeitpläne
 
 Für einen einzelnen Client einen Host-Alias mit genau seiner festen IPv4-Adresse anlegen.
 Nach dem Speichern lässt sich die [WAN-Sperre](Routing.md) separat über **Routing und Kill Switch →
-Kill Switch prüfen** vorbereiten. Erst die bestätigte Aktion **Kill Switch einschalten** lädt die
-Regeln. Dies funktioniert auch bei pausiertem Profil.
+Kill Switch prüfen** vorbereiten. Vor **Kill Switch einschalten** prüfen, ob die Vorschau
+nur den Basisschutz oder auch LAN-Regeln und die Routerprobe umfasst. Bei vorhandenem
+Basisschutz **Vollständigen Schutz prüfen** wählen und die Änderungen bei passender
+Zuordnung mit **Schutz vervollständigen** bestätigen. Das funktioniert auch bei Pause.
+Beim Ausschalten bleiben die geänderte LAN-Freigabe und die folgende LAN-Sperre bestehen.
+
+## Clients ohne IPv6
+
+Unter **Profile → IPv6-Richtlinie** die Option **Nur IPv4 · kein IPv6-Schutz** ausdrücklich
+wählen, wenn der Client ausschließlich IPv4 nutzt. Zuerst am Gerät prüfen, ob es einen
+externen IPv6-Zugang hat. Die Auswahl leert die Felder für IPv6-Quellalias und IPv6-Gateway.
+Der Quellalias darf nur IPv4-Adressen enthalten. Der äußere Transport bleibt unabhängig davon.
+
+**IPv6-Verkehr kann das VPN umgehen.** Sobald das Gerät IPv6 nutzen kann, die Voreinstellung
+**Externes IPv6 sperren** oder **IPv6 tunneln** wählen und die [nativen Regeln](Routing.md)
+einrichten und testen. Jede Änderung der IPv6-Richtlinie erfordert eine neue Prüfung.
 
 ## Beispiel für die Eingabefelder
 
@@ -100,12 +116,13 @@ Gespeicherte Profile aus Version 0.1.0 ohne Schalterwert behalten Multihop.
    Für zwei deutsche Relays die Ländertrennung deaktivieren, falls das gewünscht ist.
    **Watchdog** separat aktivieren und mindestens zwei Prüfziele wählen. Erneut speichern.
 3. **Routing und Kill Switch** liefert aus dem gespeicherten Entwurf das Regelwerk mit konkretem
-   Tag, Interfaces und Gateways. Schutzregeln einschließlich Routerproben zuerst nativ einrichten.
+   Tag, Interfaces und Gateways. Erzeugte Regeln prüfen, fehlende Schutzregeln einschließlich
+   Routerproben nativ einrichten.
    Unter **A** das Beobachtungsfenster starten, Befunde klären und offene Punkte wirklich prüfen.
    Unter **Lokale manuelle Nachweise** das Szenario **Manuelle Konfigurationsprüfung** für IPv4
-   und IPv6 jeweils separat dokumentieren. Eine manuelle Bestätigung ersetzt weder tatsächliche
-   Pfadnachweise noch die Ausfalltests. In einem getrennten Labor die Schritte **B** und **C**
-   mit frischen Verbindungen prüfen. Auf Gefahr einer Offenlegung der WAN-IP achten.
+   dokumentieren. Bei IPv6-Sperre oder IPv6-Tunnel zusätzlich IPv6 separat prüfen und dokumentieren.
+   Pfadnachweise und Ausfalltests bleiben in allen Modi erforderlich. In einem getrennten Labor
+   die Schritte **B** und **C** mit frischen Verbindungen prüfen. Dabei kann die WAN-IP sichtbar werden.
 4. **Rotation → Vorschau** verändert keinen Peer. Für aktive ICMP-Proben separat
    **Server aktiv über WAN messen** bzw. **Entries aktiv über WAN messen** bestätigen
    und die Vorschau wiederholen.

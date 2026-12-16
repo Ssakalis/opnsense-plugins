@@ -2,7 +2,7 @@
 
 [English](README.en.md) · [Einrichtung](docs/GUI.md) · [Testbericht](docs/Tests.md) · [Paket bauen](docs/Build.md)
 
-Unabhängiges Community-Plugin für OPNsense CE 26.7. Keine offizielle Zugehörigkeit zu OPNsense oder Mullvad. BSD-2-Clause. **Version 0.4.0 ist ein Entwicklungsstand für ein isoliertes Labor.** Paketbau, Installation, WireGuard-Wechsel und Ausfallverhalten dieser Version müssen noch im Labor geprüft werden.
+Unabhängiges Community-Plugin für OPNsense CE 26.7. Keine offizielle Zugehörigkeit zu OPNsense oder Mullvad. BSD-2-Clause. **Version 0.4.1 ist ein Entwicklungsstand für ein isoliertes Labor.** Paketbau, Installation, WireGuard-Wechsel und Ausfallverhalten dieser Version müssen noch im Labor geprüft werden.
 
 Für die Rotation einen bestehenden Mullvad-Tunnel auswählen oder im Rotator [einen neuen Tunnel anlegen](docs/GUI.md). OPNsense speichert neue Instanzen und Peers zunächst deaktiviert unter **VPN → WireGuard**. Für den Betrieb sind eine eigene WireGuard-Instanz, ein aktiver exklusiver Peer und ein zugewiesenes Interface erforderlich. Ein neuer Entwurf bleibt inaktiv.
 
@@ -15,11 +15,17 @@ Der Multihop-Port kann den Exit erkennen lassen. Ein Profil wechselt bei einem F
 
 **Das Speichern eines Entwurfs ändert keine Client-Routen.** Freigaben, NAT, Aliase, DNS, Gateways und Systemrouten bleiben in OPNsense. Die [Ersteinrichtung](docs/GUI.md) kann einen erkannten Tunnel samt Modus und Ländern übernehmen. Neue Entwürfe in der Weboberfläche starten ohne Zeitplan. Bestehende Profile behalten ihre Einstellungen.
 
+**Fehlt ein IPv4-Gateway?** Der Assistent schlägt beim Anlegen eine Adresse vor. Nach der Interface-Zuweisung kann der Rotator das [System-Gateway anlegen](docs/Gateway.md). Vorhandene Gateways bleiben bestehen.
+
+**Für reine IPv4-Geräte** unter **Profile → IPv6-Richtlinie** ausdrücklich **Nur IPv4 · kein IPv6-Schutz** wählen. Nur IPv4-Quellen angeben und IPv6-Quellalias und IPv6-Gateway leer lassen. IPv6-Verkehr kann in diesem Modus das VPN umgehen. Bei Geräten mit IPv6 die Voreinstellung **Externes IPv6 sperren** oder **IPv6 tunneln** verwenden und die [passenden Regeln](docs/Routing.md) einrichten.
+
 ## Optionaler Kill Switch für einen Client
 
-Unter **Routing und Kill Switch** die feste IPv4-Adresse, bei Bedarf eine feste IPv6-Adresse desselben Geräts, das Quell-LAN und alle direkten Internet-Uplinks prüfen. Zusätzlich zum Konfigurationsrecht des Plugins ist **Firewall: Rules** erforderlich. Erst die gesonderte Bestätigung löst das Neuladen der Filterregeln aus.
+Unter **Routing und Kill Switch** die feste IPv4-Adresse, bei Bedarf eine feste IPv6-Adresse desselben Geräts, das Quell-LAN und alle direkten Internet-Uplinks prüfen. Zusätzlich zum Konfigurationsrecht des Plugins sind **Firewall: Rules** und **Firewall: NAT: Source NAT** erforderlich. Erst die gesonderte Bestätigung löst das Neuladen der Filterregeln aus.
 
-Das Plugin markiert Pakete der ausgewählten Adressen beim Eingang am LAN. Diese Markierung bleibt bei der Adressübersetzung erhalten. Eine ausgehende Sperre mit **Quick** blockiert markierte Pakete auf jedem gewählten Uplink. Das Plugin erstellt keine Freigabe. Die Sperre gilt unabhängig vom Zeitplan und bleibt beim Pausieren der Rotation bestehen.
+Der Basisschutz markiert Pakete der ausgewählten Adressen am LAN. Die Markierung bleibt bei der Adressübersetzung erhalten. Eine ausgehende Sperre mit **Quick** blockiert markierte Pakete auf jedem gewählten Uplink, auch bei pausierter Rotation.
+
+Für eine einzelne IPv4-Adresse kann der Rotator eine vorhandene LAN-Freigabe auf nicht lokale Ziele begrenzen, eine passende Sperre direkt darunter ergänzen und den Weg der Routerprobe absichern. Bei vorhandenem Basisschutz **Vollständigen Schutz prüfen** wählen. Vor **Schutz vervollständigen** die vorgeschlagenen Änderungen prüfen. **Die LAN-Regeln bleiben nach dem Ausschalten bestehen.**
 
 **Schutz am Client prüfen.** Bestehende Verbindungszustände können weiter gelten. Neue Verbindungen bei stummem Tunnel und nach einer Neuberechnung ohne Gateway testen. Weitere Adressen und wechselnde IPv6-Adressen separat absichern. Vor der Deinstallation einen unabhängigen Schutz einrichten und testen. Ohne das Plugin fehlen seine Sperren beim nächsten Laden der Regeln. Siehe [Routing und Ausfalltests](docs/Routing.md).
 
@@ -44,13 +50,13 @@ Ohne Auswahl erzeugen die Neuerungen keinen externen Versand und ändern keine F
 ```sh
 opnsense-version -a
 uname -m
-sha256 -q /tmp/os-mullvad-rotator-0.4.0.pkg
+sha256 -q /tmp/os-mullvad-rotator-0.4.1.pkg
 ```
 
 Nur fortfahren, wenn OPNsense CE `26.7` und `amd64` angezeigt werden, die Herkunft vertrauenswürdig ist und die Prüfsumme exakt mit **SHA-256** im gewählten Lauf übereinstimmt. Jeder neue Build kann eine andere Prüfsumme haben.
 
 ```sh
-pkg add /tmp/os-mullvad-rotator-0.4.0.pkg
+pkg add /tmp/os-mullvad-rotator-0.4.1.pkg
 pkg info os-mullvad-rotator
 ```
 
@@ -61,7 +67,7 @@ Weboberfläche neu laden und **VPN → Mullvad Rotator** öffnen. Bei der Erstin
 1. Zwei isolierte WireGuard-Instanzen und Kontrollgerät C vorbereiten. Das Plugin wie oben beschrieben im Labor installieren.
 2. Unter **Profile** den erkannten Tunnel übernehmen oder Instanz und Peer manuell auswählen. Für einen einzelnen Server **Multihop** ausgeschaltet lassen. Für zwei Hops den Schalter einschalten. UUIDs, zugewiesenes Interface, Disable Routes, Einzelgateways, Quellalias, LAN/VLANs, lokale Ziele, alle Uplinks und IPv6-Richtlinie prüfen. Zeitplan und Watchdog während der Einrichtung ausschalten. Entwurf speichern.
 3. Unter **Server und Länder** den Katalog abrufen. Die Länderauswahl für den Server bzw. für Entry und Exit prüfen. Unter **Erweiterte Serverfilter** lassen sich lange Listen scrollen, durchsuchen und leeren. Profilweite Ausschlüsse gelten in beiden Modi. Deutschland wird wie jedes andere Land behandelt. Speichern.
-4. [Regeln für die geschützten Geräte, Kontrollgerät C, DNS und IPv6](docs/Routing.md) sowie den separaten [Prüfpfad der Firewall](docs/Health.md) einrichten. Stufe A lesen, Fehler beheben, Stufen B und C im [Labor](docs/Lab.md) durchführen. Ein Fehlversuch kann die WAN-IP offenlegen. Nur harmlose Daten verwenden. Ergebnisse und manuelle Prüfung beider Familien getrennt dokumentieren.
+4. [Regeln für die geschützten Geräte, Kontrollgerät C, DNS und IPv6](docs/Routing.md) sowie den separaten [Prüfpfad der Firewall](docs/Health.md) einrichten. Stufe A lesen, Fehler beheben, Stufen B und C im [Labor](docs/Lab.md) durchführen. Ein Fehlversuch kann die WAN-IP offenlegen. Nur harmlose Daten verwenden. Ergebnisse und manuelle Prüfung der gewählten IP-Familien getrennt dokumentieren.
 5. **Watchdog → Nur prüfen**, optional unter **Rotation** die Server bzw. Entries über WAN messen, dann **Vorschau**. Erst nach Abnahme **Regeln mit sofortigem Wechsel anwenden** bestätigen. Eine neue öffentliche IP kann bestehende Verbindungen unterbrechen. Geladenen Endpoint, bestätigten Exit, A/B/C und Kontrolltunnel erneut prüfen. Erst danach Zeitplan und Watchdog nach Bedarf aktivieren und die neuen Einstellungen geprüft übernehmen.
 
 Voreingestellt sind der Katalogabruf um 03:45 und bei eingeschalteter Planung die Rotation um 04:00 Ortszeit, sieben Tage weiche Historie, bevorzugt 50 ms und bis zu drei Versuche. Der separat zuschaltbare Watchdog prüft alle fünf Minuten. Reparaturen erfordern drei negative Zyklen und eine Bestätigung. Nachweise laufen mit der Aufbewahrung ab und müssen erneuert werden. Für Einschränkungen bei HA, fehlendem Laufzeitgerät und unbekannten Core-Ständen siehe [Kompatibilität](docs/Adapter.md).

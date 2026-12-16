@@ -108,7 +108,12 @@ def _snapshot(pf):
         return all(not line.strip() or line.lstrip().startswith(('[', '}'))
                    or re.match(r'^@\d+ ', line) for line in lines.splitlines())
 
-    return enabled and parsed(raw), _rules(raw), _rules(nat, 'nat'), parsed(nat)
+    translations = _rules(nat, 'nat')
+    # Check the contents again on every snapshot. Unknown or unreadable anchors
+    # remain in the path and cannot establish a no-translation guarantee.
+    translations = [r for r in translations if not (
+        r.text == 'nat-anchor "miniupnpd" all' and pf('-a', 'miniupnpd', '-sn') == '')]
+    return enabled and parsed(raw), _rules(raw), translations, parsed(nat)
 
 
 def _contains(token, ip):
@@ -125,6 +130,42 @@ def _retags(rules, tag, sources):
                 _contains(r.src, ipaddress.ip_address(s)) for s in sources)):
             return True
     return False
+
+
+def _managed(p, inv, tables, client):
+    interfaces = _index(inv['interfaces'], 'id')
+    iface = interfaces[p['interface']]
+    dev = iface['device']
+    gw = _index(inv['gateways']).get(p.get('gateway4'), {})
+    server = _index(inv['servers']).get(p['server'], {})
+    local = _index(inv['aliases'], 'name').get(p['local_alias'], {})
+    destinations = tables[p['local_alias']]
+    if not (server.get('interface') == dev and server.get('disableroutes')
+            and re.fullmatch(r'wg[0-9]{1,5}', dev) and server.get('current') and server.get('present')
+            and gw.get('enabled') and gw.get('family') == 4 and not gw.get('default')
+            and gw['interface'] == p['interface'] and gw['gateway'] == server.get('gateway')
+            and re.fullmatch('[A-Za-z0-9_-]{1,32}', gw.get('name', '')) and gw['name'] != '0'
+            and gw['name'] not in inv.get('gateway_groups', []) and local.get('enabled')
+            and local['type'] in ('host', 'network') and p['local_alias'] != p['source_alias']
+            and any(n.version == 4 for n in destinations) and all(n.prefixlen for n in destinations)):
+        return None
+    try:
+        hop = ipaddress.IPv4Address(gw['gateway'])
+        addresses = [ipaddress.ip_interface(s) for s in server['tunneladdress']]
+        probe, = [a for a in addresses if a.version == 4]
+        if probe.network.prefixlen != 32 or len({str(probe.ip), str(hop), client}) != 3:
+            return None
+        if any(ip.is_unspecified or ip.is_loopback or ip.is_multicast or ip.is_reserved
+               for ip in (probe.ip, hop)):
+            return None
+        bindings = [(row['id'], ipaddress.ip_interface(addr)) for row in inv['interfaces']
+                    for addr in row.get('addresses', [])]
+        if [(i, a) for i, a in bindings if str(a.ip) in (str(probe.ip), str(hop), client)] != [(p['interface'], probe)]:
+            return None
+    except ValueError:
+        return None
+    return dict(alias=p['source_alias'], local=p['local_alias'], probe=str(probe.ip),
+                gateway=gw['name'], device=dev, next_hop=str(hop))
 
 
 def _guard_plan(p, inv, tables, snapshot, tag):
@@ -165,9 +206,40 @@ def _guard_plan(p, inv, tables, snapshot, tag):
         return None
     if 4 not in sources or (p['alias6'] and 6 not in sources):
         return None
-    if any(tag in r.words for r in rules + nat) or _retags(rules + nat, tag, sources.values()):
+    plan = dict(sources=[sources[f] for f in sorted(sources)], lan=lans[0], uplinks=uplinks)
+    saved = inv.get('guards', {}).get(p['id'])
+    if saved and any(saved.get(k) != v for k, v in plan.items()):
         return None
-    return dict(sources=[sources[f] for f in sorted(sources)], lan=lans[0], uplinks=uplinks)
+    if len(sources) == 1:
+        managed = _managed(p, inv, tables, sources[4])
+        if managed:
+            plan['managed'] = managed
+        elif p['ipv6'] == 'ipv4_only':
+            return None
+    if saved and 'managed' in saved and saved != plan:
+        return None
+    if any(tag in r.words for r in nat) or _retags(rules + nat, tag, sources.values()):
+        return None
+    lan = interfaces[lans[0]]['device']
+    for r in rules:
+        if tag not in r.words:
+            continue
+        if (saved and r.broad and r.dst == 'any' and (
+                (r.kind == 'match' and r.covers('in', lan, 4) and r.value('tag') == tag and r.src == sources[4])
+                or (r.kind == 'block' and 'quick' in r.words and r.src == 'any' and r.value('tagged') == tag
+                    and any(r.covers('out', interfaces[u]['device'], 4) for u in uplinks)))):
+            continue
+        if not ('managed' in plan and _lan_rule(r, plan['managed'], lan, tag, 'pass')):
+            return None
+    return plan
+
+
+def _lan_rule(rule, managed, lan, tag, kind):
+    return (rule.kind == kind and rule.covers('in', lan, 4) and rule.family == 4 and rule.broad
+            and 'quick' in rule.words and 'tagged' not in rule.words
+            and rule.src == "<%s>" % managed['alias'] and rule.dst == "!<%s>" % managed['local']
+            and (not rule.value('tag') if kind == 'block' else
+                 rule.value('tag') == tag and rule.routes(managed['device'], managed['next_hop'])))
 
 
 def guard_loaded(profile_id, plan, inv, pf=_pf):
@@ -213,10 +285,25 @@ def guard_loaded(profile_id, plan, inv, pf=_pf):
             dev = interfaces.get(name, {}).get('device')
             if not dev or not first_guard('out', dev, family, source):
                 return False
+    if 'managed' in plan:
+        m = plan['managed']
+        if (inv.get('guards', {}).get(profile_id) != plan
+                or _table(m['alias'], pf) != [ipaddress.ip_network(plan['sources'][0])]):
+            return False
+        if not any(_lan_rule(a, m, lan, tag, 'pass') and _lan_rule(b, m, lan, tag, 'block')
+                   for a, b in zip(rules, rules[1:])):
+            return False
+        gateways = [g for g in inv['gateways'] if g.get('name') == m['gateway']]
+        if len(gateways) != 1:
+            return False
+        gw = gateways[0]
+        p = dict(id=profile_id, uplinks=plan['uplinks'], wan=plan['uplinks'][0],
+                 interface=gw['interface'], gateway4=gw['uuid'])
+        return _probe_path(p, inv, m['probe'], (enabled, rules, nat, nat_ok), managed=m)[1]
     return True
 
 
-def _probe_path(p, inv, source, snapshot):
+def _probe_path(p, inv, source, snapshot, managed=None):
     """Return whether source is protected and whether it is also policy routed."""
     enabled, rules, nat, nat_ok = snapshot
     interfaces = _index(inv['interfaces'], 'id')
@@ -228,6 +315,13 @@ def _probe_path(p, inv, source, snapshot):
             and gw.get('family') == family and not gw.get('default')):
         return False, False
     known_devices = {i['device'] for i in inv['interfaces']}
+    saved = inv.get('guards', {}).get(p.get('id'), {})
+    m = saved.get('managed', {})
+    owned = (m and m.get('probe') == source and m.get('device') == wg
+             and m.get('gateway') == gw.get('name') and m.get('next_hop') == gw.get('gateway')
+             and saved.get('uplinks') == p['uplinks'])
+    if managed and not (owned and m == managed):
+        return False, False
     policy = True
     for uplink in p['uplinks']:
         interface = interfaces.get(uplink, {})
@@ -237,6 +331,8 @@ def _probe_path(p, inv, source, snapshot):
         # Outbound filter sees translated addresses. Require no translation for the
         # bound source, including for fallback if the gateway pass disappears.
         for rule in nat:
+            if rule.text == 'no nat proto carp all':
+                continue
             if rule.family not in (0, family) or (rule.device in known_devices and rule.device != dev):
                 continue
             if 'binat' in rule.kind or rule.kind == 'nat-anchor':
@@ -245,8 +341,13 @@ def _probe_path(p, inv, source, snapshot):
                 continue
             if (rule.kind == 'no nat' and rule.device == dev and rule.broad
                     and rule.src in (source, 'any') and rule.dst == 'any' and 'tagged' not in rule.words):
+                if managed and rule.src != source:
+                    return False, False
                 break
             return False, False
+        else:
+            if managed:
+                return False, False
         routed, guard = False, False
         for rule in rules:
             if ('in' in rule.words or rule.family not in (0, family)
@@ -262,10 +363,15 @@ def _probe_path(p, inv, source, snapshot):
             exact = (rule.covers('out', dev, family) and rule.broad and rule.dst == 'any'
                      and 'tagged' not in rule.words)
             if rule.kind == 'block' and exact and rule.src in (source, 'any'):
-                guard = True
+                guard = not managed or rule.src == source
                 break
             if rule.kind == 'pass':
-                if (not routed and exact and inv.get('skip_rules') is True and rule.src == source
+                hook = False
+                if owned:
+                    tag = 'MV_NO_WAN_' + p['id'].replace('-', '')[:12].upper()
+                    label = hashlib.md5(f'mvr-probe:{tag}:{uplink}:{source}'.encode(), usedforsecurity=False).hexdigest()
+                    hook = rule.id.endswith(':' + label)
+                if (not routed and exact and (hook or (not managed and inv.get('skip_rules') is True)) and rule.src == source
                         and rule.routes(wg, gw.get('gateway'))):
                     routed = True
                 else:
@@ -319,6 +425,7 @@ def audit(profile, inventory, pf=_pf):
     else:
         report('plausible', 'binding', wg)
 
+    ipv4_only = p['ipv6'] == 'ipv4_only'
     source4 = p['source_alias']
     source6 = p.get('alias6') or source4
     local = p['local_alias']
@@ -335,6 +442,10 @@ def audit(profile, inventory, pf=_pf):
         tables[name] = nets or []
         if any(n.prefixlen == 0 for n in tables[name]):
             report('error', 'default', name)
+    mixed_scope = ipv4_only and (p.get('alias6') or p.get('gateway6') or
+                                 any(n.version == 6 for n in tables[source4]))
+    if mixed_scope:
+        report('error', 'scope', f'IPv6 · {source6}')
     addresses = []
     for i in ifaces.values():
         for address in i.get('addresses', []):
@@ -349,7 +460,8 @@ def audit(profile, inventory, pf=_pf):
         report('unknown', 'groups')
     if not inv.get('skip_rules'):
         report('unknown', 'skip')
-    for family, name in [(4, source4), (6, source6)]:
+    for family in ((4,) if ipv4_only else (4, 6)):
+        name = source4 if family == 4 else source6
         context = f'IPv{family} · {name}'
         src = f'<{name}>'
         dst = f'!<{local}>'
@@ -478,9 +590,14 @@ def audit(profile, inventory, pf=_pf):
     signature.append([(r.id, r.text) for r in rules + nat])
     fingerprint = hashlib.sha256(json.dumps(signature, default=str, sort_keys=True).encode()).hexdigest()
     return dict(fingerprint=fingerprint, policy_id=policy_id, errors=any(f['status'] == 'error' for f in findings),
-                guard_plan=_guard_plan(p, inv, tables, snapshot, tag),
+                ipv4_only=ipv4_only, guard_plan=None if mixed_scope else _guard_plan(p, inv, tables, snapshot, tag),
                 unknown=True, findings=findings, counters=counters, tag=tag, sources=sources,
                 probe_safe=bool(proof) and all(proof.values()), policy=policies)
+
+
+def _families(audit_result):
+    # Older reports have no opt-in. Only an explicit current audit can narrow review.
+    return (4,) if audit_result.get('ipv4_only') is True else (4, 6)
 
 
 def record(payload, audit_result, now):
@@ -491,7 +608,7 @@ def record(payload, audit_result, now):
     permitted = {
         'scenario': ('normal', 'silent', 'down', 'restored', 'review'),
         'device': ('admin',) if review else ('A', 'B', 'C'),
-        'family': (4, 6), 'result': ('passed', 'failed', 'leak', 'untested'),
+        'family': _families(audit_result), 'result': ('passed', 'failed', 'leak', 'untested'),
     }
     if any(payload.get(k) not in choices for k, choices in permitted.items()):
         raise ValueError('invalid_observation')
@@ -533,4 +650,4 @@ def blocked(records, audit_result):
 def verified(records, audit_result):
     latest = _latest(records, audit_result)
     return (not blocked(records, audit_result)
-            and all(latest.get(('review', family, 'admin')) == 'passed' for family in (4, 6)))
+            and all(latest.get(('review', family, 'admin')) == 'passed' for family in _families(audit_result)))

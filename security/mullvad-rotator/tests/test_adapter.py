@@ -115,6 +115,17 @@ class TestAdapter(unittest.TestCase):
             self.client.update(self.req['expected'], serveraddress=ip)
             self.verify('invalid_peer_fields')
 
+    def test_ipv4_only_forbids_ipv6_client_bindings(self):
+        self.p.update(ipv6='ipv4_only', alias6='', gateway6='')
+        self.verify(SERVER)
+        for field, value in (('alias6', 'CLIENTS6'), ('gateway6', OTHER), ('ipv6', 'off')):
+            old = self.p[field]
+            self.p[field] = value
+            self.verify('invalid_family')
+            self.p[field] = old
+        self.gateway['default'] = True
+        self.verify('gateway_binding_4')
+
     @unittest.skipUnless(CORE, 'set OPNSENSE_CORE to the documented source checkout')
     def test_core_inventory_validation_three_fields_and_configd_arguments(self):
         result = subprocess.run([PHP, str(HERE / 'test_adapter_native.php')],

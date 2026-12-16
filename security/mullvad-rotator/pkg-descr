@@ -10,6 +10,13 @@ the firewall configuration before testing it on an isolated appliance.
 Plugin Changelog
 ================
 
+0.4.1
+
+* Allow IPv4-only clients to opt out of IPv6 checks. IPv6 can bypass the VPN.
+* Offer LAN and router probe rules for one IPv4 client after confirmation.
+* Check the miniupnpd NAT anchor for active rules before router probes.
+* Round jitter values in the web interface.
+
 0.4.0
 
 * Add opt-in per-client WAN blocks independent of rotation.

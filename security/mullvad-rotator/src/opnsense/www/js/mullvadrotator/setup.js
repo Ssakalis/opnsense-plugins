@@ -1,5 +1,49 @@
 // SPDX-License-Identifier: BSD-2-Clause
-// Only the two native create endpoints receive WireGuard settings. No plugin storage or service apply.
+// Only the native WireGuard endpoints receive keys. Native saves never apply services.
+const mvNative = (() => {
+    'use strict';
+    const literal = value => /^(?:\d{1,3}\.){3}\d{1,3}$/.test(value) &&
+        value.split('.').every(s => Number(s) <= 255 && String(Number(s)) === s);
+    const ipv4 = value => literal(value) && !/^(?:0|127)\./.test(value) && parseInt(value,10) < 224;
+    const asNumber = ip => ip.split('.').reduce((n, octet) => n * 256 + Number(octet), 0);
+    function freeHop(inv, hop, server) {
+        if (!ipv4(hop)) return false;
+        const [a,b] = hop.split('.').map(Number);
+        if (!(a===10 || a===172 && b>=16 && b<=31 || a===192 && b===168 || a===100 && b>=64 && b<=127)) return false;
+        const networks = [...inv.servers.flatMap(s=>s.tunneladdress), ...(inv.interfaces || []).flatMap(i=>i.addresses || [])];
+        return !networks.some(cidr => {
+            const [ip,bits] = cidr.split('/');
+            if (ip.includes(':')) return false;
+            const size = 2 ** (32 - Number(bits));
+            return !literal(ip) || !(size >= 1 && size <= 2 ** 32) ||
+                Math.floor(asNumber(ip) / size) === Math.floor(asNumber(hop) / size);
+        }) && !inv.servers.some(s=>s !== server && s.gateway === hop) &&
+            !(inv.gateways || []).some(g=>g.gateway === hop || g.monitor === hop);
+    }
+
+    // CE installs the CSRF header in jQuery's beforeSend. Reject redirects before forwarding data.
+    async function post(path, body) {
+        if (location.protocol !== 'https:') return null;
+        const headers = {'Content-Type':'application/json; charset=utf-8'};
+        $.ajaxSettings.beforeSend({setRequestHeader:(key,value) => {headers[key] = value;}});
+        if (!headers['X-CSRFToken']) return null;
+        const response = await fetch(location.origin + '/api/' + path, {
+            method:'POST', headers, mode:'same-origin', redirect:'error', credentials:'same-origin',
+            cache:'no-store', signal:AbortSignal.timeout(45000), body:JSON.stringify(body)
+        });
+        return response.ok ? response.json() : null;
+    }
+    async function add(type, data) {
+        const paths = {client:'wireguard/client/add_client/',server:'wireguard/server/add_server/',
+            gateway_item:'routing/settings/add_gateway/'};
+        const result = await post(paths[type],{[type]:data});
+        if (result?.result !== 'saved' || typeof result.uuid !== 'string' ||
+            !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(result.uuid)) return null;
+        return result.uuid;
+    }
+    return {ipv4,freeHop,add,gateways:()=>post('routing/settings/search_gateway/',{current:1,rowCount:-1})};
+})();
+
 window.mvTunnelSetup = function (context) {
     'use strict';
     const {inventory, exclusive, reload} = context;
@@ -29,6 +73,7 @@ window.mvTunnelSetup = function (context) {
     const file = input(t('Mullvad file (.conf, optional)','Mullvad-Datei (.conf, optional)'),'file');
     file.accept = '.conf';
     const addresses = input(t('Tunnel addresses','Tunneladressen'),'text','10.1.2.3/32, fc00::1/128');
+    const hop = input(t('WireGuard IPv4 gateway','WireGuard-IPv4-Gateway'));
     const endpoint = input(t('Endpoint (IPv4:port)','Endpoint (IPv4:Port)'),'text','198.51.100.1:51820');
     const privateKey = input(t('Private key','Privater Schlüssel'),'password');
     const publicKey = input(t('Peer public key','Öffentlicher Schlüssel des Peers'),'password');
@@ -38,11 +83,9 @@ window.mvTunnelSetup = function (context) {
         privateKey.value = publicKey.value = file.value = '';
     }
     panel.ontoggle = () => {if (!panel.open) clear();};
-    for (const field of [addresses,endpoint,privateKey,publicKey]) field.oninput = () => {selection++;};
+    for (const field of [hop,endpoint,privateKey,publicKey]) field.oninput = () => {selection++;};
     const validKey = key => /^[A-Za-z0-9+/]{43}=$/.test(key) && btoa(atob(key)) === key && !/^A{43}=$/.test(key);
-    const ipv4 = value => /^(?:\d{1,3}\.){3}\d{1,3}$/.test(value) &&
-        value.split('.').every(s => Number(s) <= 255 && String(Number(s)) === s) &&
-        !/^(?:0|127)\./.test(value) && parseInt(value,10) < 224;
+    const {ipv4,freeHop,add} = mvNative;
     const address = cidr => {
         const ip = cidr.split('/')[0];
         if (!ip.includes(':')) return ip;
@@ -51,6 +94,14 @@ window.mvTunnelSetup = function (context) {
         } catch {return '';}
     };
     const split = value => value.split(',').map(s => s.trim());
+    addresses.oninput = () => {
+        selection++;
+        const ip = address(split(addresses.value)[0]);
+        const parts = ip.split('.').map(Number);
+        for (let i=3; i>=0 && --parts[i]<0; i--) parts[i]=255;
+        const previous = parts.join('.');
+        hop.value = ipv4(ip) && freeHop(inventory,previous) ? previous : '';
+    };
     function parse(tunnel, target, priv, pub) {
         const [ip,port,...extra] = target.split(':');
         if (!ipv4(ip) || !/^[1-9]\d{0,4}$/.test(port) || Number(port)>65535 || extra.length ||
@@ -91,7 +142,7 @@ window.mvTunnelSetup = function (context) {
     file.onchange = async () => {
         const local = file.files[0];
         clear();
-        endpoint.value = addresses.value = '';
+        endpoint.value = addresses.value = hop.value = '';
         const serial = selection;
         let values;
         try {
@@ -104,24 +155,10 @@ window.mvTunnelSetup = function (context) {
             return;
         }
         [addresses.value,endpoint.value,privateKey.value,publicKey.value] = values;
+        addresses.oninput();
         notify('');
     };
 
-    // CE 26.7 layouts/default.volt installs the CSRF header in jQuery's beforeSend hook.
-    // A same-origin fetch also rejects redirects before they can forward credentials.
-    async function add(type, data) {
-        const headers = {'Content-Type':'application/json; charset=utf-8'};
-        $.ajaxSettings.beforeSend({setRequestHeader:(key,value) => {headers[key] = value;}});
-        if (!headers['X-CSRFToken']) return null;
-        const response = await fetch(location.origin + '/api/wireguard/' + type + '/add_' + type + '/', {
-            method:'POST', headers, mode:'same-origin', redirect:'error', credentials:'same-origin',
-            cache:'no-store', signal:AbortSignal.timeout(45000), body:JSON.stringify({[type]:data})
-        });
-        const result = response.ok && await response.json();
-        if (result.result !== 'saved' || typeof result.uuid !== 'string' ||
-            !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(result.uuid)) return null;
-        return result.uuid;
-    }
     const create = button(t('Create disabled','Deaktiviert anlegen'), () => {
         if (!panel.open || !panel.isConnected) return;
         const label = name.value.trim();
@@ -139,8 +176,15 @@ window.mvTunnelSetup = function (context) {
                 'Beide Schlüssel, IPv4-Endpoint und freie Tunneladressen prüfen (/32 und optional /128).'), true);
             return;
         }
+        const gateway = hop.value.trim();
+        if (gateway && (!freeHop(inventory,gateway) || gateway === address(data.hosts[0]) || gateway === data.ip)) {
+            notify(t('Choose a free private or CGNAT IPv4 address distinct from the tunnel and public endpoint.',
+                'Freie private oder CGNAT-IPv4-Adresse wählen, die sich von Tunnel und öffentlichem Endpoint unterscheidet.'),true);
+            return;
+        }
         if (!window.confirm([t('Save a disabled instance and peer in WireGuard?', 'Deaktivierte Instanz und Peer in WireGuard speichern?'),
             label + ' · ' + peerName + ' · ' + endpoint.value, data.hosts.join(', ') + ' · AllowedIPs ' + data.allowed,
+            'WireGuard · Gateway ' + (gateway || '—'),
             t('The private key goes to the native WireGuard API on this firewall and will be included in configuration backups. No service changes.',
                 'Der private Schlüssel geht an die native WireGuard-API dieser Firewall und ist in Konfigurationssicherungen enthalten. Keine Dienständerung.')].join('\n'))) return;
         return exclusive(async () => {
@@ -152,13 +196,14 @@ window.mvTunnelSetup = function (context) {
                     serveraddress:data.ip,serverport:data.port});
                 if (peer && !inventory.clients.some(c => c.uuid === peer)) {
                     server = await add('server',{enabled:'0',name:label,privkey:secret,disableroutes:'1',
-                        tunneladdress:data.hosts.join(','),peers:peer});
+                        tunneladdress:data.hosts.join(','),peers:peer,...(gateway ? {gateway} : {})});
                 }
             } catch { /* A timeout can follow a successful write. Never retry or delete automatically. */ }
             try {
                 updated = await reload(server ? {server,peer} : undefined);
             } catch { /* Treat a failed read-back as unverified. */ }
-            if (server && updated?.servers.some(s=>s.uuid===server && s.enabled===false && s.peers.length===1 && s.peers[0]===peer)
+            if (server && updated?.servers.some(s=>s.uuid===server && s.enabled===false && s.peers.length===1 && s.peers[0]===peer &&
+                    (!gateway || s.gateway === gateway))
                     && updated.clients.some(c=>c.uuid===peer && c.enabled===false)) {
                 notify(t('Disabled tunnel created. Review and enable both entries in WireGuard, then assign the interface and gateway.',
                     'Tunnel deaktiviert angelegt. Beide Einträge in WireGuard prüfen und aktivieren, dann Interface und Gateway zuweisen.'));
@@ -171,6 +216,109 @@ window.mvTunnelSetup = function (context) {
     },'primary');
     panel.append(el('p',t('Enter your Mullvad settings or load a simple .conf. Addresses set the default AllowedIPs. DNS stays unchanged. Disable Routes is on.',
         'Mullvad-Daten eingeben oder eine einfache .conf laden. Die Adressen bestimmen die Standardrouten in AllowedIPs. DNS bleibt unverändert. „Disable Routes“ ist aktiv.')),
+        el('p',t('Check the proposed gateway (tunnel IP minus one). Clear it to skip. Create the system gateway here after enabling and assigning the interface.',
+            'Gateway-Vorschlag prüfen (Tunnel-IP minus eins). Zum Überspringen leeren. Nach Aktivierung und Interface-Zuweisung hier das System-Gateway anlegen.')),
         fields, tools(create));
     return panel;
+};
+
+// Use the address WireGuard already binds to this device. Never patch an existing instance.
+window.mvGatewaySetup = function (panel,context) {
+    'use strict';
+    const {inventory,draft,exclusive,read,select} = context;
+    const {el,t,note,tools,button,notify} = window.mvUI;
+    const {ipv4,freeHop,add,gateways} = mvNative;
+    const only = rows => rows.length === 1 ? rows[0] : null;
+    const onInterface = g => g.interface === draft.interface && g.family === 4;
+    panel.replaceChildren();
+    if (!draft.server || !draft.interface || draft.gateway4 || inventory.gateways.some(onInterface)) return;
+    const server = inventory.servers.find(s=>s.uuid===draft.server);
+    if (!server?.gateway) {
+        panel.append(el('span',t('Set the IPv4 gateway on the WireGuard instance first, then apply and reload.',
+            'Zuerst das IPv4-Gateway der WireGuard-Instanz eintragen, anwenden und neu laden.')));
+        return;
+    }
+    const name = 'MVR_' + server.interface.toUpperCase();
+    const gateway = server.gateway;
+    const collides = g => g.name.toUpperCase() === name || g.gateway === gateway || g.monitor === gateway;
+    const conflict = t('Check the assigned WireGuard interface, peer, IPv4 gateway, address conflicts and gateway switching.',
+        'Zugewiesenes WireGuard-Interface, Peer, IPv4-Gateway, Adresskonflikte und Gateway-Umschaltung prüfen.');
+    function eligible(inv) {
+        const s = only(inv.servers.filter(row=>row.uuid===draft.server));
+        if (location.protocol !== 'https:' || !inv.supported || !inv.enabled || inv.ha !== false || inv.gateway_switching !== false ||
+            !s?.enabled || s.carp || !s.disableroutes || !s.current || !s.present ||
+            s.instance !== draft.instance || s.interface !== 'wg' + s.instance || s.interface !== server.interface ||
+            s.gateway !== gateway || !freeHop(inv,gateway,s) || !only(inv.servers.filter(row=>row.interface===s.interface))) return false;
+        const device = only(inv.interfaces.filter(i=>i.device===s.interface));
+        const tunnel = only(s.tunneladdress.filter(cidr=>!cidr.includes(':')));
+        if (!device?.enabled || !device.up || device.id !== draft.interface || !tunnel?.endsWith('/32') ||
+            !ipv4(tunnel.slice(0,-3)) || !device.addresses.includes(tunnel) ||
+            inv.servers.some(other=>other!==s && other.tunneladdress.includes(tunnel))) return false;
+        const peer = only(inv.clients.filter(c=>c.enabled && s.peers.includes(c.uuid)));
+        return peer?.default4 === true && peer.uuid === draft.peer &&
+            only(inv.servers.filter(row=>row.peers.includes(peer.uuid))) === s &&
+            !inv.gateways.some(g=>onInterface(g) || collides(g)) &&
+            Array.isArray(inv.gateway_groups) && !inv.gateway_groups.some(group=>group.toUpperCase()===name);
+    }
+    if (!eligible(inventory)) {
+        panel.append(note(conflict,'warning'));
+        return;
+    }
+    const item = {name,interface:draft.interface,ipprotocol:'inet',gateway,disabled:'0',defaultgw:'0',fargw:'1',
+        monitor_disable:'1',monitor_noroute:'1',priority:'255'};
+    const summary = name + ' · ' + draft.interface + ' (' + server.interface + ') · ' + gateway +
+        t(' · Far Gateway · monitoring off · priority 255 · not upstream',
+            ' · Far Gateway · Monitoring aus · Priorität 255 · kein Upstream');
+    const unverified = t('Save not confirmed. Check System → Gateways and reload before any retry.',
+        'Speicherung nicht bestätigt. Vor erneutem Versuch System → Gateways prüfen und neu laden.');
+    // CE may select a non-upstream as default. Require a strictly higher-ranked existing gateway.
+    async function defaultGateway(added) {
+        const result = await gateways();
+        const rows = result?.rows;
+        if (!Array.isArray(rows) || rows.length !== result.total) return null;
+        const current = only(rows.filter(g=>g.ipprotocol==='inet' && g.defaultgw===true));
+        if (!current || current.disabled !== false || !ipv4(current.gateway) || current.interface === draft.interface ||
+            !(current.upstream === true || (Number(current.priority)>0 && Number(current.priority)<255))) return null;
+        const matches = rows.filter(g=>collides(g) || (g.interface===draft.interface && g.ipprotocol==='inet'));
+        if (added) {
+            const g = only(matches);
+            if (g?.uuid !== added || g.defaultgw !== false || g.upstream !== false || Number(g.priority)!==255) return null;
+        } else if (matches.length) return null;
+        return current;
+    }
+    let submitted = false;
+    const create = button(t('Create IPv4 gateway','IPv4-Gateway anlegen'), () => exclusive(async () => {
+        if (submitted || !create.isConnected) return;
+        try {
+            const current = await defaultGateway();
+            if (!current || !eligible(await read())) return notify(conflict,true);
+            if (!create.isConnected || !window.confirm([
+                t('Save a new IPv4 gateway in OPNsense?', 'Neues IPv4-Gateway in OPNsense speichern?'),summary,
+                t('Keep default gateway ', 'Standard-Gateway beibehalten · ') + current.name + ' (' + current.gateway + ').',
+                t('Only save. Review and apply under System → Gateways. The profile remains unsaved.',
+                    'Nur speichern. Unter System → Gateways prüfen und anwenden. Das Profil bleibt ungespeichert.')
+            ].join('\n'))) return;
+            const sameDefault = g => g?.name===current.name && g.gateway===current.gateway && g.interface===current.interface;
+            if (!eligible(await read()) || !sameDefault(await defaultGateway())) return notify(conflict,true);
+            submitted = true;
+            const id = await add('gateway_item',item);
+            const fresh = await read();
+            const saved = only(fresh.gateways.filter(onInterface));
+            if (!id || saved?.uuid !== id || saved.name !== name || saved.gateway !== gateway || !saved.enabled ||
+                saved.default !== false || !saved.far || !saved.monitor_disabled || !saved.monitor_noroute ||
+                !eligible({...fresh,gateways:fresh.gateways.filter(g=>g!==saved)}) ||
+                !sameDefault(await defaultGateway(id)) || !create.isConnected) {
+                return notify(unverified,true);
+            }
+            select(saved);
+            notify(t('Gateway saved and selected. Review and apply under System → Gateways before use.',
+                'Gateway gespeichert und ausgewählt. Vor Verwendung unter System → Gateways prüfen und anwenden.'));
+        } catch {
+            notify(submitted ? unverified : t('Check routing permissions and reload the page.',
+                'Rechte für Gateways prüfen und die Seite neu laden.'),true);
+        } finally {
+            if (submitted) create.remove();
+        }
+    }));
+    panel.append(el('p',summary),tools(create));
 };

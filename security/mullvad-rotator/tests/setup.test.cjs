@@ -32,7 +32,8 @@ function lab({url = 'https://test.invalid/', fail = '', confirm = true} = {}) {
     const inventory = {supported:true,enabled:true,servers:[{name:'Existing',uuid:'old',tunneladdress:['10.0.0.1/24']}], clients:[]};
     const panel = w.mvTunnelSetup({inventory, exclusive:work => work(), reload:async ids => {
         reloads.push(ids);
-        return {servers:[{uuid:server,enabled:fail === 'verify',peers:[peer]}],clients:[{uuid:peer,enabled:false}]};
+        return {servers:[{uuid:server,enabled:fail === 'verify',peers:[peer],gateway:posts[1]?.body.server.gateway}],
+            clients:[{uuid:peer,enabled:false}]};
     }});
     d.body.append(panel);
     panel.open = true;
@@ -69,11 +70,30 @@ test('Native wizard creates one disabled peer and bound instance, never applies 
     assert.deepEqual(l.posts[0].body,{client:{enabled:'0',name:'New_peer',pubkey:pub,tunneladdress:'0.0.0.0/0,::/0',
         serveraddress:'198.51.100.1', serverport:'51820'}});
     assert.deepEqual(l.posts[1].body,{server:{enabled:'0',name:'New',privkey:key,tunneladdress:'10.1.2.3/32,fc00::1/128',
-        disableroutes:'1',peers:peer}});
+        disableroutes:'1',peers:peer,gateway:'10.1.2.2'}});
     assert.equal(l.messages.length,1);
+    assert.match(l.messages[0],/10\.1\.2\.2/);
     assert.deepEqual({...l.reloads[0]},{server,peer});
     assert.equal(l.field('Private key').value,'');
     assert.match(l.d.getElementById('mv_msg').textContent,/created/);
+    l.w.close();
+});
+
+test('Instance gateway accepts a free override but rejects a conflict before either native write', async () => {
+    const l = lab();
+    l.field('Instance name').value = 'New';
+    await l.upload(config);
+    const hop = l.field('WireGuard IPv4 gateway');
+    assert.equal(hop.value,'10.1.2.2');
+    for (const invalid of ['10.0.0.9','10.1.2.3','198.51.100.1','127.0.0.1','10.0.1.1/32']) {
+        hop.value = invalid;
+        await l.submit();
+        assert.equal(l.posts.length,0);
+    }
+    hop.value = '10.1.2.8';
+    await l.submit();
+    assert.equal(l.posts[1].body.server.gateway,hop.value);
+    assert.ok(l.messages[0].includes(hop.value));
     l.w.close();
 });
 

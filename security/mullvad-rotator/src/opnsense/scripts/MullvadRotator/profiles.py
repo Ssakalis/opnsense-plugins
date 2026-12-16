@@ -32,7 +32,10 @@ def validate(p):
         if type(v) is not type(default):
             errors[k] = 'invalid_type'
             continue
-        if k in ('server', 'peer', 'gateway4', 'gateway6'):
+        if k in ('gateway6', 'alias6') and p['ipv6'] == 'ipv4_only':
+            if v:
+                errors[k] = 'invalid_family'
+        elif k in ('server', 'peer', 'gateway4', 'gateway6'):
             if not UUID.fullmatch(v) and not (k == 'gateway6' and not v and p['ipv6'] == 'block'):
                 errors[k] = 'invalid_uuid'
         elif k in ('at', 'refresh_at'):
@@ -47,7 +50,7 @@ def validate(p):
         elif k == 'days':
             if not v or len(v) > 7 or not all(type(d) is int and 1 <= d <= 7 for d in v):
                 errors[k] = 'invalid_days'
-        elif k == 'ipv6' and v not in ('block', 'tunnel'):
+        elif k == 'ipv6' and v not in ('block', 'tunnel', 'ipv4_only'):
             errors[k] = 'invalid_family'
         elif k == 'name' and (not v.strip() or not re.fullmatch(r'[\w. -]{1,64}', v)):
             errors[k] = 'invalid_name'

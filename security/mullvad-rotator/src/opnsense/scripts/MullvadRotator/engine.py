@@ -101,6 +101,10 @@ class Engine:
         require(not self.state.get('critical'), 'manual_required')
         require(not inv['issues'], next(iter(inv['issues']), 'binding'))
         report = self.audit_now(inv)
+        pinned = self.row.get('guard')
+        if pinned and (pinned.get('managed') or self.p['ipv6'] == 'ipv4_only'):
+            require(report.get('guard_plan') == pinned and report['sources'] == [pinned['sources'][0] + '/32']
+                    and routing.guard_loaded(self.key, pinned, inv), 'guard_scope')
         require(not routing.blocked(self.state['records'], report), 'routing_conflict')
         require(report['probe_safe'], 'probe_path')
         require(report['verified'], 'manual_review_required')
@@ -473,7 +477,7 @@ class Engine:
             require(inv['supported'] and not inv['ha'], 'guard_scope')
             plan = None
             if enabled:
-                if previous:
+                if previous and args['plan'] == previous:
                     plan = previous  # retry a pending reload with the same pinned hosts
                 else:
                     preview = self.live.get('audit', {})
@@ -481,17 +485,27 @@ class Engine:
                     plan = current.get('guard_plan')
                     require(plan and plan == preview.get('guard_plan') and
                             current['fingerprint'] == preview.get('fingerprint'), 'guard_scope')
+                    if previous:
+                        require('managed' in plan and {k: v for k, v in plan.items() if k != 'managed'} == previous,
+                                'guard_scope')
                 require(args['plan'] == plan, 'guard_scope')
+
+                def protected(binding):
+                    addresses = set(binding['sources'])
+                    if 'managed' in binding:
+                        addresses.add(binding['managed']['probe'])
+                    return addresses
+
                 for other in profiles.get_rows(self.native).values():
                     if other['id'] != self.key and other.get('guard'):
-                        require(not set(plan['sources']).intersection(other['guard']['sources']), 'guard_conflict')
+                        require(protected(plan).isdisjoint(protected(other['guard'])), 'guard_conflict')
             else:
                 require(previous and args['plan'] is None, 'invalid_request')
 
-            def save(binding):
+            def save(binding, restore=False):
                 rev = secrets.token_hex(16)
                 self.native('guard', id=self.key, rev=self.row['rev'], next_rev=rev,
-                            guard=binding, routing_hash=inv['routing_hash'])
+                            guard=binding, routing_hash=inv['routing_hash'], revision=inv.get('revision'), restore=restore)
                 self.row.update(rev=rev, guard=binding)
 
             for key in ('audit', 'plan', 'preview'):
@@ -501,11 +515,13 @@ class Engine:
                 save(plan)
             try:
                 self.native('reload_guard')
+                if plan and plan.get('managed'):
+                    inv = self.native('check', profile=self.row['draft'])
                 require(routing.guard_loaded(self.key, plan, inv), 'guard_reload')
             except Exception:
                 # Preserve the protected intent on disk if removal could not be confirmed.
                 if not enabled:
-                    save(previous)
+                    save(previous, restore=True)
                 raise ValueError('guard_reload') from None
         return {'enabled': enabled}
 

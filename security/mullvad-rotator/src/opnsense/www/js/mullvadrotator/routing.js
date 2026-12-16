@@ -1,21 +1,24 @@
 'use strict';
 /* Explicit kill switch controls and a separate read-only PF inspection. */
-window.mvClientCommands = (windows) => {
+window.mvClientCommands = (windows, ipv4Only = false) => {
     const c = (windows ? 'curl.exe' : 'curl') + " -q --noproxy '*' -fsS --connect-timeout 4 --max-time 8";
     return [
         c + ' -4 https://am.i.mullvad.net/json',
-        c + ' -6 https://am.i.mullvad.net/json',
+        !ipv4Only && c + ' -6 https://am.i.mullvad.net/json',
         c + " -4 --resolve 'one.one.one.one:443:1.1.1.1' https://one.one.one.one/cdn-cgi/trace",
-        c + " -6 --resolve 'one.one.one.one:443:[2606:4700:4700::1111]' https://one.one.one.one/cdn-cgi/trace",
+        !ipv4Only && c + " -6 --resolve 'one.one.one.one:443:[2606:4700:4700::1111]' https://one.one.one.one/cdn-cgi/trace",
         windows ? "Resolve-DnsName -Name ('mv-' + [guid]::NewGuid().ToString('N') + '.example.org.') -Type A -DnsOnly -QuickTimeout" :
             'dig +time=3 +tries=1 "mv-$(date +%s)-$$.example.org." A'
-    ].join('\n');
+    ].filter(Boolean).join('\n');
 };
 window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api, job, notify, setGuard}) {
     const {el, table, selector, note, tools, button} = window.mvUI;
     const tag = 'MV_NO_WAN_' + p.id.replaceAll('-', '').slice(0, 12).toUpperCase();
     const gateway = f => inv.gateways.find(g => g.uuid === p['gateway' + f]);
     const server = inv.servers.find(s => s.uuid === p.server);
+    const ipv4Only = p.ipv6 === 'ipv4_only';
+    const families = ipv4Only ? [4] : [4, 6];
+    const addresses = (server?.tunneladdress || []).filter(address => !ipv4Only || !address.includes(':'));
     const nic = id => {
         const i = inv.interfaces.find(i => i.id === id);
         return i ? i.name + ' (' + i.device + ')' : '⚠ ' + (id || '—');
@@ -50,7 +53,7 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
         nat: t('Verify effective first matching source NAT to the WG interface address.', 'Ersten wirksamen Source-NAT-Treffer zur WG-Interfaceadresse prüfen.'),
         nat_order: t('Earlier NAT may match. Inspect source and exceptions.', 'Früheres NAT könnte passen. Quelle und Ausnahmen prüfen.'),
         probe: t('Router probe WAN guard. Verify unmodified source, rule priority and WG route.', 'WAN-Sperre der Routerprobe. Unveränderte Quelle, Priorität und WG-Pfad prüfen.'),
-        manual: t('Review effective routes, local segmentation, DNS, IPv6, existing states and all uplinks manually.', 'Wirksame Routen, lokale Segmentierung, DNS, IPv6, States und alle Uplinks manuell prüfen.')
+        manual: t('Review effective routes, local segmentation, DNS, existing states and all uplinks for each configured IP family.', 'Je konfigurierter IP-Familie wirksame Routen, lokale Segmentierung, DNS, States und alle Uplinks manuell prüfen.')
     };
     function link(title, href) {
         const a = el('a', title);
@@ -96,18 +99,38 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
     guard.id = 'mv_guard';
     guard.setAttribute('aria-live', 'polite');
     const preview = button(t('Preview kill switch', 'Kill Switch prüfen'), inspect);
+    const checkFull = button(t('Check full protection', 'Vollständigen Schutz prüfen'), inspect);
+    function managedDetails(plan) {
+        const m = plan.managed;
+        if (!m) return [];
+        return [
+            t('Only this client’s existing IPv4 LAN pass is restricted to ', 'Nur die bestehende IPv4-Pass-Regel dieses Clients im LAN wird begrenzt auf ') +
+                m.alias + t(' for destinations outside ', ' für Ziele außerhalb von ') + m.local +
+                ' · Gateway ' + m.gateway + ' · Tag ' + tag + '.',
+            t('A matching LAN block follows immediately. Both LAN changes remain after disabling the kill switch.',
+                'Eine passende LAN-Sperre folgt direkt darunter. Beide LAN-Änderungen bleiben nach dem Ausschalten des Kill Switch bestehen.'),
+            t('While active, route the router probe from ', 'Während der Schutz aktiv ist, läuft die Routerprobe von ') +
+                m.probe + ' via ' + m.device + ' · ' + m.gateway + ' (' + m.next_hop + '). ' +
+                t('WAN No NAT and block only for this probe address on each listed uplink. No global setting changes.',
+                    'WAN No NAT und Sperre nur für diese Probeadresse auf jedem aufgeführten Uplink. Globale Einstellungen bleiben unverändert.')
+        ];
+    }
     function renderGuard(report) {
         const saved = status.guard;
-        const scope = saved || report?.guard_plan;
+        const plan = report?.guard_plan;
+        const scope = saved || plan;
         const loaded = status.state.guard_loaded === true;
         const list = values => Array.isArray(values) && values.length && values.every(v => typeof v === 'string' && v.trim());
-        const valid = typeof scope?.lan === 'string' && scope.lan.trim() && list(scope.sources) && list(scope.uplinks);
+        const full = plan?.sources?.length === 1 && list(plan.sources) && !plan.sources[0].includes(':') &&
+            list(['alias','local','probe','gateway','device','next_hop'].map(key => plan.managed?.[key]));
+        const valid = typeof scope?.lan === 'string' && scope.lan.trim() && list(scope.sources) && list(scope.uplinks)
+            && (!!saved || !plan.managed || full);
         let state = t('Not configured', 'Nicht eingerichtet');
         if (saved) state = loaded ? t('Rules loaded', 'Regeln geladen') : t('Saved, rules not loaded', 'Gespeichert, Regeln nicht geladen');
         else if (report) state = valid ? t('Preview', 'Vorschau') : t('No compatible scope', 'Kein passender Bereich');
         guard.replaceChildren(el('h4', 'Kill Switch · ' + state),
-            para(t('When enabled, the kill switch blocks new direct connections over the listed uplinks. Configure VPN routing separately and test from the client.',
-                'Der eingeschaltete Kill Switch sperrt neue direkte Verbindungen über die aufgeführten Uplinks. VPN-Routing separat einrichten und vom Gerät aus testen.')));
+            para(t('When enabled, the kill switch blocks new direct connections over the listed uplinks. Test from the client.',
+                'Der eingeschaltete Kill Switch sperrt neue direkte Verbindungen über die aufgeführten Uplinks. Vom Gerät aus testen.')));
         if (!valid) {
             guard.append(para(t('Use a host alias for one device with fixed addresses, one LAN and all direct uplinks.',
                 'Host-Alias für ein Gerät mit festen Adressen, ein LAN und alle direkten Uplinks wählen.')), tools(preview));
@@ -119,53 +142,76 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
             t('IPv4 only. IPv6 connections are outside this block.', 'Nur IPv4. Diese Sperre erfasst keine IPv6-Verbindungen.');
         guard.append(para(target));
         if (ipv4) guard.append(note(ipv4, 'warning'));
-        const action = (label, enabled) => {
+        if (scope.managed) guard.append(...managedDetails(scope).map(para));
+        else guard.append(para(t('Basic protection only. VPN routing requires separate configuration.',
+            'Nur Basisschutz. VPN-Routing separat einrichten.')));
+        const action = (label, enabled, selected = scope) => {
             const control = button(label, () => {
-                const impact = enabled ?
-                    t('Block direct connections. Internet access may stop without working VPN routing.',
-                        'Direkte Verbindungen sperren. Ohne funktionierendes VPN-Routing kann der Internetzugang ausfallen.') :
-                    t('Remove this block. Direct internet access may be possible again.',
-                        'Diese Sperre entfernen. Direkter Internetzugang kann wieder möglich sein.');
+                const impact = enabled ? t('Block direct connections. Internet access may stop without working VPN routing.',
+                    'Direkte Verbindungen sperren. Ohne funktionierendes VPN-Routing kann der Internetzugang ausfallen.') :
+                    selected.managed ? t('Remove the uplink protection and router probe rules. Direct internet access may be possible again.',
+                        'Uplink-Schutz und Regeln für die Routerprobe entfernen. Direkter Internetzugang kann wieder möglich sein.') :
+                        t('Remove this block. Direct internet access may be possible again.',
+                            'Diese Sperre entfernen. Direkter Internetzugang kann wieder möglich sein.');
                 const caution = t(
                     'Reloading the firewall may apply other pending firewall changes. Existing connections may continue. Rotation and watchdog settings stay unchanged.',
                     'Beim Neuladen können weitere ausstehende Firewall-Änderungen wirksam werden. Bestehende Verbindungen können offen bleiben. Rotation und Watchdog bleiben unverändert.');
-                const prompt = [label + '?', target, ipv4, impact, caution].filter(Boolean).join('\n\n');
-                if (control.isConnected && window.confirm(prompt)) return setGuard(enabled, enabled ? scope : null);
+                const prompt = [label + '?', target, ipv4, ...managedDetails(selected), impact, caution].filter(Boolean).join('\n\n');
+                if (control.isConnected && window.confirm(prompt)) return setGuard(enabled, enabled ? selected : null);
             }, enabled ? 'primary' : 'danger');
             return control;
         };
         const actions = tools();
         if (!saved) actions.append(action(t('Enable kill switch', 'Kill Switch einschalten'), true), preview);
         else {
+            if (!saved.managed) {
+                actions.append(checkFull);
+                const matches = key => list(plan[key]) && plan[key].length === saved[key].length &&
+                    saved[key].every(value => plan[key].includes(value));
+                if (full && plan.lan === saved.lan && matches('sources') && matches('uplinks')) {
+                    guard.append(el('h5', t('Proposed changes', 'Vorgeschlagene Änderungen')), ...managedDetails(plan).map(para));
+                    actions.append(action(t('Complete protection', 'Schutz vervollständigen'), true, plan));
+                } else if (report) {
+                    guard.append(note(t('No matching upgrade for the saved addresses, LAN and uplinks. Existing rules unchanged.',
+                        'Keine passende Erweiterung für die gespeicherten Adressen, LAN und Uplinks. Bestehende Regeln unverändert.'), 'warning'));
+                }
+            }
             if (!loaded) actions.append(action(t('Retry loading rules', 'Regeln erneut laden'), true));
             actions.append(action(t('Disable kill switch', 'Kill Switch ausschalten'), false));
         }
         guard.append(actions);
     }
-    renderGuard(status.state.audit);
+    renderGuard(status.guard ? null : status.state.audit);
     element.replaceChildren(el('h3', p.name + ' · ' + nic(p.interface)), guard,
         el('h4', t('Routing and checks', 'Routing und Prüfungen')),
         para(t('The steps below only inspect the firewall. Configure and verify native routing rules before activation.',
             'Die folgenden Schritte prüfen die Firewall nur lesend. Native Routing-Regeln vor der Aktivierung einrichten und prüfen.')));
+    if (ipv4Only) element.append(note(window.mvUI.explain('ipv4_only'), 'warning'));
     step(t('1 · Protected clients and local destinations', '1 · Geschützte Geräte und lokale Ziele'),
         tools(link('Aliases', '/ui/firewall/alias'), link('DHCP', '/ui/dnsmasq/settings'), link('Kea', '/ui/kea/dhcp/v4')),
-        copy('IPv4  ' + p.source_alias + '\nIPv6  ' + (p.alias6 || p.source_alias) + '\n' +
+        copy('IPv4  ' + p.source_alias + (ipv4Only ? '' : '\nIPv6  ' + (p.alias6 || p.source_alias)) + '\n' +
             p.source_interfaces.map(nic).join(', ') + '\n' + t('Local', 'Lokal') + '  ' + p.local_alias),
-        para(t('Reserve addresses via DHCP. Use host aliases for A/B, exclude C and admin devices. Use a network alias only for a dedicated VLAN. Check changing prefixes and temporary IPv6 addresses. An IPv4 list cannot block IPv6. Keep IPv6 discovery and local services.',
-            'DHCP-Adressen reservieren. Hosts A/B in Alias aufnehmen, C und Admin-Geräte ausschließen. Netzwerkalias nur für ein eigenes VLAN. Wechselnde Präfixe und temporäre IPv6-Adressen beachten. IPv4-Liste sperrt kein IPv6. IPv6-Nachbarschaft und lokale Dienste erhalten.')),
-        para(t('Include only actual local VLAN, management, ULA and global IPv6 prefixes. Keep restrictions in place. Permit specific local services only. Never broadly allow private networks.',
+        para(t('Reserve addresses via DHCP. Use host aliases for A/B, exclude C and admin devices. Use a network alias only for a dedicated VLAN.',
+            'DHCP-Adressen reservieren. Hosts A/B in Alias aufnehmen, C und Admin-Geräte ausschließen. Netzwerkalias nur für ein eigenes VLAN.') +
+            (ipv4Only ? '' : t(' Check changing prefixes and temporary IPv6 addresses. An IPv4 list cannot block IPv6. Keep IPv6 discovery and local services.',
+                ' Wechselnde Präfixe und temporäre IPv6-Adressen beachten. IPv4-Liste sperrt kein IPv6. IPv6-Nachbarschaft und lokale Dienste erhalten.'))),
+        para(ipv4Only ? t('Include only actual local IPv4 networks. Permit specific local services only.',
+            'Nur echte lokale IPv4-Netze aufnehmen. Nur einzelne benötigte Dienste erlauben.') :
+            t('Include only actual local VLAN, management, ULA and global IPv6 prefixes. Keep restrictions in place. Permit specific local services only. Never broadly allow private networks.',
             'Nur echte lokale VLAN-, Management-, ULA- und globale IPv6-Präfixe aufnehmen. Segmentierung erhalten. Nur einzelne benötigte Dienste erlauben, keine pauschalen privaten Netze.'))).open = true;
     step(t('2 · Tunnel and gateway', '2 · Tunnel und Gateway'),
         tools(link('WireGuard', '/ui/wireguard/general#instances'), link('Interfaces', '/ui/interfaces/assignment'), link('Gateways', '/ui/routing/configuration')),
-        copy([server?.name, nic(p.interface), ...(server?.tunneladdress || []), gateway(4)?.name, gateway(6)?.name].filter(Boolean).join('\n')),
-        para(t('Enable Disable Routes. Allowed IPs 0.0.0.0/0 and optionally ::/0 permit peer traffic while system defaults stay unchanged. Choose a dedicated gateway per family. Use Far Gateway only off subnet. Inspect monitor host routes and do not assume the provider gateway replies.',
+        copy([server?.name, nic(p.interface), ...addresses, ...families.map(f => gateway(f)?.name)].filter(Boolean).join('\n')),
+        para(ipv4Only ? t('Enable Disable Routes. Use Allowed IPs 0.0.0.0/0 and a dedicated IPv4 gateway. Keep system routes unchanged. Check monitor host routes.',
+            'Disable Routes einschalten. Allowed IPs 0.0.0.0/0 und ein eigenes IPv4-Gateway nutzen. Systemrouten unverändert lassen. Monitor-Hostrouten prüfen.') :
+            t('Enable Disable Routes. Allowed IPs 0.0.0.0/0 and optionally ::/0 permit peer traffic while system defaults stay unchanged. Choose a dedicated gateway per family. Use Far Gateway only off subnet. Inspect monitor host routes and do not assume the provider gateway replies.',
             'Disable Routes einschalten. Allowed IPs 0.0.0.0/0 und optional ::/0 erlauben Peer-Verkehr bei unveränderten Systemrouten. Eigenes Gateway je Familie, Far Gateway nur außerhalb des Subnetzes. Monitor-Hostrouten prüfen. Ein Provider-Gateway muss nicht antworten.')));
     step(t('3 · DNS and local exceptions', '3 · DNS und lokale Ausnahmen'),
         link('Unbound', '/ui/unbound/general'),
         para(t('For A/B only, use a VPN resolver reachable over WG. For a private resolver, e.g. 10.64.0.1 if available, put TCP/UDP 53 Pass via WG with the tag and its own fallback Block before local exceptions. Block other direct DNS and DoT (853) as needed. DoH can look like HTTPS. Shared Unbound may resolve over WAN.',
             'Nur für A/B einen per WG erreichbaren VPN-Resolver nutzen. Bei privater Adresse, z. B. 10.64.0.1 falls verfügbar, TCP/UDP 53 Pass via WG mit Tag und eigener Ausfallsperre vor lokale Ausnahmen setzen. Sonstiges direktes DNS und DoT (853) bei Bedarf sperren. DoH kann wie HTTPS aussehen. Gemeinsames Unbound kann über WAN auflösen.')));
     const rows = [];
-    for (const f of [4, 6]) {
+    for (const f of families) {
         const vpn = f === 4 || p.ipv6 === 'tunnel';
         const src = f === 6 ? (p.alias6 || p.source_alias) : p.source_alias;
         const dest = '! ' + p.local_alias;
@@ -188,9 +234,9 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
                 'Bei Aktivierung kann Pass bei Gateway-Ausfall entfallen, daher die direkte IN-Sperre. Sonst kann Pass sein Gateway verlieren. Die OUT-Sperre je Uplink blockiert dann das Tag auch nach Source NAT. Globale Option unverändert lassen.')));
     step(t('5 · Source NAT and router probes', '5 · Source NAT und Routerproben'),
         link('Source NAT', '/ui/firewall/source_nat'),
-        para(t('Check existing rules first. In hybrid/manual mode translate protected sources going out on WG to its interface address, including IPv6 where required. Check first match. Missing WAN NAT is no kill switch.',
-            'Bestehende Regeln zuerst prüfen. In Hybrid/Manual geschützte Quellen ausgehend auf WG zur Interfaceadresse übersetzen, bei Bedarf auch IPv6. Ersten Treffer prüfen. Fehlendes WAN-NAT ist kein Kill Switch.')),
-        copy((server?.tunneladdress || []).join('\n') + '\n' + p.uplinks.map(nic).join(', ')),
+        para(t('Check existing rules first. In hybrid/manual mode translate protected sources going out on WG to its interface address for each tunneled family. Check first match. Missing WAN NAT is no kill switch.',
+            'Bestehende Regeln zuerst prüfen. In Hybrid/Manual geschützte Quellen je getunnelter IP-Familie ausgehend auf WG zur Interfaceadresse übersetzen. Ersten Treffer prüfen. Fehlendes WAN-NAT ist kein Kill Switch.')),
+        copy(addresses.join('\n') + '\n' + p.uplinks.map(nic).join(', ')),
         para(t('Router probes use the tunnel IP itself. Ensure no source NAT on WAN for it (explicit no-NAT before other matches if needed). Require Floating Block Quick OUT from that IP to any on each uplink before broad passes. Only if Skip rules is already on, a preceding Pass Quick OUT from that IP to any via its WG gateway can prove the route. Otherwise require actual WG routes that cannot divert C. No proven path means no probes.',
             'Routerproben nutzen die Tunnel-IP selbst. Kein Source NAT dafür auf WAN (ggf. explizites No-NAT vor anderen Treffern). Auf jedem Uplink Floating Block Quick OUT von dieser IP nach any vor breiten Freigaben. Nur bei bereits aktivem Skip rules kann ein unmittelbar vorheriges Pass Quick OUT von dieser IP nach any via WG-Gateway den Pfad belegen. Andernfalls sind echte WG-Routen ohne Umleitung von C nötig. Ohne Pfadnachweis keine Probe.')));
     const output = el('div'), history = el('div'), clock = el('p');
@@ -207,6 +253,10 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
         ['failed', t('Fault', 'Fehler')], ['leak', t('Leak confirmed', 'Leak nachgewiesen')]
     ];
     const nameOf = (arr, value) => arr.find(row => row[0] === value)?.[1] || value;
+    const reviewStatus = verified => t('Manual configuration review · ', 'Manuelle Konfigurationsprüfung · ') +
+        (!verified ? t('Pending or blocked', 'Ausstehend oder gesperrt') : ipv4Only
+            ? t('Recorded for IPv4', 'Für IPv4 dokumentiert')
+            : t('Recorded for both families', 'Für beide Familien dokumentiert'));
     const formatDelta = delta => Object.entries(delta || {}).map(([id, n]) => id + ' +' + n).join(', ') || '—';
     async function readLog() {
         const data = await api('status/history/' + p.id);
@@ -217,17 +267,15 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
                 formatDelta(r.delta), !audit ? '—' : audit.fingerprint === r.fingerprint ? t('Current', 'Aktuell') : t('Expired', 'Veraltet')]), true));
     }
     async function inspect() {
-        if (!status.guard) renderGuard();
+        renderGuard();
         const result = await job('audit');
         if (!result || !result.findings) return;
-        if (!status.guard) renderGuard(result);
+        renderGuard(result);
         audit = result;
         start = Date.now();
         const states = {error: t('Error', 'Fehler'), unknown: t('Cannot verify', 'Nicht prüfbar'), plausible: t('Plausible', 'Plausibel')};
         output.replaceChildren(note(t('Resolved sources · ', 'Aufgelöste Quellen · ') + (audit.sources.join(', ') || '—')),
-            para(t('Manual configuration review · ', 'Manuelle Konfigurationsprüfung · ') +
-                (audit.verified ? t('Recorded for both families', 'Für beide Familien dokumentiert') :
-                    t('Pending or blocked', 'Ausstehend oder gesperrt'))),
+            para(reviewStatus(audit.verified)),
             table([t('Status', 'Status'), 'PF ID', t('Scope', 'Bereich'), t('What to check', 'Was prüfen'), t('Packets', 'Pakete')],
                 audit.findings.map(r => [states[r.status], r.id || '—', r.detail || '—', texts[r.code] || r.code, audit.counters[r.id] ?? '—'])));
         clock.textContent = t('Observe until ', 'Beobachten bis ') + new Date(start + 600000).toLocaleTimeString();
@@ -241,14 +289,14 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
     step(t('B · Fresh connections on A, B and C', 'B · Neue Verbindungen auf A, B und C'),
         note(t('Test targets see the outgoing IP. A broken policy may expose your WAN IP. Use harmless lab data only. Do not send access credentials.',
             'Testziele sehen die Ausgangs-IP. Ein Fehler kann die WAN-IP offenlegen. Nur harmlose Labordaten verwenden. Keine Zugangsdaten senden.'), 'warning'),
-        para(t('Run separately on clients. A/B must show the expected Mullvad exit, C its original path. Check allowed local services. IPv6 must follow the profile. Cloudflare verifies TLS without DNS. Check the unique DNS lookup on the intended resolver, NXDOMAIN is expected.',
-            'Einzeln auf Clients starten. A/B müssen den erwarteten Mullvad-Exit zeigen, C seinen bisherigen Weg. Erlaubte lokale Dienste testen. IPv6 entsprechend Profil prüfen. Cloudflare testet TLS ohne DNS. Einmalige DNS-Anfrage am gewünschten Resolver prüfen, NXDOMAIN ist zu erwarten.')),
-        el('h4', 'Windows PowerShell'), copy(window.mvClientCommands(true)), el('h4', 'Linux / macOS'), copy(window.mvClientCommands(false)));
+        para(t('Run separately on clients for each configured IP family. A/B must follow the profile and show the expected Mullvad exit for tunneled traffic, C its original path. Check allowed local services. Cloudflare verifies TLS without DNS. Check the unique DNS lookup on the intended resolver, NXDOMAIN is expected.',
+            'Je konfigurierter IP-Familie einzeln auf Clients starten. A/B müssen dem Profil folgen und für getunnelten Verkehr den erwarteten Mullvad-Exit zeigen, C seinen bisherigen Weg. Erlaubte lokale Dienste testen. Cloudflare testet TLS ohne DNS. Einmalige DNS-Anfrage am gewünschten Resolver prüfen, NXDOMAIN ist zu erwarten.')),
+        el('h4', 'Windows PowerShell'), copy(window.mvClientCommands(true, ipv4Only)), el('h4', 'Linux / macOS'), copy(window.mvClientCommands(false, ipv4Only)));
     const scenario = selector(t('Scenario', 'Szenario'), scenarioNames, 'normal', () => {
         device.disabled = scenario.value === 'review';
         result.value = 'untested';
     });
-    const family = selector('IP', [[4, 'IPv4'], [6, 'IPv6']], 4, () => {});
+    const family = selector('IP', families.map(f => [f, 'IPv' + f]), 4, () => {});
     const device = selector(t('Device', 'Gerät'), ['A','B','C'].map(v => [v,v]), 'A', () => {});
     const result = selector(t('Result', 'Befund'), results, 'untested', () => {});
     const local = check(t('Local service checked', 'Lokalen Dienst geprüft'));
@@ -261,9 +309,7 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
         const report = await job('record', {record: {fingerprint:audit.fingerprint, counters:audit.counters, scenario:scenario.value,
             family:Number(family.value), device:manual ? 'admin' : device.value, result:result.value, dns:dns.box.checked, local:local.box.checked}});
         if (typeof report?.verified === 'boolean') {
-            output.querySelector('p').textContent = t('Manual configuration review · ', 'Manuelle Konfigurationsprüfung · ') +
-                (report.verified ? t('Recorded for both families', 'Für beide Familien dokumentiert') :
-                    t('Pending or blocked', 'Ausstehend oder gesperrt'));
+            output.querySelector('p').textContent = reviewStatus(report.verified);
         }
         result.value = 'untested';
         local.box.checked = dns.box.checked = false;
@@ -273,11 +319,13 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
         tools(link('Live View', '/ui/diagnostics/firewall/log'), link('Packet Capture', '/ui/diagnostics/packet_capture')),
         note(t('Observation only. Never stop a shared tunnel. Use an isolated test tunnel, independent management, paused watchdog and rotation. First test normal traffic, then suppress only outer WG replies with the gateway still up. Next wait for gateway down and rule reload. Restore and repeat B after every transition.',
             'Nur Beobachtung. Nie einen gemeinsam genutzten Tunnel abschalten. Separaten Testtunnel, unabhängigen Admin-Zugang und pausierten Watchdog und Zeitplan nutzen. Erst Normalbetrieb, dann nur äußere WG-Antworten bei Gateway up unterdrücken. Anschließend Gateway down und Regelneuberechnung abwarten. Wiederherstellen und B nach jedem Schritt wiederholen.'), 'warning'),
-        para(t('During both faults A/B must fail external IPv4 and IPv6, C and allowed local services must keep working. Inspect counters and logs. Capture only the test destination on LAN, WG and every uplink. Account for NAT, encrypted WG and resolver traffic. DNS errors, timeouts, an artificial client block or router ping are inconclusive.',
-            'Bei beiden Störungen müssen neue externe IPv4- und IPv6-Verbindungen von A/B scheitern, C und lokale Dienste weiter funktionieren. Zähler und Logs prüfen. Nur Testziel auf LAN, WG und allen Uplinks mitschneiden. NAT, verschlüsseltes WG und Resolver-Verkehr beachten. DNS-Fehler, Timeout, künstliche Clientsperre oder Router-Ping genügen nicht.')));
+        para(t('During both faults A/B must fail external connections for each configured IP family, C and allowed local services must keep working. Inspect counters and logs. Capture only the test destination on LAN, WG and every uplink. Account for NAT, encrypted WG and resolver traffic. DNS errors, timeouts, an artificial client block or router ping are inconclusive.',
+            'Bei beiden Störungen müssen neue externe Verbindungen von A/B je konfigurierter IP-Familie scheitern, C und lokale Dienste weiter funktionieren. Zähler und Logs prüfen. Nur Testziel auf LAN, WG und allen Uplinks mitschneiden. NAT, verschlüsseltes WG und Resolver-Verkehr beachten. DNS-Fehler, Timeout, künstliche Clientsperre oder Router-Ping genügen nicht.')));
     element.append(el('h4', t('Local manual evidence', 'Lokale manuelle Nachweise')),
-        para(t('Record configuration review separately for both families before activation. Record each client and scenario separately. Counter differences are cumulative since A and may include other traffic. Changing rules, aliases or paths invalidates the observation.',
-            'Vor Aktivierung Konfigurationsprüfung für beide Familien getrennt bestätigen. Geräte und Szenarien einzeln protokollieren. Zählerdifferenzen seit A sind kumulativ und können Fremdverkehr enthalten. Geänderte Regeln, Aliase oder Wege entwerten den Nachweis.')),
+        para((ipv4Only ? t('Record the IPv4 configuration review before activation.', 'Vor Aktivierung die IPv4-Konfigurationsprüfung dokumentieren.') :
+            t('Record configuration review separately for both families before activation.', 'Vor Aktivierung Konfigurationsprüfung für beide Familien getrennt bestätigen.')) +
+            t(' Record each client and scenario separately. Counter differences are cumulative since A and may include other traffic. Changing rules, aliases or paths invalidates the observation.',
+                ' Geräte und Szenarien einzeln protokollieren. Zählerdifferenzen seit A sind kumulativ und können Fremdverkehr enthalten. Geänderte Regeln, Aliase oder Wege entwerten den Nachweis.')),
         clock, tools(field(t('Scenario', 'Szenario'), scenario), field('IP', family), field(t('Device', 'Gerät'), device), field(t('Result', 'Befund'), result)),
         tools(local.label, dns.label, button(t('Record observation', 'Befund speichern'), save), button(t('Load log', 'Protokoll laden'), readLog)), history);
 };

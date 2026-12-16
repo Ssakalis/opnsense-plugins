@@ -34,9 +34,9 @@ def pick(row, keys):
 
 
 def public_inventory(inv, relays=()):
-    result = pick(inv, 'timezone version supported enabled ha skip_rules nat_mode')
+    result = pick(inv, 'timezone version supported enabled ha skip_rules nat_mode gateway_groups gateway_switching')
     for section, keys in {
-        'servers': 'uuid name instance interface enabled disableroutes peers carp present current tunneladdress',
+        'servers': 'uuid name instance interface enabled disableroutes peers carp present current tunneladdress gateway',
         'clients': 'uuid name enabled',
         'aliases': 'uuid name type enabled',
         'interfaces': 'id device name enabled addresses up',
@@ -46,6 +46,7 @@ def public_inventory(inv, relays=()):
     # Match the public relay tuple locally. A browser can compare the digest
     # without receiving an arbitrary WireGuard public key or sending a file.
     for raw, client in zip(inv['clients'], result['clients']):
+        client['default4'] = '0.0.0.0/0' in raw.get('tunneladdress', [])
         try:
             entry, exit_host = selection.identify(relays, raw)
             address = ipaddress.ip_address(raw['serveraddress'])

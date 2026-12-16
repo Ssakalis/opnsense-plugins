@@ -20,6 +20,7 @@ PAGES = [
     (PLUGIN + 'README.md', 'mullvad', 'de', 'Mullvad Rotator · DE'),
     (PLUGIN + 'README.en.md', 'mullvad-en', 'en', 'Mullvad Rotator · EN'),
     (DOCS + 'GUI.md', 'setup', 'de', 'Einrichtung'),
+    (DOCS + 'Gateway.md', 'gateway', 'de', 'IPv4-Gateway'),
     (DOCS + 'Selection.md', 'selection', 'de', 'Serverauswahl'),
     (DOCS + 'Mullvad.md', 'options', 'de', 'Mullvad-Optionen'),
     (DOCS + 'Widget.md', 'widget', 'de', 'Dashboard'),

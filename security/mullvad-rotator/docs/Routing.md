@@ -20,19 +20,62 @@ Paketmarkierungen die native Einrichtung unten verwenden.
    die konkreten IP-Adressen und Interfaces im Profil und lädt den Filter neu. Der OPNsense-Hook
    markiert eingehende Pakete dieser Adressen am LAN mit einer `match`-Regel. Auf jedem
    gewählten Uplink verwirft `block out quick` die markierten Pakete auch nach Source NAT.
-   Die Markierung hängt von keiner Gateway-Zuordnung ab. Bestehende Regeln, Routing und
-   Verbindungszustände bleiben erhalten. Es entsteht keine zusätzliche Freigabe.
+   Die Markierung hängt von keiner Gateway-Zuordnung ab. Bei **Nur Basisschutz** bleiben
+   die LAN-Regeln unverändert. Zeigt die Vorschau auch LAN-Regeln und die Routerprobe,
+   gelten zusätzlich die folgenden Änderungen.
 3. **Regeln geladen** bestätigt den Eintrag im aktiven Regelsatz. Neue Verbindungen vom
    Client testen. Bestehende States, andere IP-Adressen, nicht aufgeführte Uplinks,
    überschriebene Markierungen und DNS über die Firewall gesondert prüfen. Ohne feste
-   IPv6-Adresse gilt die Sperre nur für IPv4. Auch bei eingeschalteter Sperre prüft die
-   Rotationsfreigabe weiterhin das vollständige native Regelwerk beider IP-Familien.
+   IPv6-Adresse gilt die Sperre nur für IPv4. Auch bei eingeschalteter Sperre prüft der
+   Rotator vor der Aktivierung die nativen Regeln für alle im Profil gewählten IP-Familien.
 4. Bei einem Ladefehler den angezeigten Zustand und die Firewall prüfen. **Regeln erneut laden**
    verwendet denselben gespeicherten Bereich. Die Sperre bleibt bei Pause aktiv und folgt
    späteren Aliasänderungen nicht. Vor Änderungen am Schutzbereich oder Entfernen des Plugins
    das Gerät unabhängig absichern und **Kill Switch ausschalten** ausdrücklich bestätigen.
    Eine Deinstallation entfernt den Regelgenerator. Ein späteres Neuladen erzeugt dann
-   keine Sperre mehr.
+   keine WAN-Sperre und keine Regeln für die Routerprobe mehr.
+
+### LAN-Regeln und Routerprobe für eine feste IPv4-Adresse
+
+Bei vorhandenem Basisschutz **Vollständigen Schutz prüfen** wählen. Nur wenn Quelladresse,
+LAN und Uplinks übereinstimmen, lässt sich der vorgeschlagene Plan mit **Schutz
+vervollständigen** bestätigen. Die bestehende Sperre vorher eingeschaltet lassen. Benötigt
+werden das Konfigurationsrecht des Rotators, **Firewall: Rules** und **Firewall: NAT: Source NAT**.
+
+- Der Host-Alias muss genau die feste IPv4-Adresse enthalten. Einen zweiten aktiven
+  Host- oder Netzwerkalias für lokale Ziele mit mindestens einem IPv4-Eintrag verwenden.
+  Keine Default-Route in diese Ausnahmen aufnehmen. Die einzelne IPv4-Tunneladresse
+  muss als `/32` eindeutig dem laufenden WG-Interface zugeordnet sein.
+- Im aktiven LAN muss genau eine passende IPv4-Freigabe unter **Firewall → Rules** zum gewählten WG-Gateway
+  bestehen. Sie muss eingehend mit **Quick** für alle Protokolle gelten. Als Quelle kommen
+  die Einzeladresse, ihr `/32` oder der zugehörige Host-Alias infrage. Zulässiges Ziel ist
+  `any` oder bereits der invertierte Alias für lokale Ziele. Eine konkurrierende
+  Legacy-Regel, fremde Tags oder besondere Regeloptionen verhindern die Übernahme.
+- Der Rotator setzt den Host-Alias, nimmt lokale Ziele aus und setzt das Profil-Tag.
+  Direkt danach verwendet er eine passende Sperre ohne Gateway oder fügt sie mit der
+  Sequenznummer der Freigabe plus eins ein. Bei belegtem Platz oder mehrdeutiger
+  Reihenfolge bricht er ab.
+  Die Ausnahme für lokale Ziele gewährt selbst keinen Zugriff.
+- Solange der Kill Switch aktiv ist, erzeugt der Hook je Uplink eine No-NAT-Ausnahme,
+  eine Freigabe über WireGuard und eine anschließende Sperre für die einzelne
+  [IPv4-Tunneladresse der Routerprobe](Health.md). Die Regeln betreffen alle Pakete
+  mit dieser Quelladresse. Client-NAT auf WireGuard, DNS und globale Optionen bleiben unverändert.
+
+**Beim Ausschalten bleiben beide nativen LAN-Regeln erhalten.** Die generierten WAN-Sperren
+und Regeln für die Routerprobe entfallen. Für eine vollständige Rücknahme die LAN-Regeln
+mit der Sicherung vergleichen und separat zurücksetzen. Nach jeder Änderung neu prüfen.
+
+### Sonderfall für reine IPv4-Clients
+
+Die folgenden Beispiele gehen von Clients mit IPv4 und IPv6 aus. Für Geräte ohne externen
+IPv6-Zugang lässt sich unter **Profile → IPv6-Richtlinie** ausdrücklich **Nur IPv4 · kein
+IPv6-Schutz** wählen. Dann entfallen die IPv6-Quellen, IPv6-Regeln und die manuelle
+IPv6-Bestätigung im Rotator. Die IPv4-Prüfung und Ausfalltests bleiben erforderlich.
+IPv6 kann das VPN umgehen, falls das Gerät später IPv6 erhält.
+
+Eine auf genau eine feste IPv4-Adresse begrenzte Sperre kann beim Wechsel zwischen
+**Externes IPv6 sperren** und **Nur IPv4** aktiv bleiben, sofern alle Zuordnungen
+unverändert bleiben. Eine neue Regelprüfung ist erforderlich.
 
 ## 1. Quellen und Ausnahmen
 
@@ -87,7 +130,13 @@ Bei vollständig getunneltem IPv6 zusätzlich dessen WireGuard-Adresse, Allowed 
 
 Unter **Firewall → NAT → Source NAT (Outbound)** die bestehenden Übersetzungen prüfen. Nur falls erforderlich Hybrid oder Manual mit passender Priorität einrichten. Quelle `MULLVAD_CLIENTS`, Ziel any, Ausgang `MV_WG`, Übersetzung auf die Interfaceadresse. IPv6 analog, wenn die Clientpräfixe nicht durch das VPN geroutet werden. Frühere No-NAT-Regeln oder breitere Treffer können die Regel verdrängen. Keine doppelten Einträge. Fehlendes WAN-NAT ist kein Kill Switch.
 
-Routerproben benötigen zusätzlich eine unabhängige Absicherung. Für die einzelne WireGuard-Quelladresse vor jeder möglichen WAN-Übersetzung bei Bedarf eine gezielte No-NAT-Regel einrichten. Je Uplink Floating Block Quick OUT von dieser einzelnen Tunneladresse zu any vor breiten Pass-Regeln. Bei bereits aktiviertem Skip rules erlaubt der Prüfer unmittelbar davor einen Pass Quick OUT von dieser Quelle zu any über das ausgewählte WG-Gateway. Andernfalls müssen die Kernelrouten zu allen geprüften Zielen tatsächlich über WG gehen. Keine Routen setzen, die andere Clients umleiten. Details und Einschränkungen stehen in [Health.md](Health.md).
+Routerproben benötigen zusätzlich eine unabhängige Absicherung. Bei automatischer Einrichtung
+die erzeugten Regeln prüfen. Bei manueller Einrichtung die einzelne Tunneladresse vor jeder
+passenden WAN-Übersetzung mit No NAT ausnehmen und je Uplink ein Floating Block Quick OUT
+dieser Quelle zu any vor breiten Freigaben setzen. Bei bereits aktiviertem Skip rules erlaubt
+der Prüfer unmittelbar davor einen Pass Quick OUT derselben Quelle über das gewählte WG-Gateway.
+Andernfalls müssen die Kernelrouten zu allen geprüften Zielen tatsächlich über WG gehen.
+Keine Routen setzen, die andere Clients umleiten. Details stehen in [Health.md](Health.md).
 
 ## 6. Prüfung und Freigabe
 
@@ -99,7 +148,7 @@ In **Routing und Kill Switch → A** die Prüfung starten. Sie liest das native 
 
 Unter **Firewall → Diagnostics → States** nach Quelle, Ziel und Port der Laborverbindung suchen. Bei Bedarf ausschließlich betroffene Verbindungen kontrolliert beenden. Kein globaler State-Flush. Für jedes neue Szenario mit frischen Verbindungen prüfen.
 
-Vor Aktivierung die [Laborprüfungen B und C](Lab.md) vornehmen. Im lokalen Protokoll die manuelle Konfigurationsprüfung für IPv4 und IPv6 jeweils einzeln dokumentieren. Eine manuelle Bestätigung ist kein bestandener Praxistest. Für den gewählten Entwurf danach Vorschau prüfen und erst bei ausreichendem Nachweis explizit aktivieren. Vor jedem kontrollierten Eingriff werden die Regeln neu gelesen. Bei geänderten Aliasen, Uplinks, Zuweisungen oder Regeln sind die Nachweise erneut zu erbringen. Die Belege unterliegen der lokalen Aufbewahrungsfrist und der Grenze von 200 Einträgen. Auch nach Ablauf oder Löschung ist vor weiteren Änderungen eine neue Prüfung nötig.
+Vor Aktivierung die [Laborprüfungen B und C](Lab.md) vornehmen. Im lokalen Protokoll IPv4 und bei IPv6-Sperre oder IPv6-Tunnel auch IPv6 jeweils separat manuell bestätigen. Eine manuelle Bestätigung ist kein bestandener Praxistest. Für den gewählten Entwurf danach Vorschau prüfen und erst bei ausreichendem Nachweis explizit aktivieren. Vor jedem kontrollierten Eingriff werden die Regeln neu gelesen. Bei geänderten Aliasen, Uplinks, Zuweisungen oder Regeln sind die Nachweise erneut zu erbringen. Die Belege unterliegen der lokalen Aufbewahrungsfrist und der Grenze von 200 Einträgen. Auch nach Ablauf oder Löschung ist vor weiteren Änderungen eine neue Prüfung nötig.
 
 ## Geprüfte Primärquellen
 

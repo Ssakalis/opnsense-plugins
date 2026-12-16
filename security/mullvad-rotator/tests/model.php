@@ -41,11 +41,15 @@ $profile = [
     'server' => '10101010-0000-4000-8000-000000000002',
     'peer' => '10101010-0000-4000-8000-000000000003',
     'source_alias' => 'CLIENTS',
+    'local_alias' => 'LOCAL',
+    'instance' => 7,
+    'gateway4' => '10101010-0000-4000-8000-000000000004',
     'source_interfaces' => ['lan'],
     'uplinks' => ['wan'],
     'wan' => 'wan',
     'interface' => 'opt7',
     'alias6' => '',
+    'gateway6' => '',
     'ipv6' => 'block',
     'days' => [1, 2],
     'watchdog' => false
@@ -58,6 +62,12 @@ function expect(bool $ok): void
 {
     if (!$ok) {
         throw new RuntimeException('check failed');
+    }
+}
+$ipv4 = ['ipv6' => 'ipv4_only'] + $profile;
+foreach (['alias6' => 'CLIENTS6', 'gateway6' => $profile['id'], 'ipv6' => 'off'] as $field => $value) {
+    foreach (['active', 'draft'] as $slot) {
+        expect(profiles([$slot => [$field => $value] + $ipv4] + $req)['error'] === 'invalid_family');
     }
 }
 expect(profiles($req)['ok']);
@@ -94,6 +104,12 @@ foreach (['source_alias' => 'OTHER', 'source_interfaces' => ['opt3'], 'uplinks' 
     expect(profiles(['draft' => [$field => $value] + $profile] + $req)['error'] === 'guard_enabled');
 }
 // A draft save omits the guard. An engine update can carry its own copy. Neither can mutate it.
+expect(profiles(['draft' => ['source_alias' => 'OTHER'] + $ipv4] + $req)['error'] === 'guard_enabled');
+expect(profiles(['draft' => $ipv4] + $req)['ok']);
+$saved = profiles(['op' => 'list'])['profiles'][0];
+expect($saved['guard'] === $guard && $saved['draft'] === $ipv4 && $saved['paused']);
+$req['rev'] = $req['next_rev'];
+$req['next_rev'] = bin2hex(random_bytes(16));
 $req['draft']['days'] = [4];
 expect(profiles($req)['ok']);
 expect(profiles(['op' => 'list'])['profiles'][0]['guard'] === $guard);
@@ -112,7 +128,23 @@ $dual = ['sources' => ['192.0.2.10', '2001:db8::10']] + $guard;
 $enable = ['guard' => $dual, 'rev' => $req['rev'], 'next_rev' => bin2hex(random_bytes(16))] + $enable;
 expect(profiles($enable)['ok']);
 expect(profiles(['op' => 'list'])['profiles'][0]['guard'] === $dual);
+foreach (['active', 'draft'] as $slot) {
+    expect(profiles([$slot => $ipv4, 'rev' => $enable['next_rev']] + $req)['error'] === 'guard_enabled');
+}
+expect(!validGuard($ipv4, $dual));
 $disable = ['guard' => null, 'rev' => $enable['next_rev'], 'next_rev' => bin2hex(random_bytes(16))] + $enable;
+expect(profiles($disable)['ok']);
+$req['rev'] = $disable['next_rev'];
+// Simulate failure after disabling a managed guard. LAN and GW no longer exist.
+$restore = ['guard' => $guard + ['managed' => [
+    'alias' => 'CLIENTS', 'local' => 'LOCAL', 'device' => 'wg7', 'gateway' => 'VPN',
+    'probe' => '10.91.0.2', 'next_hop' => '10.91.0.1',
+]], 'rev' => $req['rev'], 'next_rev' => bin2hex(random_bytes(16)), 'routing_hash' => 'changed'] + $enable;
+expect(profiles($restore)['error'] === 'routing_changed');
+expect(profiles(['restore' => true] + $restore)['ok']);
+expect(profiles(['restore' => true] + $restore)['error'] === 'revision_changed');
+expect(profiles(['op' => 'list'])['profiles'][0]['guard'] === $restore['guard']);
+$disable = ['guard' => null, 'rev' => $restore['next_rev'], 'next_rev' => bin2hex(random_bytes(16))] + $enable;
 expect(profiles($disable)['ok']);
 $req['rev'] = $disable['next_rev'];
 $req['op'] = 'remove';

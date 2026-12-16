@@ -145,6 +145,7 @@ function inventory(
         $servers[] = [
             'uuid' => $id, 'name' => (string)$node->name, 'enabled' => (string)$node->enabled === '1',
             'instance' => (int)(string)$node->instance, 'interface' => (string)$node->interface,
+            'gateway' => (string)$node->gateway,
             'disableroutes' => (string)$node->disableroutes === '1', 'carp' => (string)$node->carp_depend_on !== '',
             'peers' => $node->peers->getValues(), 'tunneladdress' => $node->tunneladdress->getValues(),
             'present' => isset($live[(string)$node->interface]), 'current' => interfaceHashCurrent($node),
@@ -184,6 +185,12 @@ function inventory(
                 ? explode("\n", (string)$node->content) : [],
         ];
     }
+    $guards = [];
+    foreach ($root->OPNsense->MullvadRotator->profiles->profile ?? [] as $profile) {
+        if ((string)$profile->guard !== '') {
+            $guards[(string)$profile['uuid']] = json_decode(base64_decode((string)$profile->guard, true), true, 16, JSON_THROW_ON_ERROR);
+        }
+    }
     $filter = new Filter();
     $hash = routingHash($root);
     $ha = !empty($root->hasync->synchronizetoip) || !empty($root->hasync->pfsyncinterface)
@@ -195,6 +202,8 @@ function inventory(
         'timezone' => (string)$root->system->timezone ?: 'UTC',
         'enabled' => (string)(new General())->enabled === '1', 'ha' => $ha,
         'servers' => $servers, 'clients' => $clients, 'gateways' => $gateways,
+        'guards' => (object)$guards,
+        'gateway_switching' => isset($root->system->gw_switch_default),
         'gateway_groups' => array_map('strval', $root->xpath('gateways/gateway_group/name')),
         'aliases' => $aliases, 'interfaces' => interfaces($root, $live),
         'nat_mode' => (string)$filter->general->snat_mode,
