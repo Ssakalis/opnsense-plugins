@@ -33,7 +33,7 @@ For a single IPv4 address, the plugin can restrict an existing LAN pass to nonlo
 
 **Profiles → Quantum resistance** is off by default, including after an upgrade. Test it on an isolated tunnel with independent management access. Live Mullvad negotiation on OPNsense still needs lab verification.
 
-1. Install the [separate FreeBSD helper](docs/Build.md#optional-freebsd-helper) from the same reviewed revision as the plugin. Reload the page. A missing helper prevents enabling the option.
+1. Under **Profiles → Quantum resistance**, choose **Install helper** and confirm. This installs only `mullvad-rotator-pq` and leaves your draft unchanged. It requires configuration and firmware installation privileges and a [signed SsakalisPlugins repository](../../distribution/README.md) with the same version and commit as the installed plugin. No public feed has been published yet. For manual lab setup, [install the FreeBSD helper](docs/Build.md#optional-freebsd-helper) from the same reviewed commit and reload the page.
 2. Use a dedicated instance with one Mullvad IPv4 tunnel address in `10.0.0.0/8`, only default routes as Allowed IPs and no static preshared key. For multihop, explicitly set the WireGuard MTU to 1280 bytes. Check that the full managed IPv4 kill switch is loaded.
 3. Select **Quantum resistance**. Choose **Multihop** if desired. Save the draft, check routing and preview the selection. Only apply the change when a tunnel interruption is safe.
 4. In **Overview**, check **Session matched**, a recent handshake, traffic counters and the confirmed exit. Test new connections and failures from the client. Multihop requires a separate key exchange with each relay.

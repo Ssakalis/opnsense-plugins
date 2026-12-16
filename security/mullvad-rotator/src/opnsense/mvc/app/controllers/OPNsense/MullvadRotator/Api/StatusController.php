@@ -19,7 +19,13 @@ class StatusController extends BridgeController
 
     public function indexAction()
     {
-        return $this->dispatchRequest('index', []);
+        $result = $this->dispatchRequest('index', []);
+        if (!empty($result['ok'])) {
+            $result['quantum_installable'] = !empty($result['quantum_installable'])
+                && $this->mayInstallHelper()
+                && !(new \OPNsense\Core\ACL())->hasPrivilege($this->getUserName(), 'user-config-readonly');
+        }
+        return $result;
     }
 
     public function catalogAction($id = '')

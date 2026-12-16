@@ -26,12 +26,16 @@ For CE 26.7 amd64, [download and verify the single .pkg](../../../ci/README.md#m
 
 ## Optional FreeBSD helper
 
-The experimental **Quantum resistance** option requires a separate executable. The plugin package contains no helper binary. Build the helper on a trusted host with Go 1.26 or later from the same reviewed revision as the plugin. Start in `security/mullvad-rotator`. The first run downloads Go modules.
+The experimental **Quantum resistance** option requires a separate executable. With a matching [signed SsakalisPlugins feed](../../../distribution/README.md) already enabled, choose **Profiles → Install helper** and confirm. The installer fetches only `mullvad-rotator-pq` through an isolated native pkg catalog, checks the version, commit, tree, ABI and file list against the installed plugin and adds it without package scripts. This does not save a draft or enable quantum resistance. Both configuration and firmware privileges are required. No package feed is enabled by default.
+
+### Manual alternative
+
+Build the helper on a trusted host with Go 1.26 or later from the same reviewed revision as the plugin. Start in `security/mullvad-rotator`. The first run downloads Go modules.
 
 ```sh
 cd pq
 go test -mod=readonly ./...
-CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -mod=readonly -trimpath -o /tmp/mullvad-rotator-pq .
+CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -mod=readonly -trimpath -buildvcs=false -ldflags='-s -w' -o /tmp/mullvad-rotator-pq .
 openssl dgst -sha256 /tmp/mullvad-rotator-pq
 ```
 
@@ -43,7 +47,7 @@ Copy the executable over SSH to `/root/mullvad-rotator-pq` on the isolated CE 26
 install -o root -g wheel -m 0755 /root/mullvad-rotator-pq /usr/local/libexec/mullvad-rotator-pq
 ```
 
-Reload the GUI and follow the [profile procedure](../README.en.md#experimental-quantum-resistance). A successful build alone leaves live negotiation, the OPNsense lifecycle and client failure handling unverified. The helper is installed manually. When upgrading, review its compatibility separately. Before removing it, turn off quantum resistance on every affected profile, apply the changes and verify regular WireGuard connectivity.
+Reload the GUI and follow the [profile procedure](../README.en.md#experimental-quantum-resistance). A successful build alone leaves live negotiation, the OPNsense lifecycle and client failure handling unverified. A manually installed helper is outside pkg management. When upgrading, review its compatibility separately. Before removing it, turn off quantum resistance on every affected profile, apply the changes and verify regular WireGuard connectivity.
 
 ## Create the package locally
 

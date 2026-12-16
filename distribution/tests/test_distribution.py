@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -48,16 +49,125 @@ class Distribution(unittest.TestCase):
         stack.enter_context(patch.object(repo, "CONFIG", self.config))
         stack.enter_context(patch.object(repo, "KEYS", self.client_keys))
 
-    def feed(self, version="0.3.0", channel="stable"):
-        identity = repo.identity(channel, version, COMMIT, TREE)
+    def feed(self, version="0.3.0", channel="stable", companion=False):
+        identity = repo.identity(channel, version, COMMIT, TREE, companion=companion)
         self.signed.mkdir()
         for name in (repo.filename(identity), "data.pkg", "meta.conf"):
             (self.signed / name).write_bytes(b"fixture")
+        if companion:
+            self.pq_archive(self.signed, identity)
         (self.signed / repo.PUB).write_bytes(self.public.read_bytes())
         raw = repo.encode(dict(identity, files=repo.inventory(self.signed)))
         (self.signed / repo.META).write_bytes(raw)
         repo.sign_manifest(self.signed, self.secret)
         return identity
+
+    def pq_archive(self, directory, release, *, uid=65534, owner="root", mode=None,
+                   script=False, deps=False, extra=False):
+        path = directory / repo.filename(release, repo.PQ)
+        manifest = dict(name=repo.PQ, origin="security/" + repo.PQ, abi=repo.ABI, prefix="/usr/local",
+                        version=release["version"], annotations=repo.product(release, repo.PQ))
+        with tarfile.open(path, "w:gz") as tar:
+            def put(name, data, perm):
+                item = tarfile.TarInfo(name)
+                item.uname, item.gname = owner, "wheel"
+                if name in repo.PQ_FILES:
+                    item.uid = item.gid = uid
+                item.mode = perm
+                item.size = len(data)
+                tar.addfile(item, io.BytesIO(data))
+
+            put("+COMPACT_MANIFEST", repo.encode(manifest), 0o644)
+            manifest["files"] = {name: dict(uname="root", gname="wheel", perm=f"{perm:04o}")
+                                 for name, perm in repo.PQ_FILES.items()}
+            if script:
+                manifest["scripts"] = {"post-install": "true"}
+            if deps:
+                manifest["deps"] = {"other": {}}
+            put("+MANIFEST", repo.encode(manifest), 0o644)
+            for name, perm in repo.PQ_FILES.items():
+                put(name, b"fixture", mode or perm)
+            if extra:
+                put("/usr/local/bin/other", b"fixture", 0o755)
+        return path
+
+    def test_pq_archive_rejects_unsafe_payload_and_mismatched_metadata(self):
+        release = repo.identity("stable", "0.5.0", COMMIT, TREE, companion=True)
+        pkg = self.pq_archive(self.root, release)
+        repo.check_pq_archive(pkg, release)
+        repo.check_pq_archive(self.pq_archive(self.root, release, uid=0), release)
+        for field in ("version", "commit", "tree"):
+            with self.subTest(field), self.assertRaises(ValueError):
+                repo.check_pq_archive(pkg, dict(release, **{field: "different"}))
+        for bad in (dict(mode=0o777), dict(script=True), dict(deps=True), dict(extra=True),
+                    dict(uid=999), dict(owner="nobody")):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                repo.check_pq_archive(self.pq_archive(self.root, release, **bad), release)
+
+    def test_two_package_snapshot_is_indivisible(self):
+        release = self.feed("0.5.0", companion=True)
+        self.assertEqual(self.validate(), release)
+        helper = self.signed / repo.filename(release, repo.PQ)
+        helper.unlink()
+        with self.assertRaisesRegex(ValueError, "Missing package"):
+            self.validate()
+        (self.signed / "mullvad-rotator-pq-0.4.0.pkg").write_bytes(b"wrong")
+        with self.assertRaises(ValueError):
+            self.validate()
+
+    def test_catalogue_checks_pair_in_any_order_and_rejects_wrong_provenance(self):
+        release = repo.identity("stable", "0.5.0", COMMIT, TREE, companion=True)
+        plugin, helper = (repo.info_line(release, name) for name in repo.packages(release))
+        annotations = "\n".join(f"{name}|{tag}|{value}" for name in repo.packages(release)
+                                for tag, value in repo.product(release, name).items())
+
+        def verify(rows, meta=annotations, expected=None):
+            with patch.object(repo, "run", side_effect=["", "\n".join(rows), meta]):
+                return repo.check_catalog("file:///lab", self.public, "stable", expected)
+
+        self.assertEqual(verify([plugin]), release["version"])
+        self.assertEqual(verify([helper, plugin]), release["version"])
+        self.assertEqual(verify([plugin, helper], expected=release), release["version"])
+        with self.assertRaises(ValueError):
+            verify([plugin], expected=release)
+        for bad in ([helper], [helper, helper], [plugin, plugin], [helper, plugin, plugin],
+                    [plugin, helper.replace("0.5.0", "0.5.1")], [plugin, helper.replace("security/", "other/")]):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                verify(bad)
+        for field in (COMMIT, TREE):
+            with self.assertRaises(ValueError):
+                verify([plugin, helper], annotations.replace(field, "a" * 40, 1))
+
+    def test_signing_preserves_both_approved_packages(self):
+        release = repo.identity("stable", "0.5.0", COMMIT, TREE, companion=True)
+        self.source.mkdir()
+        (self.source / repo.filename(release)).write_bytes(b"fixture")
+        self.pq_archive(self.source, release)
+        raw = repo.encode(dict(release, files=repo.inventory(self.source)))
+        (self.source / repo.META).write_bytes(raw)
+        real = repo.run
+
+        def pkg(*args, **kwargs):
+            if args[0] != repo.PKG:
+                return real(*args, **kwargs)
+            if args[1] == "repo":
+                for name in ("data.pkg", "meta.conf"):
+                    (args[2] / name).write_bytes(b"catalogue")
+                return ""
+            self.assertEqual(args[1:3], ("query", "-F"))
+            name, = (n for n in repo.packages(release) if repo.filename(release, n) == args[3].name)
+            if args[-1] == "%At=%Av":
+                return "\n".join(f"{k}={v}" for k, v in repo.product(release, name).items())
+            return repo.info_line(release, name)
+
+        with patch.object(repo, "run", side_effect=pkg), patch.object(repo, "check_catalog") as catalog:
+            repo.main(["sign", "--channel", "stable", "--commit", COMMIT, "--digest", repo.sha(raw),
+                       "--input", str(self.source), "--output", str(self.signed)])
+            self.assertEqual(catalog.call_args.args[-1], release)
+        self.assertEqual(self.validate(), release)
+        for name in repo.packages(release):
+            filename = repo.filename(release, name)
+            self.assertEqual((self.source / filename).read_bytes(), (self.signed / filename).read_bytes())
 
     def validate(self, channel="stable", commit=COMMIT):
         return repo.validate(self.signed, channel, commit, public=self.public)

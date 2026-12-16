@@ -15,10 +15,14 @@ on:
         type: choice
         options: [development, stable]
       stage:
-        description: Last stage to run (promote changes the live package feed)
+        description: Last stage (promote updates the native origin, github-release publishes downloads)
         required: true
         type: choice
-        options: [build, sign, promote]
+        options: [build, sign, promote, github-release]
+      publish_release:
+        description: Confirm publication of signed downloads for the github-release stage
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -59,7 +63,10 @@ jobs:
           retention-days: 3
   sign:
     needs: build
-    if: github.event_name == 'workflow_dispatch' && (inputs.stage == 'sign' || inputs.stage == 'promote') && vars.OPNSENSE_SIGN == 'true'
+    if: >-
+      github.event_name == 'workflow_dispatch' && vars.OPNSENSE_SIGN == 'true' &&
+      (inputs.stage == 'sign' || inputs.stage == 'promote' ||
+      (inputs.stage == 'github-release' && inputs.publish_release && vars.OPNSENSE_RELEASES == 'true'))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment: opnsense-${{ inputs.channel }}-sign
@@ -106,3 +113,29 @@ jobs:
           NATIVE_SSH_KEY: ${{ secrets.NATIVE_SSH_KEY }}
           CHANNEL: ${{ inputs.channel }}
         run: python3 ci/transport.py client promote "$CHANNEL" --commit "$GITHUB_SHA" --input signed
+  github-release:
+    needs: sign
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      (inputs.channel == 'development' || inputs.channel == 'stable') &&
+      inputs.stage == 'github-release' && inputs.publish_release && vars.OPNSENSE_RELEASES == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    environment: opnsense-${{ inputs.channel }}-release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: signed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: signed/
+      - name: Verify the signed feed and create a new GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
+          OPNSENSE_STABLE_SHA256: ${{ vars.OPNSENSE_STABLE_SHA256 }}
+          OPNSENSE_DEVELOPMENT_SHA256: ${{ vars.OPNSENSE_DEVELOPMENT_SHA256 }}
+        run: python3 -I -B ci/github_feed.py release

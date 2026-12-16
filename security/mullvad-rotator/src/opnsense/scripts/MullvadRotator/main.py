@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 
 import catalog
+import companion
 import dashboard
 import health
 import notifications
@@ -145,6 +146,7 @@ class Service:
                 row.setdefault('state', {}).setdefault('issues', []).append(error_code(exc))
         return dict(ok=True, profiles=rows, inventory=public_inventory(inv, relays),
                     notify_available=notifications.available(), quantum_available=quantum.available(),
+                    quantum_installable=bool(inv.get('supported') and companion.installable()),
                     defaults=profiles.DEFAULTS, catalog=meta, now=self.now())
 
     def save(self, data):
@@ -187,6 +189,9 @@ class Service:
         if action == 'job':
             info = self.job(identifier(args.get('job')))
             return dict(ok=True, **pick(info, 'status progress result error'))
+        if action == 'installhelper':
+            require(set(args) == {'confirm'} and args['confirm'] is True, 'invalid_request')
+            return dict(ok=True, job=self.enqueue(action, {}))
         require(action in PUBLIC, 'invalid_action')
         allowed = {'id', 'rev'} | {'manual': {'entry', 'exit'}, 'record': {'record'},
                                    'guard': {'enabled', 'plan'}}.get(action, set())
@@ -205,7 +210,8 @@ class Service:
         return info
 
     def enqueue(self, action, args):
-        slot = 'queue-' + (identifier(args['id']) if 'id' in args else 'catalog')
+        slot = 'queue-' + (identifier(args['id']) if 'id' in args else
+                           'helper' if action == 'installhelper' else 'catalog')
         signature = hashlib.sha256(json.dumps([action, args], sort_keys=True).encode()).hexdigest()
         with self.store.lock('queue', wait=True):
             prev = self.store.read(slot, True)
@@ -276,6 +282,11 @@ class Service:
             update(5)
             if action == 'refresh':
                 result = self.refresh()
+            elif action == 'installhelper':
+                with self.store.lock('helper'):
+                    require(self.native('inventory').get('supported'), 'quantum_repo')
+                    companion.install()
+                    result = {'quantum_available': True}
             else:
                 with self.store.lock(identifier(args['id'])):
                     eng = self.engine(self.row(args['id']), update)

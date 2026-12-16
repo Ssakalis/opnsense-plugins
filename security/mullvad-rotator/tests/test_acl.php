@@ -71,7 +71,7 @@ namespace OPNsense\Core {
         public function object()
         {
             $config = new \SimpleXMLElement('<opnsense><system/></opnsense>');
-            $all = 'page-mullvadrotator-read,page-mullvadrotator-config,page-mullvadrotator-operate,page-filter-api,page-filter-snat-api';
+            $all = 'page-mullvadrotator-read,page-mullvadrotator-config,page-mullvadrotator-operate,page-filter-api,page-filter-snat-api,page-system-firmware-manualupdate';
             $uid = 2000;
             foreach ([
                 'read' => 'page-mullvadrotator-read',
@@ -80,6 +80,8 @@ namespace OPNsense\Core {
                 'firewall' => 'page-filter-api',
                 'filteronly' => 'page-mullvadrotator-config,page-filter-api',
                 'guard' => 'page-mullvadrotator-config,page-filter-api,page-filter-snat-api',
+                'firmware' => 'page-system-firmware-manualupdate',
+                'installer' => 'page-mullvadrotator-config,page-system-firmware-manualupdate',
                 'readonly' => $all . ',user-config-readonly',
                 'all' => $all,
                 'none' => ''
@@ -117,7 +119,7 @@ namespace OPNsense\Core {
             verify((fileperms(self::$path) & 0777) === 0600);
             $payload = json_decode(file_get_contents(self::$path), true, 16, JSON_THROW_ON_ERROR);
             self::$action = $payload['action'];
-            return '{"ok":true}';
+            return '{"ok":true,"quantum_installable":true}';
         }
     }
 }
@@ -137,7 +139,7 @@ namespace {
     const ROUTES = [
         'read' => ['status', ['index', 'catalog', 'history', 'job', 'audit', 'preview', 'dashboard']],
         'config' => [
-            'settings', ['save', 'activate', 'pause', 'resume', 'remove', 'release', 'baseline', 'clear', 'record', 'notifytest', 'guard']
+            'settings', ['save', 'activate', 'pause', 'resume', 'remove', 'release', 'baseline', 'clear', 'record', 'notifytest', 'guard', 'installhelper']
         ],
         'operate' => ['service', ['rotate', 'manual', 'restore', 'check', 'measure', 'refresh']]
     ];
@@ -160,10 +162,11 @@ namespace {
     });
     $acl = new OPNsense\Core\ACL\ACL(MODULE . '/models/OPNsense/MullvadRotator');
     $firewall = new OPNsense\Core\ACL\ACL(CORE . '/models/OPNsense/Firewall');
+    $system = new OPNsense\Core\ACL\ACL(CORE . '/models/OPNsense/Core');
     // Use the official XML reader to populate a private cache, the same data
     // structure read by the native ACL constructor in a deployed system.
     $fp = fopen(WORK . '/opnsense_acl_cache.json', 'xb');
-    fwrite($fp, json_encode($acl->get() + $firewall->get(), JSON_THROW_ON_ERROR));
+    fwrite($fp, json_encode($acl->get() + $firewall->get() + $system->get(), JSON_THROW_ON_ERROR));
     fclose($fp);
     session_save_path(WORK);
 
@@ -208,6 +211,9 @@ namespace {
                     in_array($expect, ['post_required', 'get_required'], true));
                 if (!empty($decoded['ok'])) {
                     verify(Backend::$action === $expect);
+                    if ($expect === 'index') {
+                        verify($decoded['quantum_installable'] === ($role === 'all'));
+                    }
                     if ($expect === 'dashboard') {
                         verify($decoded['can_operate'] === ($role === 'all'));
                     }
@@ -239,7 +245,7 @@ namespace {
             }
         }
         foreach ($actions as $action) {
-            $account = $action === 'guard' ? 'guard' : $role;
+            $account = ['guard' => 'guard', 'installhelper' => 'installer'][$action] ?? $role;
             $method = in_array($action, GETS, true) ? 'GET' : 'POST';
             $path = "$controller/$action" . (in_array($action, ['job', 'history'], true) ? '/' . ID : '');
             switch ($argv[1]) {
@@ -247,9 +253,9 @@ namespace {
                     checkRoute($account, $path, $method, 401, 'invalid_external');
                     checkRoute('anonymous', $path, $method, 401);
                     checkRoute('expired', $path, $method, 401);
-                    foreach (['none', 'read', 'operate', 'config', 'firewall', 'guard', 'filteronly', 'all'] as $other) {
-                        $allowed = $other === 'all' || $other === $account || ($other === 'guard' && $role === 'config')
-                            || ($other === 'filteronly' && $role === 'config' && $action !== 'guard');
+                    foreach (['none', 'read', 'operate', 'config', 'firewall', 'guard', 'filteronly', 'firmware', 'installer', 'all'] as $other) {
+                        $allowed = $other === 'all' || $other === $account
+                            || ($account === 'config' && in_array($other, ['filteronly', 'guard', 'installer'], true));
                         $expected = $allowed ? $action : 403;
                         checkRoute($other, $path, $method, $expected);
                         checkRoute($other, $path, $method, $expected, 'external');

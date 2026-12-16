@@ -8,6 +8,7 @@ and origin hosts use an administrator-installed copy of this program.
 import argparse
 import contextlib
 import fcntl
+import gzip
 import hashlib
 import io
 import json
@@ -27,6 +28,8 @@ CE = "26.7"
 ARCH = "amd64"
 ABI = "FreeBSD:15:amd64"
 PACKAGE = "os-mullvad-rotator"
+PQ = "mullvad-rotator-pq"
+PQ_FILES = {"/usr/local/libexec/" + PQ: 0o755, "/usr/local/share/doc/" + PQ + "/NOTICES.txt": 0o644}
 SOURCE = "security/mullvad-rotator"
 CHANNELS = ("stable", "development")
 NAME = "SsakalisPlugins"
@@ -50,10 +53,10 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
-def run(*args, binary=False, env=None, cwd=None):
+def run(*args, binary=False, env=None, cwd=None, timeout=180):
     """Fixed argv. Never forward runner credentials or native package overrides."""
     proc = subprocess.run(args, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
-                          env={"PATH": PATH, "LC_ALL": "C", **(env or {})}, timeout=180)
+                          env={"PATH": PATH, "LC_ALL": "C", **(env or {})}, timeout=timeout)
     if proc.returncode:
         # Keep attacker-controlled strings from package metadata out of CI logs.
         raise ValueError(f"{Path(args[0]).name} {args[1]} failed ({proc.returncode})")
@@ -139,17 +142,22 @@ def output_dir(path):
         stage.rename(path)
 
 
-def identity(channel, version, commit, tree):
+def identity(channel, version, commit, tree, *, companion=False):
     pattern = r"\d{1,5}\.\d{1,5}\.\d{1,5}" + (r"\.a[1-9][0-9]{8,9}" if channel == "development" else "")
     require(channel in CHANNELS and re.fullmatch(pattern, version, re.ASCII),
             "Wrong package version for channel")
     require(re.fullmatch(REV, commit) and re.fullmatch(REV, tree), "Expected full git identities")
-    return dict(schema=1, framework=FRAMEWORK, channel=channel, package=PACKAGE,
+    return dict(schema=2 if companion else 1, framework=FRAMEWORK, channel=channel, package=PACKAGE,
                 version=version, commit=commit, tree=tree, ce=CE, abi=ABI)
 
 
-def filename(release):
-    return f"{PACKAGE}-{release['version']}.pkg"
+def packages(release):
+    # Schema 1 is the previously signed plugin-only format.
+    return (PACKAGE, PQ) if release["schema"] == 2 else (PACKAGE,)
+
+
+def filename(release, name=PACKAGE):
+    return f"{name}-{release['version']}.pkg"
 
 
 def validate(directory, channel, commit, *, digest=None, public=None):
@@ -165,10 +173,10 @@ def validate(directory, channel, commit, *, digest=None, public=None):
             directory / META)
         files.pop(SIG)
     parsed = json.loads(raw)
-    expected = identity(channel, parsed["version"], commit, parsed["tree"])
-    package = filename(expected)
-    require(package in files, "Missing package")
-    others = set(files) - {package}
+    expected = identity(channel, parsed["version"], commit, parsed["tree"], companion=parsed["schema"] == 2)
+    required = {filename(expected, name) for name in packages(expected)}
+    require(required <= files.keys(), "Missing package")
+    others = files.keys() - required
     if public is None:
         require(not others, "Unexpected unsigned file")
     else:
@@ -179,19 +187,71 @@ def validate(directory, channel, commit, *, digest=None, public=None):
 
 
 def check_package(directory, release):
-    package = directory / filename(release)
+    check_identity(directory / filename(release), release, PACKAGE)
+    if PQ in packages(release):
+        check_pq_package(directory / filename(release, PQ), release)
+
+
+def check_identity(package, release, name):
     actual = run(PKG, "query", "-F", package, "%n|%v|%q|%o")
-    require(actual == info_line(release), "Package origin, name, version or ABI mismatch")
-    annotations = dict(row.split("=", 1) for row in
-                       run(PKG, "query", "-F", package, "%At=%Av").splitlines())
-    expected = dict(product_abi=CE, product_arch=ARCH, product_id=PACKAGE,
-                    product_version=release["version"], product_hash=release["commit"],
-                    product_tree=release["tree"])
-    require(expected.items() <= annotations.items(), "OPNsense annotations mismatch")
+    require(actual == info_line(release, name), "Package origin, name, version or ABI mismatch")
+    rows = run(PKG, "query", "-F", package, "%At=%Av").splitlines()
+    annotations = dict(row.split("=", 1) for row in rows)
+    require(len(rows) == len(annotations) and product(release, name).items() <= annotations.items(),
+            "OPNsense annotations mismatch")
 
 
-def info_line(release):
-    return "|".join((PACKAGE, release["version"], ABI, "opnsense/" + PACKAGE))
+def product(release, name):
+    return dict(product_abi=CE, product_arch=ARCH, product_id=name, product_version=release["version"],
+                product_hash=release["commit"], product_tree=release["tree"])
+
+
+def check_pq_package(package, release):
+    check_identity(package, release, PQ)
+    check_pq_archive(package, release)
+
+
+def check_pq_archive(package, release):
+    """Inspect the actual payload before signing, without extraction or execution."""
+    with gzip.GzipFile(fileobj=io.BytesIO(read(package))) as compressed:
+        archive = compressed.read(2 * MAX_FILE + 1)
+    require(len(archive) <= 2 * MAX_FILE, "Companion archive too large")
+    expected = {"+MANIFEST", "+COMPACT_MANIFEST", *PQ_FILES}
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:") as tar:
+        for item in tar:
+            require(item.name in expected and item.type == tarfile.REGTYPE and not item.sparse
+                    and item.size > 0, "Unexpected companion package entry")
+            expected.remove(item.name)
+            if item.name in PQ_FILES:
+                # FreeBSD pkg normalizes numeric archive IDs to 65534 for
+                # reproducibility. Installation uses the explicit owner names.
+                require(item.uid == item.gid and item.uid in (0, 65534)
+                        and item.uname == "root" and item.gname == "wheel"
+                        and item.mode == PQ_FILES[item.name], "Unsafe companion file metadata")
+                continue
+            require(item.size <= 65536, "Companion manifest too large")
+            manifest = json.loads(tar.extractfile(item).read())
+            allowed = {"name", "origin", "version", "comment", "maintainer", "www", "abi", "arch",
+                       "prefix", "flatsize", "licenselogic", "licenses", "desc", "categories", "annotations"}
+            if item.name == "+MANIFEST":
+                files = manifest.pop("files")
+                require(files.keys() == PQ_FILES.keys(), "Wrong companion file list")
+                for path, mode in PQ_FILES.items():
+                    attrs = files[path]
+                    require(attrs["uname"] == "root" and attrs["gname"] == "wheel"
+                            and attrs["perm"] == f"{mode:04o}" and not attrs.get("symlink_target"),
+                            "Unsafe companion file attributes")
+            require(manifest.keys() <= allowed and manifest["prefix"] == "/usr/local"
+                    and manifest["name"] == PQ and manifest["origin"] == "security/" + PQ
+                    and manifest["version"] == release["version"] and manifest["abi"] == ABI
+                    and product(release, PQ).items() <= manifest["annotations"].items(),
+                    "Unexpected companion manifest")
+    require(not expected, "Incomplete companion package")
+
+
+def info_line(release, name=PACKAGE):
+    origin = "security/" if name == PQ else "opnsense/"
+    return "|".join((name, release["version"], ABI, origin + name))
 
 
 def repository(url, key):
@@ -214,10 +274,25 @@ def check_catalog(url, key, channel, expected=None):
         cmd = (PKG, "-C", cfg, "-R", repos, "-o", "PKG_DBDIR=" + tmp,
                "-o", "PKG_CACHEDIR=" + tmp, "-o", "INSTALL_AS_USER=yes")
         run(*cmd, "update", "-f", "-r", NAME)
-        actual = run(*cmd, "rquery", "-U", "-r", NAME, "%n|%v|%q|%o")
-        version = actual.split("|")[1]
-        release = expected or identity(channel, version, "0" * 40, "0" * 40)
-        require(actual == info_line(release), "Unexpected packages in native catalogue")
+        actual = run(*cmd, "rquery", "-U", "-r", NAME, "%n|%v|%q|%o").splitlines()
+        require(len(actual) in (1, 2), "Unexpected package count")
+        version = actual[0].split("|")[1]
+        release = expected or identity(channel, version, "0" * 40, "0" * 40, companion=len(actual) == 2)
+        require(sorted(actual) == sorted(info_line(release, name) for name in packages(release)),
+                "Unexpected packages in native catalogue")
+        if PQ in packages(release):
+            annotations = {PACKAGE: {}, PQ: {}}
+            rows = run(*cmd, "rquery", "-U", "-r", NAME, "%n|%At|%Av")
+            for row in rows.splitlines():
+                name, tag, value = row.split("|", 2)
+                require(tag not in annotations[name], "Duplicate catalogue annotation")
+                annotations[name][tag] = value
+            if expected is None:
+                release = identity(channel, version, annotations[PACKAGE]["product_hash"],
+                                   annotations[PACKAGE]["product_tree"], companion=True)
+            for name in packages(release):
+                require(product(release, name).items() <= annotations[name].items(),
+                        "Catalogue provenance mismatch")
         return version
 
 
@@ -249,15 +324,16 @@ def build(args):
         version = match[1]
         if args.channel == "development":
             version += ".a" + stamp
-        release = identity(args.channel, version, commit, tree)
+        release = identity(args.channel, version, commit, tree, companion=True)
         run("/usr/bin/make", "-C", work, "PLUGIN_DEVEL=", "PLUGIN_VERSION=" + version,
             "PLUGIN_HASH=" + commit, "PLUGIN_TREE=" + tree, "GITVERSION=true", "package")
         file = filename(release)
         shutil.copyfile(work / "work/pkg" / file, out / file)
+        run("/bin/sh", work / "pq/package.sh", out, version, commit, tree, timeout=900)
         check_package(out, release)
         raw = encode(dict(release, files=inventory(out)))
         (out / META).write_bytes(raw)
-        print(f"Built {file} from {commit}, manifest SHA-256 {sha(raw)}")
+        print(f"Built {file} and {filename(release, PQ)} from {commit}, manifest SHA-256 {sha(raw)}")
 
 
 def sign(args):
@@ -270,7 +346,7 @@ def sign(args):
     release = validate(source, args.channel, args.commit, digest=args.digest)
     with output_dir(args.output) as stage:
         # Copy only the expected files and check the snapshot again before parsing it.
-        for name in (filename(release), META):
+        for name in [META] + [filename(release, p) for p in packages(release)]:
             (stage / name).write_bytes(read(source / name))
         validate(stage, args.channel, args.commit, digest=args.digest)
         check_package(stage, release)
@@ -470,7 +546,7 @@ def main(argv=None):
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, KeyError, TypeError, IndexError, OSError, subprocess.SubprocessError,
+    except (ValueError, KeyError, TypeError, IndexError, OSError, EOFError, subprocess.SubprocessError,
             tarfile.TarError) as err:
         msg = type(err).__name__
         if type(err) is ValueError and re.fullmatch(r"[a-zA-Z0-9._ ()/-]{1,120}", str(err)):

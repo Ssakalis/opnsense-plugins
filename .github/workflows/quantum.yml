@@ -16,6 +16,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: opnsense/plugins
+          ref: 79dbe8caaa0445850861a360923566638a10ec7f
+          path: _framework
+          persist-credentials: false
+          sparse-checkout: |
+            Mk
+            Scripts
+            Keywords
+            Templates
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version: '1.27.5'
@@ -30,10 +41,15 @@ jobs:
           export GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0
           go vet -mod=readonly ./...
           go test -mod=readonly -c -o "$GITHUB_WORKSPACE/pq.test" .
-          go build -mod=readonly -trimpath -buildvcs=false -o "$GITHUB_WORKSPACE/mullvad-rotator-pq" .
+          go build -mod=readonly -trimpath -buildvcs=false -ldflags='-s -w' -o "$GITHUB_WORKSPACE/mullvad-rotator-pq" .
           sh notices.sh > "$GITHUB_WORKSPACE/NOTICES.txt"
           cd "$GITHUB_WORKSPACE"
           sha256sum mullvad-rotator-pq | cut -d' ' -f1 > SHA256
+          git -c tar.umask=0022 archive HEAD:security/mullvad-rotator Makefile pkg-descr '+*' src > plugin.tar
+          git -C _framework -c tar.umask=0022 archive HEAD Mk Scripts Keywords Templates > framework.tar
+          git rev-parse HEAD > source.commit
+          git rev-parse 'HEAD^{tree}' > source.tree
+          awk '$1 == "PLUGIN_VERSION=" {print $2}' security/mullvad-rotator/Makefile > source.version
       - name: Boot a disposable FreeBSD guest
         uses: cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360
         with:
@@ -47,6 +63,14 @@ jobs:
           test "$(sha256 -q mullvad-rotator-pq)" = "$(cat SHA256)"
           test "$(./mullvad-rotator-pq version)" = mvr-pq-1
           ./pq.test -test.v -test.timeout=120s
+      - name: Build both packages and exercise installation from a disposable signed feed
+        shell: cpa.sh {0}
+        run: |
+          set -eu
+          sudo -n /bin/sh ci/build-manual.sh
+          sudo -n /bin/sh security/mullvad-rotator/pq/package.sh out "$(cat source.version)" "$(cat source.commit)" "$(cat source.tree)" "$PWD"
+          sudo -n /usr/local/sbin/pkg install -y python313
+          sudo -n /usr/local/bin/python3.13 -I -B ci/companion-freebsd.py --disposable-guest
       - name: Upload optional companion
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

@@ -4,6 +4,15 @@ namespace OPNsense\MullvadRotator\Api;
 
 class SettingsController extends BridgeController
 {
+    public function installhelperAction()
+    {
+        if (!$this->mayInstallHelper()) {
+            $this->response->setStatusCode(403);
+            return ['ok' => false, 'error' => 'forbidden'];
+        }
+        return $this->dispatchRequest('installhelper');
+    }
+
     public function guardAction()
     {
         $acl = new \OPNsense\Core\ACL();

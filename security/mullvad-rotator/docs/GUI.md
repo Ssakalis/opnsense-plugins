@@ -178,6 +178,16 @@ Bis zur erfolgreichen Übernahme laufen geplante Wechsel mit den bisherigen Filt
 
 ### Hilfsprogramm installieren
 
+Unter **VPN → Mullvad Rotator → Profile → Quantenresistenz** auf **Hilfsprogramm installieren** klicken und die Paketinstallation bestätigen. Der Rotator prüft anschließend, ob das Hilfsprogramm verfügbar ist. Ungespeicherte Eingaben bleiben erhalten. Die Installation speichert keinen Entwurf und löst keinen Tunnelwechsel aus.
+
+**Die Schaltfläche fehlt?** Ist das Hilfsprogramm bereits verfügbar, wird die Installation nicht erneut angeboten. Andernfalls die folgenden Punkte prüfen.
+
+- Für die Installation sind Konfigurationsrechte für den Rotator und das OPNsense-Recht **System: Firmware** erforderlich.
+- Ein Administrator muss das signierte Repository `SsakalisPlugins` mit [`distribution/release.py enable`](../../../distribution/README.md) eingerichtet haben. Eine öffentliche Paketquelle ist noch nicht veröffentlicht.
+- Im Repository muss `mullvad-rotator-pq` zur **exakten Version und zum Commit** des installierten Plugins bereitstehen. Das prüft der Installationsauftrag. Bei einem Konflikt mit einer vorhandenen Datei zuerst deren Herkunft prüfen.
+
+### Manuelle Installation im Labor
+
 1. Für CE 26.7 auf amd64 das Plugin installieren. Das Hilfsprogramm ist separat erhältlich. Im GitHub-Workflow [FreeBSD quantum transport](https://github.com/Ssakalis/opnsense-plugins/actions/workflows/quantum.yml) einen erfolgreichen Push-Lauf zum **selben geprüften Commit** öffnen. Das Archiv bleibt sieben Tage verfügbar. Das Archiv `mullvad-rotator-pq-freebsd-amd64-<Commit>` herunterladen und entpacken. Alternativ [aus dem Quellcode bauen](Build.md#optional-freebsd-helper).
 2. Die Datei `mullvad-rotator-pq` per SCP oder SFTP nach `/root` auf der Test-Firewall kopieren. In der Shell als root die Prüfsumme ermitteln.
 
@@ -195,7 +205,7 @@ install -o root -g wheel -m 0755 /root/mullvad-rotator-pq /usr/local/libexec/mul
 
 1. Unter **VPN → WireGuard** die Instanz prüfen. Sie braucht genau eine von Mullvad zugeteilte IPv4-Tunneladresse aus `10.0.0.0/8`. Eine zusätzliche IPv6-Adresse ist möglich. Unter **Allowed IPs** nur `0.0.0.0/0` und optional `::/0` zulassen. Einen Peer ohne statischen **Preshared Key** wählen. Für Multihop die MTU ausdrücklich auf **1280 Byte** setzen. Die Obergrenze beträgt 1320 Byte bei äußerem IPv4 und 1300 Byte bei äußerem IPv6. Native Änderungen anwenden.
 2. Den [vollständigen IPv4-Kill Switch](Schnellstart.md#4-routing-und-kill-switch-einrichten) für ein Gerät einrichten. Unter **Routing und Kill Switch** müssen die Regeln geladen sein. Den [Ausfalltest](Lab.md) vor und nach dem Wechsel durchführen.
-3. Im Rotator **Neu laden → Profile → Quantenresistenz** wählen. Für zwei Server zusätzlich **Multihop** einschalten. **Entwurf speichern**. Bei einem aktiven Profil oben **Entwurf prüfen** wählen. Bei einem neuen Profil Routing, manuelle Nachweise und Vorschau wie beim [ersten Wechsel](#von-der-serverliste-zum-ersten-wechsel) prüfen.
+3. Nach einer manuellen Installation oder Änderungen in WireGuard die Seite neu laden. Im Rotator unter **Profile** die **Quantenresistenz** einschalten. Für zwei Server zusätzlich **Multihop** einschalten. **Entwurf speichern**. Bei einem aktiven Profil oben **Entwurf prüfen** wählen. Bei einem neuen Profil Routing, manuelle Nachweise und Vorschau wie beim [ersten Wechsel](#von-der-serverliste-zum-ersten-wechsel) prüfen.
 4. Unter **Rotation** die Übernahme bestätigen. Bestehende Verbindungen können abbrechen. Unter **Übersicht → Laufzeit und Prüfungen** auf **Sitzung zugeordnet** achten. Zusätzlich Handshake, Datenverkehr und den extern bestätigten Exit prüfen. Die Anzeige **Quantenresistenz erforderlich** beschreibt nur die gewählte Richtlinie.
 
 **Erste Aktivierung fehlgeschlagen?** Ist der [Platzhalter im nativen Peer](Adapter.md#quantenresistenz) bereits gespeichert, bleibt die Automatik gesperrt. Die Fehler unter **Übersicht** klären, das Profil erneut prüfen und die Übernahme bestätigen. Den Platzhalter nicht von Hand überschreiben.

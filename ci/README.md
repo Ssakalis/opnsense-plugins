@@ -23,8 +23,8 @@ Set `PKG_TEST_BINARY` to an absolute, trusted FreeBSD pkg executable to include 
 | Plugin checks | Push, pull request, Tuesday 04:36 UTC or manual | Latest stable CE source comparison, two pinned offline suites, local documentation build. Only manual runs with the export checkbox selected upload a documentation artifact. |
 | FreeBSD quantum transport | Push, pull request or [manual](https://github.com/Ssakalis/opnsense-plugins/actions/workflows/quantum.yml) | [Separate experimental helper](../security/mullvad-rotator/docs/Build.md#optional-freebsd-helper) for FreeBSD amd64 with SHA-256 digest. Artifacts expire after seven days. Pull requests run tests only. |
 | Download Mullvad Rotator | Manual on main, or a main push changing this workflow or its build script with `[build-pkg]` in the head commit message | Single unsigned lab package in GitHub Actions for seven days |
-| Native packages | Manual on main, or relevant main pushes when enabled | Build on OPNsense, optionally sign and promote a single channel |
-| Publish documentation | Manual, main only, explicit publish checkbox and Pages switch | Static GitHub Pages site |
+| Native packages | Manual on main, or relevant main pushes when enabled | Build on OPNsense. Manual runs can sign packages, promote to a native origin or publish [GitHub downloads](#signed-downloads-on-github-releases). |
+| Publish documentation | Manual, main only, explicit publish checkbox and Pages switch | Static documentation and [selected signed channels](#signed-package-channels-on-github-pages) |
 
 The workflow files live in `.github/workflows/`. Third-party actions use full commit IDs. The untrusted PR path has read-only repository access. It receives no deployment credentials. The latest upstream source is only inspected as data. A mismatch stops the release. Review its impact before updating any reference. The PHP fixtures run only with the two reviewed sources.
 
@@ -56,7 +56,7 @@ Reload the GUI and open **VPN → Mullvad Rotator**. A clean install leaves rota
 
 First follow the [native repository procedure](../distribution/README.md) to verify each host manually. Use separate infrastructure, SSH credentials and signing keys for development and stable. The Linux runner connects over SSH to three roles. Native pkg and the signing key stay on the FreeBSD side. Never grant a build job access to a production firewall.
 
-1. Prepare an ephemeral, clean CE 26.7 amd64 builder with git, native package tools and the pinned plugins framework in `/usr/plugins`. Package staging needs root on this disposable machine. The builder executes reviewed code from the exact commit. Reset the VM after every job. Do not retain any secrets there.
+1. Prepare an ephemeral, clean CE 26.7 amd64 builder with git, native package tools, the [companion build prerequisites](../distribution/README.md#2-build-from-a-reviewed-commit) and the pinned plugins framework in `/usr/plugins`. Package staging needs root on this disposable machine. The builder executes reviewed code from the exact commit. Reset the VM after every job. Do not retain any secrets there.
 2. On the FreeBSD signer, provision an unprivileged account with read access to that channel's signing key and public key. On the origin, provision another account with write access only to the intended web tree and read access to the pinned public key. Give the origin no signing key. Keep the two channels' roots separate for independent access control. Map each corresponding channel URL to its own root in the web server.
 3. On all three hosts install the reviewed [transport script](transport.py) as `/opt/opnsense-plugins/ci/transport.py` and Python 3.13. On signer and origin also install the reviewed [release tool](../distribution/release.py) as `/opt/opnsense-plugins/distribution/release.py`. Use root-owned, non-writable scripts. The signer and origin run these pinned copies. Install updates manually after review.
 4. Configure one SSH forced command per role and channel. Disable interactive access, forwarding and user-controlled environment settings. Pin the verified host key independently of the connection. For each host write a small root-owned wrapper, for example on the development **signer**:
@@ -85,10 +85,37 @@ Protect main and create GitHub environments named `opnsense-development-build`, 
 | Repository variable | Effect only when set to `true` |
 | --- | --- |
 | OPNSENSE_AUTOBUILD | Relevant pushes to main automatically build unsigned development artifacts on the native builder |
-| OPNSENSE_SIGN | Allow manual sign and promote runs to reach the signing environment |
+| OPNSENSE_SIGN | Allow manual signing, including the sign step before either publication route |
 | OPNSENSE_PUBLISH | Allow an explicitly requested promote run to reach the origin |
+| OPNSENSE_RELEASES | Allow a separately confirmed GitHub Release from the current signed build |
 | OPNSENSE_PAGES | Allow the separate, manually confirmed Pages workflow |
 
 Start with **Actions → Native packages → Run workflow → main → development → build**. Inspect the artifact, commit and manifest digest. Select **sign** for an offline signed feed. Select **promote** only to update the live feed. Each run starts a new build. Review the current run's digest and package before granting the signing approval. Check the signed feed again before approving the origin. Disabled switches skip the corresponding stages. For retries rerun the entire workflow to keep artifacts and digests on the same attempt. An older or equal version cannot replace a different published build. Update the version before the next release.
 
-GitHub artifacts on a public repository may be downloadable even when publication is disabled. Use a private repository or local procedure for embargoed code, private builds and documentation. No secrets belong in artifacts, checkout history or logs. For the site choose GitHub Actions in the repository Pages settings, protect the github-pages environment and enable only the Pages switch. The website contains relative static files. It can also be hosted privately without GitHub Pages.
+GitHub artifacts on a public repository may be downloadable even when publication is disabled. Use a private repository or local procedure for embargoed code, private builds and documentation. No secrets belong in artifacts, checkout history or logs.
+
+### Signed downloads on GitHub Releases
+
+**No public feed has been published.** Both GitHub publication paths are disabled by default. For GitHub hosting, provision the native builder and signer above. The separate HTTPS origin and `OPNSENSE_PUBLISH` are only needed for **promote**.
+
+1. Protect main. For each intended channel create the corresponding `opnsense-development-release` or `opnsense-stable-release` environment. Restrict it to main, require independent approval and disallow self-approval. These environments need no SSH credentials. Restrict updates and deletions of `opnsense-*` tags.
+2. Obtain the lowercase SHA-256 of the channel's exact public PEM independently from the signer. Set the repository variable `OPNSENSE_DEVELOPMENT_SHA256` or `OPNSENSE_STABLE_SHA256`. Keep separate signing keys per channel. Distribute the trusted fingerprints to clients independently of GitHub.
+3. Only when ready to publish, enable `OPNSENSE_SIGN` and `OPNSENSE_RELEASES`. As a repository administrator choose **Native packages → Run workflow → main**, the channel, **github-release** and the explicit confirmation checkbox. Review the build and signed artifact before approving their respective stages. Both the original actor and anyone retrying must have [administrator permissions](https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user).
+4. The script `ci/github_feed.py` verifies the signed artifact from this run and attempt against the independent key pin, source commit, channel and file hashes. It reserves a new tag `opnsense-<channel>-<40-character-commit>` and [creates a release](https://cli.github.com/manual/gh_release_create) with both packages, native catalogues, public key and signed manifest. Development builds are prereleases. This step leaves Pages unchanged.
+
+A tag collision stops publication. If an upload failed after tag creation, inspect the tag and any draft before continuing. Use a new reviewed commit and package version for a replacement. The workflow never overwrites an existing release.
+
+### Signed package channels on GitHub Pages
+
+Choose **GitHub Actions** as the Pages source. Protect the `github-pages` environment with an independent reviewer and main-only deployments. Every deployment replaces the entire site, including both feeds.
+
+| Repository variable | Value |
+| --- | --- |
+| `OPNSENSE_PAGES_STABLE` | Exact lowercase 40-character commit from a published stable release, or `off` |
+| `OPNSENSE_PAGES_DEVELOPMENT` | Exact lowercase 40-character commit from a published development release, or `off` |
+
+**For documentation only, set both values to `off`.** Missing or malformed values abort generation. Setting a previously enabled channel to `off` removes it at the next deployment. For ordinary documentation updates keep both selections unchanged. Compare the selected versions with the live channels before approval to avoid publishing an older signed build.
+
+For each enabled channel set the corresponding public key fingerprint above. Enable `OPNSENSE_PAGES` and manually confirm **Publish documentation** on main. The job downloads assets from the pinned release in this repository. It checks the tag, signing key, signature, channel, commit and complete file set again. A failure prevents upload of the entire site.
+
+The resulting paths are `26.7/amd64/stable/` and `26.7/amd64/development/` under the documentation site. For [repository setup](../distribution/README.md#5-register-install-and-update-in-opnsense) supply the site's HTTPS base URL including the project path, without the channel suffix. Confirm the public key fingerprint through the separate trusted channel before enabling it. Check the installed plugin and [optional helper](../security/mullvad-rotator/README.en.md#experimental-quantum-resistance) in a lab before using a feed on a working firewall.

@@ -76,6 +76,8 @@ window.mvStart = async function () {
             first.focus();
         }
     }
+    const explainError = (path, error) => explain(path === 'settings/installhelper' && error === 'quantum_conflict' ?
+        'quantum_install_conflict' : error);
     async function api(path, body = null) {
         // default.volt registers jQuery's X-CSRFToken hook before this page's ready handler.
         const request = {url:'/api/mullvadrotator/' + path, dataType:'json', timeout:45000, global:false};
@@ -93,7 +95,7 @@ window.mvStart = async function () {
         if (!result?.ok) {
             validation(result?.fields);
             const issues = Object.entries(result?.fields || {}).map(([k,v]) => k + ' · ' + explain(v)).join('\n');
-            throw new Error([explain(result?.error), issues].filter(Boolean).join('\n'));
+            throw new Error([explainError(path, result?.error), issues].filter(Boolean).join('\n'));
         }
         return result;
     }
@@ -113,13 +115,16 @@ window.mvStart = async function () {
             get('work').textContent = '';
         }
     }
-    const settings = new Set(['activate','pause','resume','remove','release','baseline','clear','record','notifytest','guard']);
+    const settings = new Set(['activate','pause','resume','remove','release','baseline','clear','record','notifytest','guard','installhelper']);
     async function job(action, extra = {}) {
-        if (dirty || (!status && action !== 'refresh')) throw new Error(saveHint);
+        const installing = action === 'installhelper';
+        if (!installing && (dirty || (!status && action !== 'refresh'))) throw new Error(saveHint);
         return exclusive(async () => {
             const controller = settings.has(action) ? 'settings' : ['audit','preview'].includes(action) ? 'status' : 'service';
-            const body = {id:status?.id || '',rev:status?.rev || '',...extra};
-            const data = await api(controller + '/' + action, body);
+            const path = controller + '/' + action;
+            const body = installing ? {confirm:true} : {id:status?.id || '',rev:status?.rev || '',...extra};
+            const data = await api(path, body);
+            if (installing && !data.job) throw new Error(explain('quantum_install'));
             if (!data.job) return data;
             const stop = Date.now() + 600000;
             const id = data.job;
@@ -128,6 +133,7 @@ window.mvStart = async function () {
                 const info = await api('status/job/' + encodeURIComponent(id));
                 get('work').textContent = id + ' · ' + explain(info.status) + ' · ' + (info.progress ?? 0) + '%';
                 if (info.status === 'done') {
+                    if (installing) return api('status/index');
                     const result = info.result || {};
                     if (action === 'notifytest' && result.failed?.length) {
                         notify(explain('notify_failed') + ' · ' + result.failed.join(', '), true);
@@ -144,7 +150,7 @@ window.mvStart = async function () {
                 }
                 if (info.status === 'error') {
                     validation(info.result?.fields);
-                    throw new Error(id + ' · ' + explain(info.error || info.result?.error));
+                    throw new Error(id + ' · ' + explainError(path, info.error || info.result?.error));
                 }
                 await wait(1250);
             } while (Date.now() < stop);
@@ -399,6 +405,30 @@ window.mvStart = async function () {
             hint.textContent = quantum.disabled ? t('Experimental. ','Experimentell. ') + explain('quantum_unavailable') :
                 [quantumWarning, issue && explain(issue), quantum.checked && multi(draft) &&
                     t('Required on both hops.','Für beide Hops erforderlich.')].filter(Boolean).join(' ');
+            if (data.quantum_available === true) return;
+            if (data.quantum_installable !== true) {
+                hint.append(' ', t('Use the signed SsakalisPlugins repository with a matching release and firmware permissions, or install manually.',
+                    'Passende Version aus dem signierten SsakalisPlugins-Repository mit Firmware-Rechten oder manuell installieren.'));
+                return;
+            }
+            const install = button(t('Install helper','Hilfsprogramm installieren'), async () => {
+                if (busy || !install.isConnected || !window.confirm(t(
+                    'Install mullvad-rotator-pq for this plugin version and commit from the signed SsakalisPlugins repository? This does not save or apply your draft.',
+                    'mullvad-rotator-pq für diese Plugin-Version und diesen Commit aus dem signierten SsakalisPlugins-Repository installieren? Der Entwurf wird weder gespeichert noch angewendet.'
+                ))) return;
+                const next = await job('installhelper');
+                // Refresh only the helper state. A full reload would discard unsaved fields.
+                data.quantum_available = next.quantum_available === true;
+                data.quantum_installable = next.quantum_installable === true;
+                quantumHint();
+                if (!data.quantum_available) throw new Error(t(
+                    'Could not confirm helper availability. Check the installation.',
+                    'Verfügbarkeit des Hilfsprogramms unbestätigt. Installation prüfen.'));
+                if (status?.active?.quantum) renderOverview();
+                if (status?.draft.quantum && !dirty) renderRotation();
+                notify(t('Helper installed. Profile unchanged.', 'Hilfsprogramm installiert. Profil unverändert.'));
+            });
+            hint.append(' ', install);
         }
         quantumHint();
         const editMode = (key, control) => {

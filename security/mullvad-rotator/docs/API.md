@@ -20,7 +20,7 @@ POST nutzt `Content-Type: application/json` und echte JSON-Zahlen und boolesche 
 
 | Verb und Pfad | Recht | Eingabe | Ausgabe bzw. Job |
 |---|---|---|---|
-| GET status/index | R | – | now, inventory, defaults, catalog, quantum_available, profiles mit id, rev, draft, active, paused, state |
+| GET status/index | R | – | now, inventory, defaults, catalog, quantum_available, quantum_installable, profiles mit id, rev, draft, active, paused, state |
 | GET status/dashboard | R | – | now, catalog_ok, can_operate, profiles mit aktivem Modus, Standort, Messreihe und Prüfstand |
 | GET status/catalog | R | – | Katalog und Ländergruppen nach Vorgaben |
 | GET status/catalog/{id} | R | Profil-UUID | relays, summary (countries, pairs, reason, eu, europe, orphans), Rollenfehler im jeweiligen Relay nach Entwurf |
@@ -30,6 +30,7 @@ POST nutzt `Content-Type: application/json` und echte JSON-Zahlen und boolesche 
 | POST settings/guard | K, Firewall Rules und Source NAT | P, enabled, plan | Job für WAN-Sperre, ggf. LAN-Regeln und Routerprobe mit Neuladen des Filters. |
 | POST status/preview | R | P | Job mit ranked, issues, reason, current_allowed, time, rev, version. Kein Peer-Wechsel und keine aktiven Messungen. |
 | POST settings/save | K | profile | Synchron. id oder feldbezogene Fehler. Ändert nur den Entwurf. |
+| POST settings/installhelper | K und System: Firmware | `{"confirm":true}` | Job für die Installation von `mullvad-rotator-pq`. Unabhängig vom Profil. |
 | POST settings/notifytest | K | P | Job für einen expliziten Test an die aktiven Kanäle, auch bei Pause. Pro Profil höchstens einmal pro Minute. |
 | POST settings/record | K | P und record | Job mit neu geprüftem Audit einschließlich manueller Verifikation |
 | POST settings/activate | K | P | Job zur Übernahme mit Auswahl und Pfadprüfung. Bei einem bereits aktivierten Profil und ausschließlich geänderten Benachrichtigungen übernimmt er nur diese Einstellungen. |
@@ -115,15 +116,21 @@ Beim Anlegen `status/index.defaults` kopieren. Bei einer Bearbeitung das **volls
 
 ## Quantenresistenz
 
-`GET status/index` meldet mit `quantum_available` die lokale Verfügbarkeit des Hilfsprogramms. `draft.quantum` beschreibt den Wunsch im Entwurf, `active.quantum` die aktive Vorgabe. Bei angeforderter Quantenresistenz nur `state.runtime.quantum=true` als erfolgreiche Prüfung der aktuellen Sitzungszuordnung werten. Zusätzlich Handshake, Datenfluss und erwarteten Exit prüfen. Keine privaten Schlüssel, PSKs oder Hilfsprogramm-Pfade an die API senden.
+`GET status/index` meldet mit `quantum_available` die lokale Verfügbarkeit des Hilfsprogramms. Nur wenn das Programm fehlt und `quantum_installable=true` ist, bietet die Oberfläche die [Installation](GUI.md#hilfsprogramm-installieren) an. Sie erfordert zusätzlich zu K das Recht `page-system-firmware-manualupdate`.
+
+Nach ausdrücklicher Bestätigung ausschließlich `{"confirm":true}` an `POST settings/installhelper` senden. Der Auftrag prüft das Paket im signierten Repository `SsakalisPlugins` auf Übereinstimmung mit Version und Commit des installierten Plugins. Paketname, URL, Profil und weitere Felder sind keine zulässigen Eingaben. Den Auftrag mit `GET status/job/{job}` verfolgen und bei `done` die Verfügbarkeit mit `GET status/index` prüfen. Die Installation ändert keine Profile.
+
+`draft.quantum` beschreibt den Wunsch im Entwurf, `active.quantum` die aktive Vorgabe. Bei angeforderter Quantenresistenz nur `state.runtime.quantum=true` als erfolgreiche Prüfung der aktuellen Sitzungszuordnung werten. Zusätzlich Handshake, Datenfluss und erwarteten Exit prüfen. Keine privaten Schlüssel, PSKs oder Hilfsprogramm-Pfade an die API senden.
 
 Nach [Einrichtung](GUI.md#quantenresistenz-im-labor) die Änderung mit `settings/save`, Routingprüfung, `status/preview` und `settings/activate` übernehmen. Bei `state.quantum_pending=true` die Ursache des fehlgeschlagenen Wechsels prüfen und das Profil ausdrücklich erneut aktivieren. Die Automatik bleibt bis dahin gesperrt. Vor `settings/release`, `settings/baseline` oder dem Abschalten des Kill Switch die Vorgabe ausdrücklich auf `false` setzen und übernehmen.
 
 | Fehler | Prüfung |
 | --- | --- |
 | `quantum_unavailable` | Installation und Rechte des Hilfsprogramms |
+| `quantum_repo` | Signierte Paketquelle, unterstützte Plattform, passende Version und Commit |
+| `quantum_install` | Installation des Pakets fehlgeschlagen. Paketstatus prüfen. |
 | `quantum_guard` | Vollständiger verwalteter IPv4-Kill Switch und geladene Regeln |
-| `quantum_conflict` | Zuordnung, Allowed IPs und fremder PSK |
+| `quantum_conflict` | Bei der Installation vorhandene Datei prüfen. Beim Tunnel Zuordnung, Allowed IPs und fremden PSK prüfen. |
 | `quantum_mtu` | Ausdrücklich konfigurierte MTU bei Multihop |
 | `quantum_failed`, `quantum_runtime` | Schlüsselaustausch oder Sitzungszuordnung unbestätigt. Tunnel und Verlauf prüfen. |
 | `quantum_required` | Erst die Quantenresistenz ausschalten und den Entwurf übernehmen. |

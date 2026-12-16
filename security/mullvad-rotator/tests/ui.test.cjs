@@ -98,6 +98,7 @@ async function page(lang = 'en-US', fresh = false, draft = false, variant = 'mul
                 eu:['DE','FR'],europe:['DE','FR','CH'],pairs:status.draft.multihop === false ? 27 : 702
             }};
         if (endpoint.startsWith('status/history')) return {ok:true,history:[],records:[],checks:[]};
+        if (endpoint === 'settings/installhelper') return {ok:true,job:uuid(26)};
         if (endpoint === 'settings/save') return saveError || {ok:true,id:profile.id};
         if (endpoint === 'status/job/' + uuid(17) && saveError) return {ok:true,status:'error',result:saveError};
         if (endpoint.startsWith('status/job/')) return {ok:true,status:'done',progress:100,result};
@@ -601,6 +602,82 @@ function quantumRow(enabled, requested) {
         state:{managed:true,guard_loaded:true,pending:enabled !== requested,audit:{verified:true,probe_safe:true},
             preview:{rev:'v1',ranked:[{entry:'a',exit:'b'}]}}};
 }
+
+test('Install helper requires permission, signed feed and a missing helper',async t => {
+    for (const fixture of [{},{quantum_installable:false},{quantum_installable:'true'},
+        {quantum_installable:true,quantum_available:true}]) {
+        const {get,w,button,requests} = await page('en',true,false,'single',fixture);
+        t.after(() => w.close());
+        assert.ok(!button('Install helper'));
+        if (!fixture.quantum_available) {
+            assert.match(get('quantum_hint').textContent,/signed SsakalisPlugins/);
+            assert.match(get('quantum_hint').textContent,/manually/);
+        }
+        assert.ok(requests.every(r=>r.method==='GET'));
+    }
+});
+
+test('Install helper confirms a fixed request, preserves unsaved fields and never enables the option',async t => {
+    for (const fresh of [false,true]) {
+        const fixture = {quantum_available:false,quantum_installable:true};
+        const {get,w,button,requests} = await page('de',fresh,false,'multi',fixture);
+        t.after(() => w.close());
+        const posts = () => requests.filter(r=>r.method==='POST');
+        const old = button('Hilfsprogramm installieren');
+        assert.ok(old && get('quantum').disabled);
+        get('multihop').click();
+        old.click();
+        await tick();
+        assert.equal(posts().length,0);
+        get('name').value = 'Test 3';
+        get('name').dispatchEvent(new w.Event('input'));
+        const install = button('Hilfsprogramm installieren');
+        let prompt;
+        w.confirm = text => {prompt=text;return false;};
+        install.click();
+        await tick();
+        assert.match(prompt,/mullvad-rotator-pq/);
+        assert.match(prompt,/SsakalisPlugins/);
+        assert.equal(posts().length,0);
+        const ajax = w.$.ajax;
+        w.$.ajax = async req => {
+            if (req.url.endsWith('/status/job/' + uuid(26))) fixture.quantum_available = true;
+            return ajax(req);
+        };
+        w.confirm = () => true;
+        install.click();
+        install.click();
+        await tick();
+        assert.deepEqual(posts(),[{endpoint:'settings/installhelper',method:'POST',body:{confirm:true}}]);
+        assert.equal(requests.at(-1).endpoint,'status/index');
+        assert.ok(!button('Hilfsprogramm installieren'));
+        assert.ok(!get('quantum').disabled && !get('quantum').checked);
+        assert.equal(get('name').value,'Test 3');
+        assert.equal(get('multihop').checked,fresh);
+        assert.match(get('dirty').textContent,/Ungespeicherte/);
+        assert.match(get('msg').textContent,/installiert/);
+    }
+});
+
+test('Install helper reports job failures and verifies availability before declaring success',async t => {
+    for (const [failure,expected] of [['quantum_repo',/SsakalisPlugins/],['quantum_conflict',/existing file/],
+        ['quantum_install',/installation failed/i],['forbidden',/Permission denied/],[null,/could not confirm/i]]) {
+        const {get,w,button,requests} = await page('en',true,false,'single',{quantum_available:false,quantum_installable:true});
+        t.after(() => w.close());
+        const ajax = w.$.ajax;
+        w.$.ajax = async req => {
+            const result = await ajax(req);
+            if (failure === 'forbidden' && req.url.endsWith('/settings/installhelper')) return {ok:false,error:failure};
+            if (failure && req.url.endsWith('/status/job/' + uuid(26))) return {ok:true,status:'error',error:failure};
+            return result;
+        };
+        button('Install helper').click();
+        await tick();
+        assert.match(get('msg').textContent,expected);
+        assert.ok(get('quantum').disabled && !get('quantum').checked);
+        assert.deepEqual(requests.filter(r=>r.method==='POST').map(r=>r.endpoint),['settings/installhelper']);
+    }
+});
 
 test('Quantum activation checks prerequisites and confirms the consequences before switching',async t => {
     for (const failure of ['helper','basic','unloaded',null]) {

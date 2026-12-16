@@ -8,6 +8,14 @@ use OPNsense\Core\Type;
 
 abstract class BridgeController extends ApiControllerBase
 {
+    protected function mayInstallHelper(): bool
+    {
+        $acl = new \OPNsense\Core\ACL();
+        $user = $this->getUserName();
+        return $acl->isPageAccessible($user, '/api/mullvadrotator/settings/installhelper')
+            && $acl->isPageAccessible($user, '/api/core/firmware/install/mullvad-rotator-pq');
+    }
+
     // Only the random one-use reference reaches configd's command line and action log.
     protected function dispatchRequest(string $action, ?array $payload = null): array
     {

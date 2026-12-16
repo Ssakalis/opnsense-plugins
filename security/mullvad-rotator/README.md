@@ -35,6 +35,8 @@ Für eine einzelne IPv4-Adresse kann der Rotator eine vorhandene LAN-Freigabe au
 
 Die [Einrichtung im Labor](docs/GUI.md#quantenresistenz-im-labor) gilt für neue und bestehende Tunnel. **Profile → Quantenresistenz** bleibt standardmäßig aus. Der Schalter erfordert ein separates FreeBSD-Hilfsprogramm. Für die Aktivierung muss der vollständige IPv4-Kill Switch geladen sein. Bei Multihop handelt der Rotator mit jedem Server einen eigenen Sitzungsschlüssel aus.
 
+Unter **Profile → Quantenresistenz → Hilfsprogramm installieren** das Paket aus der signierten Quelle `SsakalisPlugins` bestätigen. Der Entwurf bleibt unverändert. Eine öffentliche Quelle gibt es derzeit noch nicht. Die [Installationsanleitung](docs/GUI.md#hilfsprogramm-installieren) erklärt die Voraussetzungen und die manuelle Installation im Labor.
+
 **Ein Fehler kann die Verbindung sperren.** Den Versuch mit einem eigenen Testtunnel durchführen. Vor der Rückgabe an WireGuard, einem Downgrade oder der Deinstallation die Option ausschalten, den Entwurf übernehmen und die Verbindung prüfen.
 
 ## Weitere Optionen

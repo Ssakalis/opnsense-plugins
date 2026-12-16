@@ -14,6 +14,8 @@ Diese Sammlung enthält unabhängige Plugins für OPNsense. Jedes Plugin hat ein
 
 Für Single-Hop und Multihop gibt es unter **Profile** die experimentelle [Quantenresistenz](security/mullvad-rotator/docs/GUI.md#quantenresistenz-im-labor). Sie bleibt standardmäßig aus und erfordert ein separates FreeBSD-Hilfsprogramm sowie den vollständigen IPv4-Kill Switch. Die Einrichtung zunächst an einem eigenen Testtunnel durchführen.
 
+Mit einer passenden signierten Paketquelle lässt sich das [Hilfsprogramm direkt im Profil installieren](security/mullvad-rotator/docs/GUI.md#hilfsprogramm-installieren). Eine öffentliche Paketquelle ist noch nicht verfügbar. Im Labor ist die manuelle Installation möglich.
+
 ### Seit 0.4.5
 
 Für Entry und Exit lässt sich jetzt [eine gemeinsame Länderauswahl](security/mullvad-rotator/docs/GUI.md#von-europa-auf-weltweite-server-umstellen) treffen. **Speichern und prüfen** startet die Routingprüfung und zeigt die Vorschau. Die neuen Filter gelten erst nach erfolgreicher Übernahme.
@@ -41,7 +43,7 @@ Für reine IPv4-Geräte gibt es jetzt die [IPv6-Richtlinie **Nur IPv4**](securit
 - Die [Profileinrichtung](security/mullvad-rotator/docs/GUI.md) erkennt geeignete Tunnel und übernimmt auf Wunsch deren Modus und Länder in den Entwurf. Neue Entwürfe in der Weboberfläche starten ohne Zeitplan. Bestehende Profile bleiben unverändert.
 - Mehrfachauswahlen lassen sich wieder scrollen. Lange Serverlisten sind durchsuchbar. Erweiterte Serverfilter lassen sich aufklappen.
 
-Die [Paketkanäle](distribution/README.md) und die [Dokumentationsseite](ci/README.md) lassen sich getrennt betreiben. Der Quellstand enthält keine produktiven Signierschlüssel oder aktivierten Veröffentlichungen.
+Die [Paketkanäle](distribution/README.md) und die [Dokumentationsseite](ci/README.md) lassen sich getrennt betreiben. Für GitHub sind [signierte Downloads](ci/README.md#signed-downloads-on-github-releases) und [Paketquellen auf Pages](ci/README.md#signed-package-channels-on-github-pages) vorbereitet. Der Quellstand enthält keine produktiven Signierschlüssel oder aktivierten Veröffentlichungen.
 
 ### Mullvad Rotator ausprobieren
 
@@ -70,6 +72,8 @@ The optional [kill switch](security/mullvad-rotator/docs/Routing.md) blocks dire
 ### Optional features and distribution
 
 Version 0.5.0 adds experimental [quantum resistance](security/mullvad-rotator/README.en.md#experimental-quantum-resistance) for single-hop and multihop. It defaults to off and requires a separate FreeBSD helper and full IPv4 kill switch protection. Use a dedicated test tunnel.
+
+With a matching signed package repository, choose **Install helper** under **Profiles**. No public feed has been published yet. [Manual installation](security/mullvad-rotator/docs/Build.md#optional-freebsd-helper) is also supported for lab use.
 
 The [widget](security/mullvad-rotator/docs/Widget.md) reports observed samples, with separate evidence for client failure tests. [Notifications](security/mullvad-rotator/docs/Notifications.md) are disabled by default. [Mullvad helpers](security/mullvad-rotator/docs/Mullvad.md) work locally. The [signed package repositories](distribution/README.md), [workflow setup](ci/README.md) and [CE compatibility checks](ci/Compatibility.md) are available for private lab use. Build the documentation offline with `python3 site/build.py site-build`. Publication requires operator setup.
 

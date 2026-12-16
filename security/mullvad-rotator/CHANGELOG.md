@@ -5,6 +5,7 @@
 - Add experimental [quantum resistance](README.en.md#experimental-quantum-resistance) for single-hop and multihop. New and upgraded profiles start with it off.
 - Negotiate temporary session keys with each relay. Multihop uses a separate shared secret for each hop.
 - Require a [separate FreeBSD helper](docs/Build.md#optional-freebsd-helper) and the full managed IPv4 kill switch. Show the requested policy and the current session check separately.
+- Offer **Install helper** in the profile when a signed SsakalisPlugins repository is configured and permissions allow it. Installation requires a matching package and explicit confirmation. Unsaved edits are preserved.
 - Block automatic fallback to standard WireGuard. To return to it, explicitly disable quantum resistance and apply the change before releasing the tunnel or uninstalling the plugin.
 
 ## 0.4.5 · development build

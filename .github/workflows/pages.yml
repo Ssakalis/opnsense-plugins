@@ -4,7 +4,7 @@ on:
     inputs:
       publish:
         type: boolean
-        description: Publish the documentation on GitHub Pages
+        description: Publish documentation and all configured signed package channels on GitHub Pages
         required: true
         default: false
 
@@ -27,6 +27,14 @@ jobs:
       - run: |
           python3 -B -m unittest discover -s site -v
           python3 -B site/build.py "$RUNNER_TEMP/pages"
+      - name: Verify and include the selected signed package channels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPNSENSE_PAGES_STABLE: ${{ vars.OPNSENSE_PAGES_STABLE }}
+          OPNSENSE_PAGES_DEVELOPMENT: ${{ vars.OPNSENSE_PAGES_DEVELOPMENT }}
+          OPNSENSE_STABLE_SHA256: ${{ vars.OPNSENSE_STABLE_SHA256 }}
+          OPNSENSE_DEVELOPMENT_SHA256: ${{ vars.OPNSENSE_DEVELOPMENT_SHA256 }}
+        run: python3 -I -B ci/github_feed.py pages
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
         with:
           path: ${{ runner.temp }}/pages

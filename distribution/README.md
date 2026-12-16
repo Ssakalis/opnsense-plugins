@@ -2,11 +2,11 @@
 
 **Status** · Bereit für ein isoliertes Labor. Es gibt keinen voreingestellten Paketserver oder Vertrauensschlüssel. `development` und `stable` sind getrennte Kanäle. Die Signatur, die Veröffentlichung und die Einrichtung am Client erfordern jeweils einen bewussten Schritt. Eine native Abnahme auf FreeBSD steht aus.
 
-The [release tool](release.py) builds **os-mullvad-rotator** from a committed Git snapshot. Its initial allowlist contains that package only. Extend the package policy and tests before adding a second plugin. Target systems use OPNsense CE 26.7, FreeBSD 15 amd64 and native pkg. The commands below run on separate machines. Use reviewed code, dedicated accounts, Python 3.13, OpenSSL and physical absolute paths. All addresses below are examples.
+The [release tool](release.py) builds **os-mullvad-rotator** and the optional **mullvad-rotator-pq** package from the same commit. Installing the plugin alone leaves the post-quantum transport uninstalled. Target systems use OPNsense CE 26.7, FreeBSD 15 amd64 and native pkg. The commands below run on separate machines. Use reviewed code, dedicated accounts, Python 3.13, OpenSSL and physical absolute paths. All addresses below are examples.
 
 | Stage | Authority | Result |
 | --- | --- | --- |
-| Build | Disposable OPNsense VM, root, no signing keys or origin access | One package and an unsigned manifest |
+| Build | Disposable OPNsense VM, root, no signing keys or origin access | Both packages and an unsigned manifest |
 | Sign | Isolated FreeBSD signer, unprivileged user with a channel-specific private key | Native RSA-signed pkg catalogues and a detached SHA-256/RSA release signature |
 | Promote | Separate FreeBSD HTTPS origin, unprivileged owner of its document directory with a pinned public key | Verified immutable snapshot and an atomic change of channel pointer |
 | Enable | Test appliance administrator with an independently authenticated SHA-256 public key fingerprint | One native pkg repository and a local public key |
@@ -40,7 +40,7 @@ Both channels use the same package name. Verify the ordering with `pkg version -
 
 ## 2. Build from a reviewed commit
 
-On a disposable OPNsense 26.7 builder with Git, pkg, PHP 8.5 and Python 3.13, start at the clean root of this collection. The framework must be a Git checkout at the pinned revision. Run the tests and [lab procedure](../security/mullvad-rotator/docs/Lab.md) before considering a candidate for stable publication.
+On a disposable OPNsense 26.7 builder with Git, pkg, PHP 8.5, Python 3.13 and Go 1.27.5, start at the clean root of this collection. The framework must be a Git checkout at the pinned revision. The builder needs access to the Go module proxy and checksum service. The companion build in `security/mullvad-rotator/pq/package.sh` runs with a temporary module cache, the local Go toolchain, pinned module versions and `CGO_ENABLED=0`. It includes notices for the target dependency graph. Signer, origin and client do not need Go. Run the tests and [lab procedure](../security/mullvad-rotator/docs/Lab.md) before considering a candidate for stable publication.
 
 ```sh
 set -eu
@@ -49,7 +49,7 @@ git -C /usr/plugins checkout --detach 79dbe8caaa0445850861a360923566638a10ec7f
 export PLUGINSDIR=/usr/plugins
 git rev-parse HEAD
 python3 -I -B distribution/release.py build --channel development --output /tmp/unsigned
-pkg info -l -F /tmp/unsigned/*.pkg
+for f in /tmp/unsigned/*.pkg; do pkg info -l -F "$f"; done
 sha256 -q /tmp/unsigned/release.json
 ```
 
@@ -70,6 +70,8 @@ python3 -I -B "$tool" verify --channel development --input /tmp/signed --commit 
 ```
 
 The signer validates the build digest, exact filenames and SHA-256 hashes, package ABI, origin, version and OPNsense annotations. It runs `pkg repo` with the private RSA key. The detached signature on the canonical `release.json` binds channel, source, package and all catalogue files. Native pkg clients authenticate catalogue signatures with their pinned key and check the package hash from the catalogue. The separate release signature protects the stage-to-stage transfer. Both signer and origin use fresh local pkg databases to authenticate and query the generated catalogue over `file://`. They install nothing.
+
+Release manifest schema 2 requires both packages. They share the version, ABI, commit and tree. The signer checks the companion's compressed archive, both native manifests and the exact two regular files owned by `root:wheel`. The executable uses mode 0755 and the notices use 0644. The companion carries no installation scripts or dependencies. The existing transport limits remain 16 MiB per archive and 64 MiB total. Install the updated release tool on the signer, origin and clients before enabling the new feed. Verification and upgrades still accept previously signed plugin-only schema 1 snapshots.
 
 ## 4. Promote to a private HTTPS server
 
@@ -101,7 +103,9 @@ pkg rquery -U -r SsakalisPlugins '%n %v %q %o'
 pkg install -n -r SsakalisPlugins os-mullvad-rotator
 ```
 
-Expect exactly one `os-mullvad-rotator`, the chosen version, `FreeBSD:15:amd64` and `opnsense/os-mullvad-rotator`. The helper checks HTTPS, the pin, the native signature, channel version form and package identity before atomically writing `/usr/local/etc/pkg/repos/SsakalisPlugins.conf`. It stores the public key in `/usr/local/etc/pkg/keys/`. It leaves other repositories unchanged. Repeating enable with the same inputs is safe. An existing foreign configuration blocks activation.
+Expect one `os-mullvad-rotator` from `opnsense/os-mullvad-rotator` and one `mullvad-rotator-pq` from `security/mullvad-rotator-pq`, both at the chosen version and `FreeBSD:15:amd64`. Older feeds contain only the plugin. The helper checks HTTPS, the pin, the native signature, channel version form and package identity before atomically writing `/usr/local/etc/pkg/repos/SsakalisPlugins.conf`. It stores the public key in `/usr/local/etc/pkg/keys/`. It leaves other repositories unchanged. Repeating enable with the same inputs is safe. An existing foreign configuration blocks activation.
+
+For post-quantum profiles use the Rotator's optional transport installation. To inspect the transaction in a shell, run `pkg install -n -r SsakalisPlugins mullvad-rotator-pq`. Before enabling the feature verify that both packages came from the same release. A separate raw binary from a CI artifact does not establish that provenance.
 
 In **System → Firmware → Status**, use **Check for updates**. In **System → Firmware → Plugins**, find `os-mullvad-rotator` and install the verified version. Check community or development plugin filters if hidden. The equivalent interactive command is `pkg install -r SsakalisPlugins os-mullvad-rotator`. Confirm the origin with `pkg query '%n %v %R' os-mullvad-rotator`. Follow the [plugin guide](../security/mullvad-rotator/README.en.md) to commission a profile. No profile is activated by repository registration.
 
