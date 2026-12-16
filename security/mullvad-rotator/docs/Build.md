@@ -28,9 +28,11 @@ For CE 26.7 amd64, [download and verify the single .pkg](../../../ci/README.md#m
 
 The experimental **Quantum resistance** option requires a separate executable. With a matching [signed SsakalisPlugins feed](../../../distribution/README.md) already enabled, choose **Profiles → Install helper** and confirm. The installer fetches only `mullvad-rotator-pq` through an isolated native pkg catalog, checks the version, commit, tree, ABI and file list against the installed plugin and adds it without package scripts. This does not save a draft or enable quantum resistance. Both configuration and firmware privileges are required. No package feed is enabled by default.
 
+[Review the helper’s permissions, network traffic and executable digest](Helper.en.md) before installation.
+
 ### Manual alternative
 
-Build the helper on a trusted host with Go 1.26 or later from the same reviewed revision as the plugin. Start in `security/mullvad-rotator`. The first run downloads Go modules.
+Build the helper on a trusted host with Go 1.26 or later from the same reviewed revision as the plugin. To reproduce Stable 0.5.0, use Go 1.27.5 with the [0.5.0 source archive](https://github.com/Ssakalis/opnsense-plugins/releases/tag/opnsense-stable-2c2387f2b66195d7d4386b5de1eff5fd4805a1fe) and compare the executable SHA-256 with the [published digest](Helper.en.md#how-can-i-verify-it). Start in `security/mullvad-rotator`. The first run downloads Go modules.
 
 ```sh
 cd pq
@@ -89,10 +91,14 @@ Local packages are unsigned. Confirm their provenance before installing.
 ```sh
 sha256 ./os-mullvad-rotator-0.5.0.pkg
 pkg info -l -F ./os-mullvad-rotator-0.5.0.pkg
-pkg add ./os-mullvad-rotator-0.5.0.pkg
+pkg add ./os-mullvad-rotator-0.5.0.pkg &&
+    /usr/local/opnsense/scripts/firmware/register.php install os-mullvad-rotator
 pkg info -l os-mullvad-rotator
 configctl configd actions | grep mullvadrotator
 ```
+
+The `register.php` command registers the installed plugin with OPNsense.
+Confirm that **System → Firmware → Plugins** lists it without a misconfiguration warning.
 
 1. On a clean configuration, check **VPN → Mullvad Rotator** and the three
    privileges under **System → Access**. Verify there are no active
@@ -108,7 +114,8 @@ configctl configd actions | grep mullvadrotator
    `configctl mullvadrotator recover` before the core starts cron.
 4. To test an upgrade, start from a separate 0.1.0, 0.2.0, 0.3.0, 0.4.0, 0.4.1, 0.4.2, 0.4.3, 0.4.4 or 0.4.5 snapshot. Pause all
    profiles, confirm there is no pending recovery and install the reviewed
-   package with `pkg add -f ./os-mullvad-rotator-0.5.0.pkg`. Verify that
+   package with `pkg add -f ./os-mullvad-rotator-0.5.0.pkg`. After a successful
+   upgrade, repeat the registration command above. Verify that
    legacy drafts and active policies without the `multihop` field still use
    multihop. A blank GUI draft should default to single-hop on UDP 51820
    with scheduling off and **Block external IPv6** selected. Check that
@@ -135,7 +142,8 @@ configctl configd actions | grep mullvadrotator
    the next filter reload cannot regenerate the WAN blocks or probe rules.
    Both native LAN rules remain. Review them against the backup. Pause all profiles,
    finish recovery and restore any desired WireGuard baseline explicitly.
-   Run `pkg delete os-mullvad-rotator`.
+   Run `pkg delete os-mullvad-rotator`. After successful removal, run
+   `/usr/local/opnsense/scripts/firmware/register.php remove os-mullvad-rotator`.
    Confirm the cron file, startup and firewall hooks, configd actions, UI and volatile
    job directory have disappeared. Existing WireGuard settings remain as
    last applied.

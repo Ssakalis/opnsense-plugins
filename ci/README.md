@@ -46,7 +46,8 @@ pkg info -l -F /tmp/os-mullvad-rotator-0.5.0.pkg
 Proceed only for CE `26.7`, `amd64`, the exact digest in the successful run summary and a trusted source. A checksum cannot authenticate an unsigned package. Use a clean test installation. For upgrades follow the [lifecycle procedure](../security/mullvad-rotator/docs/Build.md).
 
 ```sh
-pkg add /tmp/os-mullvad-rotator-0.5.0.pkg
+pkg add /tmp/os-mullvad-rotator-0.5.0.pkg &&
+    /usr/local/opnsense/scripts/firmware/register.php install os-mullvad-rotator
 pkg info os-mullvad-rotator
 ```
 

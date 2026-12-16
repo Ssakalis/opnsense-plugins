@@ -19,6 +19,8 @@ PAGES = [
     ('README.md', 'collection', 'de', 'OPNsense Community Plugins'),
     (PLUGIN + 'README.md', 'mullvad', 'de', 'Mullvad Rotator · DE'),
     (PLUGIN + 'README.en.md', 'mullvad-en', 'en', 'Mullvad Rotator · EN'),
+    (DOCS + 'Helper.md', 'helper', 'de', 'Hilfsprogramm · DE'),
+    (DOCS + 'Helper.en.md', 'helper-en', 'en', 'Helper · EN'),
     (DOCS + 'Schnellstart.md', 'quickstart', 'de', 'Schnellstart'),
     (DOCS + 'GUI.md', 'setup', 'de', 'Einrichtung'),
     (DOCS + 'Gateway.md', 'gateway', 'de', 'IPv4-Gateway'),
@@ -104,6 +106,7 @@ def landing(lang, version):
     info = tr('Die Auswahl im Plugin routet keine Geräte. Richte Schutzregeln in OPNsense ein und prüfe sie mit echten Clients im isolierten Labor.',
               'Choosing a profile leaves client routing unchanged. Configure protection in OPNsense and test it with real clients in an isolated lab.')
     stable = tr('mullvad.html#installation-aus-dem-stable-kanal', 'distribution.html#stable-channel-installation')
+    helper = tr('helper.html', 'helper-en.html')
     release = tr('Prüfe den Fingerabdruck des öffentlichen Schlüssels über einen unabhängigen Kontakt, bevor du die '
                  'Paketquelle SsakalisPlugins auf deiner Firewall aktivierst. Die experimentelle Quantenresistenz bleibt standardmäßig aus.',
                  'Verify the public key fingerprint independently before enabling the SsakalisPlugins repository on your firewall. '
@@ -128,6 +131,9 @@ def landing(lang, version):
       <a href="options.html">{tr('DNS-Filter und Import', 'DNS filters and import')}</a>
       <a href="selection.html">{tr('Serverpräferenzen', 'Server preferences')}</a>
     </div>
+    <p>{tr('Das optionale Hilfsprogramm handelt zusätzliche Schlüssel mit Mullvad aus.',
+           'The optional helper negotiates additional keys with Mullvad.')}
+      <a href="{helper}">{tr('Zugriffsrechte und Quellcode', 'Permissions and source code')} →</a></p>
     <section class="feeds">
       <h2>{tr('Paketquellen', 'Package feeds')}</h2>
       <p>{release}</p>

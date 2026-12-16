@@ -18,7 +18,7 @@ Vor der ersten Installation den Fingerabdruck des öffentlichen Schlüssels übe
 
 Für Single-Hop und Multihop gibt es unter **Profile** die experimentelle [Quantenresistenz](security/mullvad-rotator/docs/GUI.md#quantenresistenz-im-labor). Sie bleibt standardmäßig aus und erfordert ein separates FreeBSD-Hilfsprogramm sowie den vollständigen IPv4-Kill Switch. Die Einrichtung zunächst an einem eigenen Testtunnel durchführen.
 
-Mit einer passenden signierten Paketquelle lässt sich das [Hilfsprogramm direkt im Profil installieren](security/mullvad-rotator/docs/GUI.md#hilfsprogramm-installieren). Quantenresistenz nur im isolierten Labor testen.
+Mit einer passenden signierten Paketquelle lässt sich das [Hilfsprogramm direkt im Profil installieren](security/mullvad-rotator/docs/GUI.md#hilfsprogramm-installieren). Quantenresistenz nur im isolierten Labor testen. [Was macht das Hilfsprogramm?](security/mullvad-rotator/docs/Helper.md) · [Quellcode 0.5.0](https://github.com/Ssakalis/opnsense-plugins/tree/2c2387f2b66195d7d4386b5de1eff5fd4805a1fe/security/mullvad-rotator/pq)
 
 ### Seit 0.4.5
 
@@ -81,7 +81,7 @@ The optional [kill switch](security/mullvad-rotator/docs/Routing.md) blocks dire
 
 Version 0.5.0 adds experimental [quantum resistance](security/mullvad-rotator/README.en.md#experimental-quantum-resistance) for single-hop and multihop. It defaults to off and requires a separate FreeBSD helper and full IPv4 kill switch protection. Use a dedicated test tunnel.
 
-With a matching signed package repository, choose **Install helper** under **Profiles** only for an isolated lab test. [Manual installation](security/mullvad-rotator/docs/Build.md#optional-freebsd-helper) is also supported in the lab.
+With a matching signed package repository, choose **Install helper** under **Profiles** only for an isolated lab test. [Helper permissions and connections](security/mullvad-rotator/docs/Helper.en.md) · [Source code for 0.5.0](https://github.com/Ssakalis/opnsense-plugins/tree/2c2387f2b66195d7d4386b5de1eff5fd4805a1fe/security/mullvad-rotator/pq). [Manual installation](security/mullvad-rotator/docs/Build.md#optional-freebsd-helper) is also supported in the lab.
 
 The [widget](security/mullvad-rotator/docs/Widget.md) reports observed samples, with separate evidence for client failure tests. [Notifications](security/mullvad-rotator/docs/Notifications.md) are disabled by default. [Mullvad helpers](security/mullvad-rotator/docs/Mullvad.md) work locally. Maintainers can review the [signed package workflow](ci/README.md#signed-downloads-on-github-releases) and [CE compatibility checks](ci/Compatibility.md). Build the documentation offline with `python3 site/build.py site-build`.
 

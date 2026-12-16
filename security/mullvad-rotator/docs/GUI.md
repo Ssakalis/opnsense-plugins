@@ -178,6 +178,8 @@ Bis zur erfolgreichen Übernahme laufen geplante Wechsel mit den bisherigen Filt
 
 ### Hilfsprogramm installieren
 
+Nur für die experimentelle Quantenresistenz erforderlich. Der Helfer benötigt für den Schlüsselaustausch root-Rechte. [Zugriffe, Netzwerkverbindungen und Quellcode prüfen](Helper.md)
+
 Unter **VPN → Mullvad Rotator → Profile → Quantenresistenz** auf **Hilfsprogramm installieren** klicken und die Paketinstallation bestätigen. Der Rotator prüft anschließend, ob das Hilfsprogramm verfügbar ist. Ungespeicherte Eingaben bleiben erhalten. Die Installation speichert keinen Entwurf und löst keinen Tunnelwechsel aus.
 
 **Die Schaltfläche fehlt?** Ist das Hilfsprogramm bereits verfügbar, wird die Installation nicht erneut angeboten. Andernfalls die folgenden Punkte prüfen.

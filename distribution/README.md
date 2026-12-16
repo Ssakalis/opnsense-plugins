@@ -17,12 +17,20 @@ python3 -I -B /root/release.py enable --channel stable \
   --url https://ssakalis.github.io/opnsense-plugins \
   --public-key /root/public.pem --fingerprint "$PIN"
 pkg update -f -r SsakalisPlugins
-pkg install -n -r SsakalisPlugins os-mullvad-rotator
+pkg install --dry-run --yes -r SsakalisPlugins os-mullvad-rotator
 ```
+
+The last command previews the transaction. Keep `--dry-run` with `--yes` to avoid installing packages during this check.
 
 4. Check the verified version and proposed changes. Stop on any error or mismatch. Under **System → Firmware → Status**, check for updates. Under **Plugins**, install `os-mullvad-rotator` only. Reload the page, open **VPN → Mullvad Rotator** and follow the [profile guide](../security/mullvad-rotator/README.en.md#safe-lab-setup).
 
-The separately packaged `mullvad-rotator-pq` is for experimental lab tests only. Quantum resistance defaults to off. See [updates](#5-register-install-and-update-in-opnsense) and [removing a feed](#6-switch-rotate-recover-and-remove).
+**Misconfigured after a shell installation?** The firmware UI registers installed plugins automatically. Direct `pkg` commands skip that step. If `pkg query '%n %v %R' os-mullvad-rotator` shows the expected version from `SsakalisPlugins`, run the following command as root and reload **System → Firmware → Plugins**. This registers the installed plugin without reinstalling it or switching the tunnel.
+
+```sh
+/usr/local/opnsense/scripts/firmware/register.php install os-mullvad-rotator
+```
+
+The separately packaged `mullvad-rotator-pq` is for experimental lab tests only. It negotiates additional WireGuard session keys with Mullvad. [Review permissions, network connections and source code](../security/mullvad-rotator/docs/Helper.en.md). Quantum resistance defaults to off. See [updates](#5-register-install-and-update-in-opnsense) and [removing a feed](#6-switch-rotate-recover-and-remove).
 
 ## Optional self-hosted command line workflow
 
@@ -124,14 +132,22 @@ python3 -I -B /root/release.py enable --channel development \
   --public-key /root/development.pem --fingerprint "$PIN"
 pkg update -f -r SsakalisPlugins
 pkg rquery -U -r SsakalisPlugins '%n %v %q %o'
-pkg install -n -r SsakalisPlugins os-mullvad-rotator
+pkg install --dry-run --yes -r SsakalisPlugins os-mullvad-rotator
 ```
 
 Expect one `os-mullvad-rotator` from `opnsense/os-mullvad-rotator` and one `mullvad-rotator-pq` from `security/mullvad-rotator-pq`, both at the chosen version and `FreeBSD:15:amd64`. Older feeds contain only the plugin. The helper checks HTTPS, the pin, the native signature, channel version form and package identity before atomically writing `/usr/local/etc/pkg/repos/SsakalisPlugins.conf`. It stores the public key in `/usr/local/etc/pkg/keys/`. It leaves other repositories unchanged. Repeating enable with the same inputs is safe. An existing foreign configuration blocks activation.
 
 For post-quantum profiles use the Rotator's optional transport installation. To inspect the transaction in a shell, run `pkg install -n -r SsakalisPlugins mullvad-rotator-pq`. Before enabling the feature verify that both packages came from the same release. A separate raw binary from a CI artifact does not establish that provenance.
 
-In **System → Firmware → Status**, use **Check for updates**. In **System → Firmware → Plugins**, find `os-mullvad-rotator` and install the verified version. Check community or development plugin filters if hidden. The equivalent interactive command is `pkg install -r SsakalisPlugins os-mullvad-rotator`. Confirm the origin with `pkg query '%n %v %R' os-mullvad-rotator`. Follow the [plugin guide](../security/mullvad-rotator/README.en.md) to commission a profile. No profile is activated by repository registration.
+In **System → Firmware → Status**, use **Check for updates**. In **System → Firmware → Plugins**, find `os-mullvad-rotator` and install the verified version. Check community or development plugin filters if hidden. For a shell installation, review the proposal and register the plugin after a successful install.
+
+```sh
+pkg install -r SsakalisPlugins os-mullvad-rotator &&
+    /usr/local/opnsense/scripts/firmware/register.php install os-mullvad-rotator
+pkg query '%n %v %R' os-mullvad-rotator
+```
+
+Confirm the version and repository, then reload the plugin list. Follow the [plugin guide](../security/mullvad-rotator/README.en.md) to commission a profile. No profile is activated by repository registration.
 
 For upgrades, pause automation, finish jobs and resolve any journal first. Run **Check for updates**, inspect the transaction, then apply the firmware update in a maintenance window. For a CLI preview run `pkg upgrade -n -r SsakalisPlugins os-mullvad-rotator`. Check the installed version, firmware job log, model migration, active peer, control tunnel, routing and client tests afterwards.
 
@@ -144,7 +160,7 @@ For upgrades, pause automation, finish jobs and resolve any journal first. Run *
 - **Suspected key compromise** requires disabling the feed on clients immediately, suspending publishing, isolating the origin and investigating installed packages from trusted media. Treat a compromised signer as a security incident. Replace trust through an independent path. Offline backups and independent inventory are essential.
 - **Failed release** should be replaced by a corrected, higher version from a reviewed source. If a rollback is required, restore an independently verified appliance snapshot. A successful repository switch does not undo package hooks, migrations or changes already applied by clients. Signed catalogues alone do not rule out replay by an attacker controlling the origin.
 - **Disable** with `python3 -I -B /root/release.py disable`. This removes the managed configuration and public key. Installed packages stay in place. Remove a previously configured global automatic firmware job separately only if it is no longer desired. Disable this feed before an OPNsense ABI change and recheck compatibility before enabling again.
-- **Uninstall the plugin** only after pausing profiles and returning management to OPNsense, following [operations and recovery](../security/mullvad-rotator/docs/Operations.md). Use **System → Firmware → Plugins** or review `pkg delete -n os-mullvad-rotator` before interactive removal. Verify that unrelated interfaces and package sources remain intact.
+- **Uninstall the plugin** only after pausing profiles and returning management to OPNsense, following [operations and recovery](../security/mullvad-rotator/docs/Operations.md). Use **System → Firmware → Plugins** or review `pkg delete -n os-mullvad-rotator` before interactive removal. After a successful shell removal, run `/usr/local/opnsense/scripts/firmware/register.php remove os-mullvad-rotator` to update the firmware list. Verify that unrelated interfaces and package sources remain intact.
 
 ## Test the trust chain
 

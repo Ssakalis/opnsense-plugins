@@ -1,6 +1,7 @@
 """Offline publication, trust boundaries and navigation checks."""
 import hashlib
 import json
+import re
 import tempfile
 import unittest
 from html.parser import HTMLParser
@@ -72,6 +73,12 @@ class Documentation(unittest.TestCase):
             anchor = 'mullvad.html#installation-aus-dem-stable-kanal' if lang == 'de' else 'distribution.html#stable-channel-installation'
             self.assertIn(anchor, pages[file].links)
             self.assertIn('SsakalisPlugins', data)
+            helper = 'helper.html' if lang == 'de' else 'helper-en.html'
+            self.assertIn(f'href="{helper}"', data.split('<main id="main">', 1)[1])
+            self.assertTrue(any(re.fullmatch(
+                r'https://github[.]com/Ssakalis/opnsense-plugins/tree/[0-9a-f]{40}/security/mullvad-rotator/pq',
+                url) for url in pages[helper].links), helper)
+            self.assertIn('pkg check -s mullvad-rotator-pq', (self.output / helper).read_text(encoding='utf-8'))
         script = (self.output / 'index.js').read_text(encoding='utf-8')
         self.assertNotIn('<', script)
         records = json.loads(script.removeprefix('window.docsIndex=').removesuffix(';\n'))

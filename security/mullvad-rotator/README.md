@@ -33,6 +33,8 @@ Für eine einzelne IPv4-Adresse kann der Rotator eine vorhandene LAN-Freigabe au
 
 ## Optionale Quantenresistenz
 
+Für die normale Rotation brauchst du das Hilfsprogramm nicht. [Welche Daten verarbeitet es und wozu braucht es root?](docs/Helper.md) · [Quellcode 0.5.0](https://github.com/Ssakalis/opnsense-plugins/tree/2c2387f2b66195d7d4386b5de1eff5fd4805a1fe/security/mullvad-rotator/pq)
+
 Die [Einrichtung im Labor](docs/GUI.md#quantenresistenz-im-labor) gilt für neue und bestehende Tunnel. **Profile → Quantenresistenz** bleibt standardmäßig aus. Der Schalter erfordert ein separates FreeBSD-Hilfsprogramm. Für die Aktivierung muss der vollständige IPv4-Kill Switch geladen sein. Bei Multihop handelt der Rotator mit jedem Server einen eigenen Sitzungsschlüssel aus.
 
 Die Option ist experimentell und nur für isolierte Labortests vorgesehen. Unter **Profile → Quantenresistenz → Hilfsprogramm installieren** das Paket aus der signierten Quelle `SsakalisPlugins` bestätigen. Der Entwurf bleibt unverändert. Die [Installationsanleitung](docs/GUI.md#hilfsprogramm-installieren) erklärt die Voraussetzungen und die manuelle Installation im Labor.
@@ -65,10 +67,18 @@ python3 -I -B /root/release.py enable --channel stable \
   --url https://ssakalis.github.io/opnsense-plugins \
   --public-key /root/public.pem --fingerprint "$PIN"
 pkg update -f -r SsakalisPlugins
-pkg install -n -r SsakalisPlugins os-mullvad-rotator
+pkg install --dry-run --yes -r SsakalisPlugins os-mullvad-rotator
 ```
 
+Die letzte Zeile zeigt mit `--dry-run` nur die Vorschau. `--yes` bestätigt diese Vorschau ohne Rückfrage.
+
 5. **Installieren.** Nur wenn Signaturprüfung und Vorschau erfolgreich sind und die gewünschte Version angezeigt wird, unter **System → Firmware → Status** nach Updates suchen. Unter **Plugins** nur `os-mullvad-rotator` installieren. Die Weboberfläche neu laden und [ein Gerät einrichten](docs/Schnellstart.md). Das separate Hilfsprogramm für Quantenresistenz bleibt uninstalliert.
+
+**„Falsch konfiguriert“ nach der Shell-Installation?** Die Weboberfläche registriert Plugins automatisch. Wer `pkg` direkt verwendet, muss diesen Schritt selbst ausführen. Wenn `pkg query '%n %v %R' os-mullvad-rotator` die erwartete Version aus `SsakalisPlugins` zeigt, als root die Registrierung nachholen und **System → Firmware → Plugins** neu laden. Eine Neuinstallation oder ein Tunnelwechsel ist dafür nicht nötig.
+
+```sh
+/usr/local/opnsense/scripts/firmware/register.php install os-mullvad-rotator
+```
 
 Fehlt das Release oder ist die Paketquelle noch nicht erreichbar, die Installation unterbrechen. Bei einer abweichenden Version oder Signatur die Ursache klären. Die [Anleitung zur Paketquelle](../../distribution/README.md) beschreibt Updates und das Entfernen der Quelle.
 
@@ -89,7 +99,8 @@ sha256 -q /tmp/os-mullvad-rotator-0.5.0.pkg
 Nur fortfahren, wenn OPNsense CE `26.7` und `amd64` angezeigt werden, die Herkunft vertrauenswürdig ist und die Prüfsumme exakt mit **SHA-256** im gewählten Lauf übereinstimmt. Jeder neue Build kann eine andere Prüfsumme haben.
 
 ```sh
-pkg add /tmp/os-mullvad-rotator-0.5.0.pkg
+pkg add /tmp/os-mullvad-rotator-0.5.0.pkg &&
+    /usr/local/opnsense/scripts/firmware/register.php install os-mullvad-rotator
 pkg info os-mullvad-rotator
 ```
 
