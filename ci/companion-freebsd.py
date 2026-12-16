@@ -1,4 +1,5 @@
 """Disposable GitHub FreeBSD guest only. Sign a local test feed, install only its helper."""
+import base64
 import os
 from pathlib import Path
 import platform
@@ -11,7 +12,9 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'distribution'))
 sys.path.insert(0, str(ROOT / 'security/mullvad-rotator/src/opnsense/scripts/MullvadRotator'))
+sys.path.insert(0, str(ROOT / 'ci'))
 import companion
+import hosted_sign
 import release
 
 
@@ -21,21 +24,25 @@ def main():
             or subprocess.check_output(['/sbin/sysctl', '-n', 'kern.vm_guest']).strip() == b'none'):
         sys.exit('Requires a disposable FreeBSD CI guest without OPNsense')
     os.umask(0o077)
+    channel = Path('source.channel').read_text().strip()
     version = Path('source.version').read_text().strip()
     commit, tree = (Path('source.' + suffix).read_text().strip() for suffix in ('commit', 'tree'))
-    target = release.identity('stable', version, commit, tree, companion=True)
+    target = release.identity(channel, version, commit, tree, companion=True)
+    out = Path('out')
     with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
         base = Path(tmp)
-        stage = base / 'feed'
-        stage.mkdir()
+        source = base / 'unsigned'
+        source.mkdir()
         for name in release.packages(target):
-            shutil.copyfile(Path('out') / release.filename(target, name), stage / release.filename(target, name))
-        release.check_package(stage, target)
+            shutil.copyfile(out / release.filename(target, name), source / release.filename(target, name))
+        manifest = release.encode(dict(target, files=release.inventory(source)))
+        (source / release.META).write_bytes(manifest)
         key, public = base / 'private.pem', base / 'public.pem'
         subprocess.run(['openssl', 'genrsa', '-out', key, '3072'], check=True)
         subprocess.run(['openssl', 'rsa', '-in', key, '-pubout', '-out', public], check=True)
-        subprocess.run([release.PKG, 'repo', stage, key], check=True)
-        release.check_catalog(stage.as_uri(), public, 'stable', target)
+        hosted_sign.sign(base, channel, commit, release.sha(manifest), release.sha(public.read_bytes()),
+                         base64.b64encode(key.read_bytes()))
+        stage = base / 'signed'
         feed = release.repository(stage.as_uri(), public), public, public.read_bytes()
         plugin = stage / release.filename(target)
         native = companion.pkg
@@ -52,6 +59,14 @@ def main():
         release.require(release.sha(helper.read_bytes()) == Path('SHA256').read_text().strip(),
                         'Installed helper digest mismatch')
         print('Verified signed local feed and native companion installation')
+
+    # Export only the pair tested above. The disposable key and catalogue stayed in /tmp.
+    (out / 'SHA256').unlink()
+    os.umask(0o022)
+    (out / release.META).write_bytes(manifest)
+    digest = release.sha(manifest)
+    release.validate(out, channel, commit, digest=digest)
+    Path('manifest.sha256').write_text(digest + '\n')
 
 
 if __name__ == '__main__':

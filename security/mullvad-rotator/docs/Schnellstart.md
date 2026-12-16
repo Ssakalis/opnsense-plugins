@@ -2,7 +2,7 @@
 
 Nur **Gerät A** mit fester IPv4-Adresse nutzt Mullvad. Zwei europäische Server wechseln täglich. **Gerät C** dient als Kontrolle und behält seinen bisherigen Internetweg.
 
-Nach der [Installation](../README.md#manuelle-erstinstallation) **VPN → Mullvad Rotator** über HTTPS öffnen. Im isolierten Testnetz mit [passenden Rechten](GUI.md), verschlüsseltem Backup und unabhängigem Verwaltungszugang arbeiten. A bis zur Prüfung der Regeln vom Netz trennen.
+Nach der [Installation](../README.md#installation-aus-dem-stable-kanal) **VPN → Mullvad Rotator** über HTTPS öffnen. Im isolierten Testnetz mit [passenden Rechten](GUI.md), verschlüsseltem Backup und unabhängigem Verwaltungszugang arbeiten. A bis zur Prüfung der Regeln vom Netz trennen.
 
 ## 1. Tunnel wählen oder importieren
 

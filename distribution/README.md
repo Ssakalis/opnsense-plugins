@@ -1,8 +1,32 @@
 # Signed OPNsense package feeds
 
-**Status** · Bereit für ein isoliertes Labor. Es gibt keinen voreingestellten Paketserver oder Vertrauensschlüssel. `development` und `stable` sind getrennte Kanäle. Die Signatur, die Veröffentlichung und die Einrichtung am Client erfordern jeweils einen bewussten Schritt. Eine native Abnahme auf FreeBSD steht aus.
+[Deutsche Installationsanleitung](../security/mullvad-rotator/README.md#installation-aus-dem-stable-kanal) · [Publishing via GitHub Actions](../ci/README.md#signed-downloads-on-github-releases)
 
-The [release tool](release.py) builds **os-mullvad-rotator** and the optional **mullvad-rotator-pq** package from the same commit. Installing the plugin alone leaves the post-quantum transport uninstalled. Target systems use OPNsense CE 26.7, FreeBSD 15 amd64 and native pkg. The commands below run on separate machines. Use reviewed code, dedicated accounts, Python 3.13, OpenSSL and physical absolute paths. All addresses below are examples.
+## Stable channel installation
+
+The community repository `SsakalisPlugins` targets **OPNsense CE 26.7 amd64**. Start in an isolated lab with independent console access and an encrypted backup. Installation, live WireGuard changes and client failover for version 0.5.0 still need acceptance testing on OPNsense.
+
+1. In [Ssakalis/opnsense-plugins Releases](https://github.com/Ssakalis/opnsense-plugins/releases), locate the stable release tagged `opnsense-stable-<40-character-commit>` containing `os-mullvad-rotator-0.5.0.pkg`. Download `public.pem` and the tagged source archive. Review `distribution/release.py` from that exact revision. Transfer the reviewed script and the public key to the appliance as `/root/release.py` and `/root/public.pem`.
+2. Obtain the SHA-256 fingerprint of the exact public PEM through an independent trusted contact with the maintainer. Never use a private signing key on a client. Stop if the release, trusted fingerprint or signed feed is unavailable.
+3. In a root `sh` shell replace the placeholder below with the independently confirmed 64 lowercase hexadecimal characters. The tool appends the channel path to the project URL. The complete stable feed URL is `https://ssakalis.github.io/opnsense-plugins/26.7/amd64/stable/`.
+
+```sh
+set -eu
+PIN='REPLACE_WITH_CONFIRMED_SHA256'
+python3 -I -B /root/release.py enable --channel stable \
+  --url https://ssakalis.github.io/opnsense-plugins \
+  --public-key /root/public.pem --fingerprint "$PIN"
+pkg update -f -r SsakalisPlugins
+pkg install -n -r SsakalisPlugins os-mullvad-rotator
+```
+
+4. Check the verified version and proposed changes. Stop on any error or mismatch. Under **System → Firmware → Status**, check for updates. Under **Plugins**, install `os-mullvad-rotator` only. Reload the page, open **VPN → Mullvad Rotator** and follow the [profile guide](../security/mullvad-rotator/README.en.md#safe-lab-setup).
+
+The separately packaged `mullvad-rotator-pq` is for experimental lab tests only. Quantum resistance defaults to off. See [updates](#5-register-install-and-update-in-opnsense) and [removing a feed](#6-switch-rotate-recover-and-remove).
+
+## Optional self-hosted command line workflow
+
+The following four stages describe an independent alternative for operators who run their own infrastructure. The [GitHub Actions workflow](../ci/README.md#signed-downloads-on-github-releases) uses temporary FreeBSD guests and GitHub hosting. For self-hosting use the [release tool](release.py), reviewed code, dedicated accounts, Python 3.13, OpenSSL and physical absolute paths. The example hostnames below are placeholders.
 
 | Stage | Authority | Result |
 | --- | --- | --- |
@@ -11,11 +35,11 @@ The [release tool](release.py) builds **os-mullvad-rotator** and the optional **
 | Promote | Separate FreeBSD HTTPS origin, unprivileged owner of its document directory with a pinned public key | Verified immutable snapshot and an atomic change of channel pointer |
 | Enable | Test appliance administrator with an independently authenticated SHA-256 public key fingerprint | One native pkg repository and a local public key |
 
-[Automation and host setup](../ci/README.md) connects these stages to GitHub Actions. The manual procedure below also works without GitHub. Building, signing and testing locally leave public feeds unchanged. **Only the promote command moves a live channel.** No release key, usable package URL or credentials are bundled here.
+In this self-hosted workflow only the `promote` command updates the private origin. Building, signing and testing locally leave public feeds unchanged.
 
 ## 1. Prepare trust and channels
 
-Use independent signing accounts and keys for each channel. Keep the private key in a dedicated, access-controlled signing host or an offline VM. Do not copy the private key into Git, CI artifacts, Actions secrets, a builder or a web directory. The native pkg signer needs a noninteractive key. Use encrypted storage, network isolation, owner-only permissions and an offline encrypted backup. Keep a trusted operator copy of the public PEM and distribute its SHA-256 independently of the feed.
+Use independent signing accounts and keys for each channel. For self-hosting keep the private key on a dedicated, access-controlled signing host or offline VM. Never reuse that key for [hosted signing](../ci/README.md#provision-each-channel-in-isolation). Keep private keys out of Git, CI artifacts, builders and web directories. The native pkg signer needs a noninteractive key. Use encrypted storage, network isolation, owner-only permissions and an offline encrypted backup. Keep a trusted operator copy of the public PEM and distribute its SHA-256 independently of the feed.
 
 Run once in a **new empty directory** owned by the signing user. Generate keys only when establishing a real private lab or publication process.
 
@@ -33,10 +57,10 @@ The fingerprint is the lowercase 64-digit SHA-256 of the exact public PEM file i
 
 | Channel | Package version example | Intended use |
 | --- | --- | --- |
-| development | `0.3.0.a1780000000` | Lab builds. The suffix uses the source commit's Unix timestamp. |
-| stable | `0.3.0` | Reviewed, separately built and signed release from an approved commit after appliance acceptance. |
+| development | `0.5.0.a1780000000` | Lab builds. The suffix uses the source commit's Unix timestamp. |
+| stable | `0.5.0` | Reviewed, separately built and signed release from an approved commit. Test on the target appliance before relying on automation. |
 
-Both channels use the same package name. Verify the ordering with `pkg version -t 0.3.0.a1780000000 0.3.0`. Expect `<`. A development build of the next release needs a higher base version than the last stable package. Bump the plugin version for every stable release. A channel never accepts an older or changed equal-version snapshot. Repeat promotion of the identical signed snapshot is idempotent.
+Both channels use the same package name. Verify the ordering with `pkg version -t 0.5.0.a1780000000 0.5.0`. Expect `<`. A development build of the next release needs a higher base version than the last stable package. Bump the plugin version for every stable release. The self-hosted origin rejects older or changed equal-version snapshots. Repeat promotion of the identical signed snapshot is idempotent.
 
 ## 2. Build from a reviewed commit
 

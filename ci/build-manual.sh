@@ -31,11 +31,19 @@ tar --no-same-owner -xf plugin.tar -C "$plugin"
 test -z "$(find "$plugin/src" ! -type d ! -type f -print)"
 chown -R root:wheel "$plugin"
 chmod -R u+rwX,go+rX,go-w "$plugin"
-version=$(awk '$1 == "PLUGIN_VERSION=" {print $2}' "$plugin/Makefile")
-printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
+base=$(awk '$1 == "PLUGIN_VERSION=" {print $2}' "$plugin/Makefile")
+printf '%s\n' "$base" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
+# No argument for the standalone manual package. Only development may add a timestamp.
+version=${1-"$base"}
+case "$version" in
+    *[!0-9.a]*) exit 1 ;;
+    "$base") ;;
+    "$base".a*) printf '%s\n' "${version#"$base".a}" | grep -Eq '^[1-9][0-9]{8,9}$' ;;
+    *) exit 1 ;;
+esac
 /usr/bin/make -C "$plugin" PLUGIN_ABI=26.7 PLUGIN_ARCH=amd64 \
     PLUGIN_PHP=85 PLUGIN_PYTHON=313 PLUGIN_DEVEL= GITVERSION=true \
-    PLUGIN_HASH="$commit" PLUGIN_TREE="$tree" package
+    PLUGIN_VERSION="$version" PLUGIN_HASH="$commit" PLUGIN_TREE="$tree" package
 
 # Fail closed even if the framework silently skipped pkg create.
 set -- "$plugin"/work/pkg/*.pkg

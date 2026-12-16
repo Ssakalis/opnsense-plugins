@@ -20,6 +20,7 @@ class Publishing(unittest.TestCase):
         self.site.mkdir()
         (self.site / "index.html").write_text("docs")
         self.commit = "a" * 40
+        self.metadata = {}
         self.stable = self.fixture("stable", "1.2.3")
         self.dev = self.fixture("development", "1.2.4.a1800000000")
         env = patch.dict(os.environ, GITHUB_ACTOR="owner", GITHUB_TRIGGERING_ACTOR="other",
@@ -28,6 +29,10 @@ class Publishing(unittest.TestCase):
                          OPNSENSE_STABLE_SHA256=r.sha(b"stable"), OPNSENSE_DEVELOPMENT_SHA256=r.sha(b"development"))
         env.start()
         self.addCleanup(env.stop)
+        source = patch.object(feed.unsigned, "source", side_effect=lambda channel, sha: self.metadata[channel])
+        source.start()
+        self.addCleanup(source.stop)
+        os.environ["DIGEST"] = self.digest("development")
         api = patch.object(feed, "gh", side_effect=self.github)
         self.gh = api.start()
         self.addCleanup(api.stop)
@@ -36,10 +41,16 @@ class Publishing(unittest.TestCase):
         openssl.start()
         self.addCleanup(openssl.stop)
 
+    def digest(self, channel):
+        meta = self.metadata[channel]
+        files = {r.filename(meta, name): r.sha(channel.encode()) for name in r.packages(meta)}
+        return r.sha(r.encode(dict(meta, files=files)))
+
     def fixture(self, channel, version):
         directory = self.root / channel
         directory.mkdir()
         meta = r.identity(channel, version, self.commit, "b" * 40, companion=True)
+        self.metadata[channel] = meta
         for name in (*[r.filename(meta, p) for p in r.packages(meta)], "meta.conf", "data.pkg", r.PUB):
             (directory / name).write_bytes(channel.encode())
         (directory / r.META).write_bytes(r.encode(dict(meta, files=r.inventory(directory))))
@@ -62,6 +73,8 @@ class Publishing(unittest.TestCase):
         path = args[1].removeprefix("repos/fixture/plugins/")
         if path.startswith("collaborators/"):
             return b'{"permission":"admin"}'
+        if path == "git/ref/heads/main":
+            return json.dumps({"object": {"sha": self.commit}})
         if path == "git/refs":
             return b"{}"
         if path.startswith("git/ref/tags/"):
@@ -102,13 +115,15 @@ class Publishing(unittest.TestCase):
         (self.stable/r.SIG).unlink()
         with self.assertRaises(ValueError):
             feed.publish("stable", self.stable)
-        self.assertTrue(all("/collaborators/" in c.args[1] for c in self.gh.call_args_list))
+        self.assertTrue(all(c.args[0] == "api" and c.args[1] != "repos/fixture/plugins/git/refs"
+                            for c in self.gh.call_args_list))
 
     def test_both_actors_must_be_admin_and_existing_tag_never_reused(self):
         for actor in ["owner", "other"]:
             self.gh.side_effect = lambda *a: b'{"permission":"write"}' if "/"+actor+"/" in a[1] else self.github(*a)
             with self.assertRaises(ValueError):
                 feed.publish("stable", self.stable)
+        os.environ["DIGEST"] = self.digest("stable")
         def duplicate(*args):
             if args[1].endswith("/git/refs"):
                 raise ValueError("tag exists")
@@ -117,6 +132,24 @@ class Publishing(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "tag exists"):
             feed.publish("stable", self.stable)
         self.assertTrue(all(c.args[0] == "api" for c in self.gh.call_args_list))
+
+    def test_stable_release_uses_latest_and_only_the_approved_build(self):
+        with self.assertRaisesRegex(ValueError, "Package bytes"):
+            feed.publish("stable", self.stable)
+        os.environ["DIGEST"] = self.digest("stable")
+        feed.publish("stable", self.stable)
+        create = self.gh.call_args.args
+        self.assertIn("--latest=true", create)
+        self.assertNotIn("--prerelease", create)
+
+    def test_release_gates_are_fail_closed(self):
+        with patch.dict(os.environ, STAGE="github-release", CONFIRM="true", PUBLISH="true", SIGN="true"):
+            feed.authorize("stable")
+            for key in ["CONFIRM", "SIGN", "PUBLISH", "OPNSENSE_STABLE_SHA256", "STAGE", "GITHUB_SHA"]:
+                with self.subTest(key=key), patch.dict(os.environ, {key:""}), self.assertRaises(ValueError):
+                    feed.authorize("stable")
+            with patch.dict(os.environ, STAGE="build", SIGN="false", CONFIRM="false"):
+                feed.authorize("development")
 
     def test_pages_keeps_docs_and_both_channels(self):
         os.environ["OPNSENSE_PAGES_DEVELOPMENT"] = self.commit

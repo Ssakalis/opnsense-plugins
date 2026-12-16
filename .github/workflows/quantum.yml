@@ -4,6 +4,16 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      channel:
+        description: Package channel (development or stable)
+        type: string
+        default: stable
+    outputs:
+      digest:
+        description: SHA-256 of the unsigned release.json
+        value: ${{ jobs.helper.outputs.digest }}
 
 permissions:
   contents: read
@@ -12,6 +22,10 @@ jobs:
   helper:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      digest: ${{ steps.verify.outputs.digest }}
+    env:
+      PACKAGE_CHANNEL: ${{ inputs.channel || 'stable' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -47,9 +61,7 @@ jobs:
           sha256sum mullvad-rotator-pq | cut -d' ' -f1 > SHA256
           git -c tar.umask=0022 archive HEAD:security/mullvad-rotator Makefile pkg-descr '+*' src > plugin.tar
           git -C _framework -c tar.umask=0022 archive HEAD Mk Scripts Keywords Templates > framework.tar
-          git rev-parse HEAD > source.commit
-          git rev-parse 'HEAD^{tree}' > source.tree
-          awk '$1 == "PLUGIN_VERSION=" {print $2}' security/mullvad-rotator/Makefile > source.version
+          python3 -I -B ci/unsigned.py prepare "$PACKAGE_CHANNEL"
       - name: Boot a disposable FreeBSD guest
         uses: cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360
         with:
@@ -67,12 +79,23 @@ jobs:
         shell: cpa.sh {0}
         run: |
           set -eu
-          sudo -n /bin/sh ci/build-manual.sh
+          sudo -n /bin/sh ci/build-manual.sh "$(cat source.version)"
           sudo -n /bin/sh security/mullvad-rotator/pq/package.sh out "$(cat source.version)" "$(cat source.commit)" "$(cat source.tree)" "$PWD"
           sudo -n /usr/local/sbin/pkg install -y python313
           sudo -n /usr/local/bin/python3.13 -I -B ci/companion-freebsd.py --disposable-guest
+      - name: Verify the tested pair and manifest after transfer from FreeBSD
+        id: verify
+        run: python3 -I -B ci/unsigned.py verify "$PACKAGE_CHANNEL" >> "$GITHUB_OUTPUT"
+      - name: Upload the unsigned pair for signing
+        if: inputs.channel != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/
+          retention-days: 1
+          if-no-files-found: error
       - name: Upload optional companion
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && inputs.channel == ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: mullvad-rotator-pq-freebsd-amd64-${{ github.sha }}

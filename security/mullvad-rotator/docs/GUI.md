@@ -183,7 +183,7 @@ Unter **VPN → Mullvad Rotator → Profile → Quantenresistenz** auf **Hilfspr
 **Die Schaltfläche fehlt?** Ist das Hilfsprogramm bereits verfügbar, wird die Installation nicht erneut angeboten. Andernfalls die folgenden Punkte prüfen.
 
 - Für die Installation sind Konfigurationsrechte für den Rotator und das OPNsense-Recht **System: Firmware** erforderlich.
-- Ein Administrator muss das signierte Repository `SsakalisPlugins` mit [`distribution/release.py enable`](../../../distribution/README.md) eingerichtet haben. Eine öffentliche Paketquelle ist noch nicht veröffentlicht.
+- Ein Administrator muss die signierte Paketquelle [SsakalisPlugins](../README.md#installation-aus-dem-stable-kanal) mit einem unabhängig bestätigten Fingerabdruck eingerichtet haben.
 - Im Repository muss `mullvad-rotator-pq` zur **exakten Version und zum Commit** des installierten Plugins bereitstehen. Das prüft der Installationsauftrag. Bei einem Konflikt mit einer vorhandenen Datei zuerst deren Herkunft prüfen.
 
 ### Manuelle Installation im Labor

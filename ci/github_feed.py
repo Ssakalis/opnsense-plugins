@@ -11,6 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "distribution"))
 import release
 from release import require
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import unsigned
+
 
 def gh(*args):
     result = subprocess.run(["gh", *args], stdin=subprocess.DEVNULL, capture_output=True, timeout=180)
@@ -42,20 +45,63 @@ def verify(directory, channel, commit):
     return meta
 
 
-def publish(channel, directory):
-    commit = os.environ["GITHUB_SHA"]
-    tag = tag_name(channel, commit)
+def admin():
     for actor in {os.environ["GITHUB_ACTOR"], os.environ["GITHUB_TRIGGERING_ACTOR"]}:
         require(re.fullmatch(r"[a-zA-Z0-9_-]+", actor) and
                 api(f"collaborators/{actor}/permission")["permission"] == "admin",
                 "Only repository administrators may publish or retry a release")
+    require(api("git/ref/heads/main")["object"]["sha"] == os.environ["GITHUB_SHA"],
+            "The main branch changed, test and approve a new run")
+
+
+def authorize(channel):
+    admin()
+    stage = os.environ["STAGE"]
+    require(channel in release.CHANNELS and stage in ("build", "sign", "github-release"),
+            "Unsupported request")
+    if stage != "build":
+        pin = os.environ.get(f"OPNSENSE_{channel.upper()}_SHA256", "")
+        require(os.environ.get("SIGN") == "true" and re.fullmatch(release.HEX, pin),
+                "Enable signing and configure the channel fingerprint")
+    if stage == "github-release":
+        require(os.environ.get("PUBLISH") == "true" and os.environ.get("CONFIRM") == "true",
+                "Release not confirmed")
+
+
+def preflight(channel, directory):
+    admin()
+    commit = os.environ["GITHUB_SHA"]
+    unsigned.verify(directory, unsigned.source(channel, commit), os.environ["DIGEST"])
+
+
+def approved_pair(channel, directory):
+    commit = os.environ["GITHUB_SHA"]
     meta = verify(directory, channel, commit)
+    require(meta == unsigned.source(channel, commit), "Unexpected signed source")
+    names = [release.filename(meta, name) for name in release.packages(meta)]
+    files = {f: release.sha(release.read(directory / f)) for f in names}
+    require(release.sha(release.encode(dict(meta, files=files))) == os.environ["DIGEST"],
+            "Package bytes differ from the approved build")
+    return meta
+
+
+def publish(channel, directory):
+    commit = os.environ["GITHUB_SHA"]
+    tag = tag_name(channel, commit)
+    admin()
+    meta = approved_pair(channel, directory)
     title = f"{release.PACKAGE} {meta['version']} ({channel})"
     # Reserve the exact tag with a create-only request. Never edit a tag or retry an upload in place.
     gh("api", endpoint("git/refs"), "-f", "ref=refs/tags/" + tag, "-f", "sha=" + commit)
     gh("release", "create", tag, "--repo", os.environ["GITHUB_REPOSITORY"], "--verify-tag",
-       "--latest=false", "--title", title, "--notes",
-       f"Signed CE {release.CE} {release.ARCH} packages from {commit}. Verify the public key independently.",
+       "--latest=true" if channel == "stable" else "--latest=false", "--title", title, "--notes",
+       f"OPNsense CE {release.CE} · FreeBSD 15 {release.ARCH} · {commit}\n\n"
+       "Install **os-mullvad-rotator** from the signed repository. "
+       "**mullvad-rotator-pq** is optional. Quantum resistance is experimental and off by default. "
+       "Live Mullvad negotiation still needs appliance testing.\n\n"
+       "[Repository setup](https://ssakalis.github.io/opnsense-plugins/distribution.html) · "
+       "[Profile setup](https://ssakalis.github.io/opnsense-plugins/setup.html)\n\n"
+       f"Confirm the public key SHA-256 independently before installation: `{release.sha(release.read(directory / release.PUB))}`",
        *(["--prerelease"] if channel == "development" else []),
        *[str(p) for p in sorted(directory.iterdir())])
     print("Published", tag)
@@ -97,12 +143,18 @@ def pages(site):
 
 
 if __name__ == "__main__":
-    require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GH_TOKEN")
+    require(os.environ.get("GITHUB_ACTIONS") == "true"
             and os.environ.get("GITHUB_REF") == "refs/heads/main"
             and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch", "Manual main workflow required")
-    if sys.argv[1:] == ["release"]:
+    if sys.argv[1:] == ["authorize"]:
+        authorize(os.environ["CHANNEL"])
+    elif sys.argv[1:] == ["preflight"]:
+        preflight(os.environ["CHANNEL"], Path("unsigned"))
+    elif sys.argv[1:] == ["verify"]:
+        approved_pair(os.environ["CHANNEL"], Path("signed"))
+    elif sys.argv[1:] == ["release"]:
         publish(os.environ["CHANNEL"], Path("signed"))
     elif sys.argv[1:] == ["pages"]:
         pages(Path(os.environ["RUNNER_TEMP"]) / "pages")
     else:
-        raise SystemExit("Expected release or pages")
+        raise SystemExit("Expected authorize, preflight, verify, release or pages")

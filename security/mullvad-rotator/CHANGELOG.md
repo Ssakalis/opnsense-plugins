@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.5.0 · development build
+## 0.5.0 · stable channel
 
+- Add a [signed package channel](../../distribution/README.md#stable-channel-installation) for CE 26.7 amd64. The plugin and optional helper use the same source commit. Live OPNsense acceptance tests remain outstanding.
 - Add experimental [quantum resistance](README.en.md#experimental-quantum-resistance) for single-hop and multihop. New and upgraded profiles start with it off.
 - Negotiate temporary session keys with each relay. Multihop uses a separate shared secret for each hop.
 - Require a [separate FreeBSD helper](docs/Build.md#optional-freebsd-helper) and the full managed IPv4 kill switch. Show the requested policy and the current session check separately.

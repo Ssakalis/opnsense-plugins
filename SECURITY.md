@@ -10,6 +10,8 @@ Never attach firewall backups, `config.xml`, WireGuard dumps, private or preshar
 
 ## Deployment status
 
-Mullvad Rotator 0.5.0 is a development build. No production release is currently supported. Review changes on the default branch and use an isolated test firewall with independent management access. Keep encrypted backups outside the repository. Validate native package installation, the control tunnel and client routing during failures before relying on automation.
+Mullvad Rotator 0.5.0 targets OPNsense CE 26.7 amd64. For the [stable channel](distribution/README.md#stable-channel-installation), independently authenticate the SHA-256 fingerprint of the public PEM before registration. A key and fingerprint obtained from the same download source cannot establish trust. Stop if the fingerprint, release commit, signature or expected package version differs. Report suspected key compromise privately.
+
+The stable channel identifies the package stream. Live OPNsense installation, WireGuard changes and client failover checks for this version remain unverified. Keep encrypted backups outside the repository and test on an isolated firewall with independent management access. Verify the control tunnel and client routing during failures before relying on automation. Quantum resistance remains experimental, disabled by default and intended only for isolated lab tests.
 
 See [data storage and recovery](security/mullvad-rotator/docs/Operations.md) and the [lab acceptance procedure](security/mullvad-rotator/docs/Lab.md). A successful router probe alone cannot establish that a client is protected.

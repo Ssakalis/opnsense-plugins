@@ -8,13 +8,17 @@ Diese Sammlung enthält unabhängige Plugins für OPNsense. Jedes Plugin hat ein
 
 | Plugin | Funktion | Ziel und Stand |
 | --- | --- | --- |
-| [os-mullvad-rotator](security/mullvad-rotator/README.md) | Serverwechsel für bestehende Mullvad-WireGuard-Tunnel, Zeitplan, Watchdog und ein Assistent für selektives Routing | OPNsense CE 26.7 · [0.5.0](security/mullvad-rotator/CHANGELOG.md) · **Laborversion** |
+| [os-mullvad-rotator](security/mullvad-rotator/README.md) | Serverwechsel für bestehende Mullvad-WireGuard-Tunnel, Zeitplan, Watchdog und ein Assistent für selektives Routing | OPNsense CE 26.7 amd64 · [0.5.0](security/mullvad-rotator/CHANGELOG.md) |
+
+[Über den signierten Stable-Kanal installieren](security/mullvad-rotator/README.md#installation-aus-dem-stable-kanal) · [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releases) · [Schnellstart für ein Gerät](security/mullvad-rotator/docs/Schnellstart.md)
+
+Vor der ersten Installation den Fingerabdruck des öffentlichen Schlüssels über einen unabhängigen, vertrauenswürdigen Kontakt bestätigen. Installation und Ausfallschutz dieser Version sind auf einer echten OPNsense noch zu prüfen.
 
 ### Neu in 0.5.0
 
 Für Single-Hop und Multihop gibt es unter **Profile** die experimentelle [Quantenresistenz](security/mullvad-rotator/docs/GUI.md#quantenresistenz-im-labor). Sie bleibt standardmäßig aus und erfordert ein separates FreeBSD-Hilfsprogramm sowie den vollständigen IPv4-Kill Switch. Die Einrichtung zunächst an einem eigenen Testtunnel durchführen.
 
-Mit einer passenden signierten Paketquelle lässt sich das [Hilfsprogramm direkt im Profil installieren](security/mullvad-rotator/docs/GUI.md#hilfsprogramm-installieren). Eine öffentliche Paketquelle ist noch nicht verfügbar. Im Labor ist die manuelle Installation möglich.
+Mit einer passenden signierten Paketquelle lässt sich das [Hilfsprogramm direkt im Profil installieren](security/mullvad-rotator/docs/GUI.md#hilfsprogramm-installieren). Quantenresistenz nur im isolierten Labor testen.
 
 ### Seit 0.4.5
 
@@ -43,11 +47,11 @@ Für reine IPv4-Geräte gibt es jetzt die [IPv6-Richtlinie **Nur IPv4**](securit
 - Die [Profileinrichtung](security/mullvad-rotator/docs/GUI.md) erkennt geeignete Tunnel und übernimmt auf Wunsch deren Modus und Länder in den Entwurf. Neue Entwürfe in der Weboberfläche starten ohne Zeitplan. Bestehende Profile bleiben unverändert.
 - Mehrfachauswahlen lassen sich wieder scrollen. Lange Serverlisten sind durchsuchbar. Erweiterte Serverfilter lassen sich aufklappen.
 
-Die [Paketkanäle](distribution/README.md) und die [Dokumentationsseite](ci/README.md) lassen sich getrennt betreiben. Für GitHub sind [signierte Downloads](ci/README.md#signed-downloads-on-github-releases) und [Paketquellen auf Pages](ci/README.md#signed-package-channels-on-github-pages) vorbereitet. Der Quellstand enthält keine produktiven Signierschlüssel oder aktivierten Veröffentlichungen.
+Die Veröffentlichung [signierter Downloads](ci/README.md#signed-downloads-on-github-releases) und der [Paketkanäle auf Pages](ci/README.md#signed-package-channels-on-github-pages) erfolgt in getrennten Schritten über GitHub Actions.
 
 ### Mullvad Rotator ausprobieren
 
-Für eine isolierte **OPNsense CE 26.7 auf amd64** kannst du das unsignierte Laborpaket direkt bei [GitHub Actions](https://github.com/Ssakalis/opnsense-plugins/actions/workflows/manual-package.yml) herunterladen. Melde dich auf GitHub an, öffne einen erfolgreichen Lauf und klicke auf die `.pkg`-Datei. Der Download bleibt sieben Tage verfügbar. [Prüfsumme und manuelle Installation](ci/README.md#manual-download) benötigen keine zusätzliche Paketquelle.
+Für die Installation [SsakalisPlugins einrichten](security/mullvad-rotator/README.md#installation-aus-dem-stable-kanal) und unter **System → Firmware → Plugins** nach `os-mullvad-rotator` suchen. Für die normale Rotation genügt dieses Paket. Das [unsignierte Testpaket](ci/README.md#manual-download) ist nur für isolierte Laborversuche gedacht.
 
 Neue Profile verwenden einen Server. Für getrennte Entry- und Exit-Server im Menü **VPN → Mullvad Rotator → Profile** die Option **Multihop** einschalten. Profile aus 0.1.0 behalten Multihop. Eine Änderung wird erst nach Vorschau und erfolgreicher Aktivierung wirksam.
 
@@ -61,7 +65,11 @@ This collection hosts independent community plugins for OPNsense. Each category 
 
 | Plugin | Purpose | Target and status |
 | --- | --- | --- |
-| [os-mullvad-rotator](security/mullvad-rotator/README.en.md) | Rotate an existing Mullvad WireGuard peer, schedule checks and review selective routing | OPNsense CE 26.7 · [0.5.0](security/mullvad-rotator/CHANGELOG.md) · **Lab build** |
+| [os-mullvad-rotator](security/mullvad-rotator/README.en.md) | Rotate an existing Mullvad WireGuard peer, schedule checks and review selective routing | OPNsense CE 26.7 amd64 · [0.5.0](security/mullvad-rotator/CHANGELOG.md) |
+
+[Install from the signed stable channel](distribution/README.md#stable-channel-installation) · [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releases)
+
+Confirm the public key fingerprint through an independent trusted contact before registering the feed. Under **System → Firmware → Plugins** install only `os-mullvad-rotator` for standard rotation.
 
 New profiles use a single server. Enable **VPN → Mullvad Rotator → Profiles → Multihop** for separate entry and exit servers. Existing 0.1.0 profiles retain multihop. Preview and verify each mode change before enabling automation. Configure policy routing in OPNsense. The plugin can prefill a new draft from a detected tunnel. New GUI drafts start with scheduling off. Existing settings stay unchanged. Server filters now support scrolling and search.
 
@@ -73,9 +81,9 @@ The optional [kill switch](security/mullvad-rotator/docs/Routing.md) blocks dire
 
 Version 0.5.0 adds experimental [quantum resistance](security/mullvad-rotator/README.en.md#experimental-quantum-resistance) for single-hop and multihop. It defaults to off and requires a separate FreeBSD helper and full IPv4 kill switch protection. Use a dedicated test tunnel.
 
-With a matching signed package repository, choose **Install helper** under **Profiles**. No public feed has been published yet. [Manual installation](security/mullvad-rotator/docs/Build.md#optional-freebsd-helper) is also supported for lab use.
+With a matching signed package repository, choose **Install helper** under **Profiles** only for an isolated lab test. [Manual installation](security/mullvad-rotator/docs/Build.md#optional-freebsd-helper) is also supported in the lab.
 
-The [widget](security/mullvad-rotator/docs/Widget.md) reports observed samples, with separate evidence for client failure tests. [Notifications](security/mullvad-rotator/docs/Notifications.md) are disabled by default. [Mullvad helpers](security/mullvad-rotator/docs/Mullvad.md) work locally. The [signed package repositories](distribution/README.md), [workflow setup](ci/README.md) and [CE compatibility checks](ci/Compatibility.md) are available for private lab use. Build the documentation offline with `python3 site/build.py site-build`. Publication requires operator setup.
+The [widget](security/mullvad-rotator/docs/Widget.md) reports observed samples, with separate evidence for client failure tests. [Notifications](security/mullvad-rotator/docs/Notifications.md) are disabled by default. [Mullvad helpers](security/mullvad-rotator/docs/Mullvad.md) work locally. Maintainers can review the [signed package workflow](ci/README.md#signed-downloads-on-github-releases) and [CE compatibility checks](ci/Compatibility.md). Build the documentation offline with `python3 site/build.py site-build`.
 
 ### Get the source and run offline checks
 

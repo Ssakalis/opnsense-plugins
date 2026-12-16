@@ -1,0 +1,49 @@
+name: Verify published FreeBSD feed
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Published channel to verify
+        type: choice
+        options: [stable, development]
+        required: true
+        default: stable
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360
+        with:
+          operating_system: freebsd
+          version: '15.1'
+          architecture: x86-64
+      - name: Verify the HTTPS feed and install only the companion in the disposable guest
+        shell: cpa.sh {0} --sync-files runner-to-vm --environment-variables CHANNEL OPNSENSE_PAGES_STABLE OPNSENSE_PAGES_DEVELOPMENT OPNSENSE_STABLE_SHA256 OPNSENSE_DEVELOPMENT_SHA256
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          OPNSENSE_PAGES_STABLE: ${{ vars.OPNSENSE_PAGES_STABLE }}
+          OPNSENSE_PAGES_DEVELOPMENT: ${{ vars.OPNSENSE_PAGES_DEVELOPMENT }}
+          OPNSENSE_STABLE_SHA256: ${{ vars.OPNSENSE_STABLE_SHA256 }}
+          OPNSENSE_DEVELOPMENT_SHA256: ${{ vars.OPNSENSE_DEVELOPMENT_SHA256 }}
+        run: |
+          set -eu
+          case "$CHANNEL" in
+            stable) commit=$OPNSENSE_PAGES_STABLE; fingerprint=$OPNSENSE_STABLE_SHA256 ;;
+            development) commit=$OPNSENSE_PAGES_DEVELOPMENT; fingerprint=$OPNSENSE_DEVELOPMENT_SHA256 ;;
+            *) exit 1 ;;
+          esac
+          if [ ! -x /usr/local/sbin/pkg ]; then
+            sudo -n env ASSUME_ALWAYS_YES=yes /usr/sbin/pkg bootstrap -y
+          fi
+          sudo -n /usr/local/sbin/pkg install -y python313 ca_root_nss
+          sudo -n /usr/local/bin/python3.13 -I -B ci/verify_feed.py --disposable-guest "$CHANNEL" "$commit" "$fingerprint"

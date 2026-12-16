@@ -1,12 +1,5 @@
 name: Native packages
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'security/**'
-      - 'distribution/**'
-      - 'ci/**'
-      - '.github/workflows/packages.yml'
   workflow_dispatch:
     inputs:
       channel:
@@ -15,12 +8,12 @@ on:
         type: choice
         options: [development, stable]
       stage:
-        description: Last stage (promote updates the native origin, github-release publishes downloads)
+        description: Last stage to run
         required: true
         type: choice
-        options: [build, sign, promote, github-release]
+        options: [build, sign, github-release]
       publish_release:
-        description: Confirm publication of signed downloads for the github-release stage
+        description: Publish verified packages to GitHub Releases
         type: boolean
         default: false
 
@@ -28,96 +21,106 @@ permissions:
   contents: read
 
 concurrency:
-  group: packages-${{ inputs.channel || 'development' }}
+  group: packages-${{ inputs.channel }}
   cancel-in-progress: false
 
 jobs:
+  authorize:
+    if: github.ref == 'refs/heads/main' && (inputs.channel == 'development' || inputs.channel == 'stable')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Require an administrator and explicit publication switches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
+          STAGE: ${{ inputs.stage }}
+          SIGN: ${{ vars.OPNSENSE_SIGN }}
+          PUBLISH: ${{ vars.OPNSENSE_RELEASES }}
+          CONFIRM: ${{ inputs.publish_release }}
+          OPNSENSE_STABLE_SHA256: ${{ vars.OPNSENSE_STABLE_SHA256 }}
+          OPNSENSE_DEVELOPMENT_SHA256: ${{ vars.OPNSENSE_DEVELOPMENT_SHA256 }}
+        run: python3 -I -B ci/github_feed.py authorize
+
   checks:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.OPNSENSE_AUTOBUILD == 'true')
+    needs: authorize
     uses: ./.github/workflows/checks.yml
   build:
-    needs: checks
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    environment: opnsense-${{ inputs.channel || 'development' }}-build
-    outputs:
-      digest: ${{ steps.native.outputs.digest }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Build on the native disposable OPNsense host
-        id: native
-        env:
-          NATIVE_HOST: ${{ vars.NATIVE_HOST }}
-          NATIVE_KNOWN_HOSTS: ${{ secrets.NATIVE_KNOWN_HOSTS }}
-          NATIVE_SSH_KEY: ${{ secrets.NATIVE_SSH_KEY }}
-          CHANNEL: ${{ inputs.channel || 'development' }}
-        run: python3 ci/transport.py client build "$CHANNEL" --commit "$GITHUB_SHA" --output unsigned
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          path: unsigned/
-          name: unsigned-${{ github.run_id }}-${{ github.run_attempt }}
-          if-no-files-found: error
-          retention-days: 3
+    needs: authorize
+    uses: ./.github/workflows/quantum.yml
+    with:
+      channel: ${{ inputs.channel }}
+
   sign:
-    needs: build
-    if: >-
-      github.event_name == 'workflow_dispatch' && vars.OPNSENSE_SIGN == 'true' &&
-      (inputs.stage == 'sign' || inputs.stage == 'promote' ||
-      (inputs.stage == 'github-release' && inputs.publish_release && vars.OPNSENSE_RELEASES == 'true'))
+    needs: [checks, build]
+    if: inputs.stage == 'sign' || inputs.stage == 'github-release'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 20
     environment: opnsense-${{ inputs.channel }}-sign
+    env:
+      CHANNEL: ${{ inputs.channel }}
+      DIGEST: ${{ needs.build.outputs.digest }}
+      OPNSENSE_STABLE_SHA256: ${{ vars.OPNSENSE_STABLE_SHA256 }}
+      OPNSENSE_DEVELOPMENT_SHA256: ${{ vars.OPNSENSE_DEVELOPMENT_SHA256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /ci/github_feed.py
+            /ci/hosted_sign.py
+            /ci/unsigned.py
+            /distribution/release.py
+            /security/mullvad-rotator/Makefile
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          path: unsigned/
           name: unsigned-${{ github.run_id }}-${{ github.run_attempt }}
-      - name: Sign on the protected FreeBSD host
+          path: unsigned/
+      - name: Check approved manifest, version and source tree before signing
         env:
-          NATIVE_HOST: ${{ vars.NATIVE_HOST }}
-          NATIVE_KNOWN_HOSTS: ${{ secrets.NATIVE_KNOWN_HOSTS }}
-          NATIVE_SSH_KEY: ${{ secrets.NATIVE_SSH_KEY }}
-          CHANNEL: ${{ inputs.channel }}
-          DIGEST: ${{ needs.build.outputs.digest }}
-        run: python3 ci/transport.py client sign "$CHANNEL" --commit "$GITHUB_SHA" --digest "$DIGEST" --input unsigned --output signed
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B ci/github_feed.py preflight
+      - uses: cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360
+        with:
+          operating_system: freebsd
+          version: '15.1'
+          architecture: x86-64
+      - name: Prepare an independent signing guest without build hooks
+        shell: cpa.sh {0} --sync-files runner-to-vm
+        run: |
+          set -eu
+          if [ ! -x /usr/local/sbin/pkg ]; then
+            sudo -n env ASSUME_ALWAYS_YES=yes /usr/sbin/pkg bootstrap -y
+          fi
+          sudo -n /usr/local/sbin/pkg install -y python313
+      - name: Sign on the temporary FreeBSD guest
+        shell: cpa.sh {0} --sync-files none --environment-variables CHANNEL DIGEST OPNSENSE_STABLE_SHA256 OPNSENSE_DEVELOPMENT_SHA256 PKG_SIGNING_KEY_B64
+        env:
+          PKG_SIGNING_KEY_B64: ${{ secrets.PKG_SIGNING_KEY_B64 }}
+        run: |
+          set -eu
+          ulimit -c 0
+          exec /usr/local/bin/python3.13 -I -B ci/hosted_sign.py
+      - name: Recheck signatures and exact package bytes on the runner
+        run: |
+          set -eu
+          cpa.sh --sync-files vm-to-runner
+          python3 -I -B ci/github_feed.py verify
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: signed-${{ github.run_id }}-${{ github.run_attempt }}
           path: signed/
           if-no-files-found: error
           retention-days: 7
-  publish:
-    needs: sign
-    if: github.event_name == 'workflow_dispatch' && inputs.stage == 'promote' && vars.OPNSENSE_PUBLISH == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    environment: opnsense-${{ inputs.channel }}-publish
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: signed-${{ github.run_id }}-${{ github.run_attempt }}
-          path: signed/
-      - name: Verify the signature and promote on the HTTPS origin
-        env:
-          NATIVE_HOST: ${{ vars.NATIVE_HOST }}
-          NATIVE_KNOWN_HOSTS: ${{ secrets.NATIVE_KNOWN_HOSTS }}
-          NATIVE_SSH_KEY: ${{ secrets.NATIVE_SSH_KEY }}
-          CHANNEL: ${{ inputs.channel }}
-        run: python3 ci/transport.py client promote "$CHANNEL" --commit "$GITHUB_SHA" --input signed
+
   github-release:
-    needs: sign
+    needs: [sign, build]
     if: >-
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-      (inputs.channel == 'development' || inputs.channel == 'stable') &&
       inputs.stage == 'github-release' && inputs.publish_release && vars.OPNSENSE_RELEASES == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -136,6 +139,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CHANNEL: ${{ inputs.channel }}
+          DIGEST: ${{ needs.build.outputs.digest }}
           OPNSENSE_STABLE_SHA256: ${{ vars.OPNSENSE_STABLE_SHA256 }}
           OPNSENSE_DEVELOPMENT_SHA256: ${{ vars.OPNSENSE_DEVELOPMENT_SHA256 }}
         run: python3 -I -B ci/github_feed.py release

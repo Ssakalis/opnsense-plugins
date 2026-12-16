@@ -103,13 +103,14 @@ def landing(lang, version):
                'Each profile starts with one server. Enable multihop to add a second.')
     info = tr('Die Auswahl im Plugin routet keine Geräte. Richte Schutzregeln in OPNsense ein und prüfe sie mit echten Clients im isolierten Labor.',
               'Choosing a profile leaves client routing unchanged. Configure protection in OPNsense and test it with real clients in an isolated lab.')
-    release = tr('Beide Kanäle sind standardmäßig aus. Richte eine eigene signierte Paketquelle ein, prüfe ihren Schlüssel unabhängig und aktiviere einen Kanal. '
-                 'Die optionale automatische Firmware-Aktualisierung betrifft das gesamte System und kann einen Neustart auslösen.',
-                 'Both channels are off by default. Configure a signed repository, independently verify its key and enable one channel. '
-                 'Optional automatic firmware updates affect the whole system and may trigger a reboot.')
+    stable = tr('mullvad.html#installation-aus-dem-stable-kanal', 'distribution.html#stable-channel-installation')
+    release = tr('Prüfe den Fingerabdruck des öffentlichen Schlüssels über einen unabhängigen Kontakt, bevor du die '
+                 'Paketquelle SsakalisPlugins auf deiner Firewall aktivierst. Die experimentelle Quantenresistenz bleibt standardmäßig aus.',
+                 'Verify the public key fingerprint independently before enabling the SsakalisPlugins repository on your firewall. '
+                 'Experimental quantum resistance is off by default.')
     return f"""
     <section class="feature">
-      <div class="eyebrow">OPNsense CE 26.7 <span>·</span> {tr('Laborversion', 'Lab build')} {version}</div>
+      <div class="eyebrow">OPNsense CE 26.7 <span>·</span> amd64 <span>·</span> {version}</div>
       <h1>Mullvad Rotator</h1>
       <p>{intro}</p>
       <div class="actions">
@@ -130,8 +131,8 @@ def landing(lang, version):
     <section class="feeds">
       <h2>{tr('Paketquellen', 'Package feeds')}</h2>
       <p>{release}</p>
-      <div class="channels"><span>Stable · {tr('aus', 'off')}</span><span>Development · {tr('aus', 'off')}</span></div>
-      <div class="actions"><a href="distribution.html">{tr('Paketserver einrichten', 'Set up a repository')} →</a>
+      <div class="actions"><a class="primary" href="{stable}">{tr('Aus Stable installieren', 'Install from Stable')} →</a>
+        <a href="{REPOSITORY}/releases">GitHub Releases</a>
         <a href="build.html">{tr('Paket lokal bauen', 'Build locally')}</a></div>
     </section>"""
 

@@ -67,8 +67,11 @@ class Documentation(unittest.TestCase):
         for file, lang, label in [('index.html', 'de', 'aus'), ('en.html', 'en', 'off')]:
             data = (self.output / file).read_text(encoding='utf-8')
             self.assertIn(f'<html lang="{lang}">', data)
-            for channel in ('Stable', 'Development'):
-                self.assertIn(f'{channel} · {label}', data)
+            self.assertNotIn(f'Stable · {label}', data)
+            self.assertNotIn('Laborversion' if lang == 'de' else 'Lab build', data)
+            anchor = 'mullvad.html#installation-aus-dem-stable-kanal' if lang == 'de' else 'distribution.html#stable-channel-installation'
+            self.assertIn(anchor, pages[file].links)
+            self.assertIn('SsakalisPlugins', data)
         script = (self.output / 'index.js').read_text(encoding='utf-8')
         self.assertNotIn('<', script)
         records = json.loads(script.removeprefix('window.docsIndex=').removesuffix(';\n'))
