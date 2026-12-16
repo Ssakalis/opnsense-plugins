@@ -10,6 +10,11 @@ the firewall configuration before testing it on an isolated appliance.
 Plugin Changelog
 ================
 
+0.4.2
+
+* Preserve optional PersistentKeepalive and verify tunnel creation.
+* Clarify automatic router probe protection and document first setup.
+
 0.4.1
 
 * Allow IPv4-only clients to opt out of IPv6 checks. IPv6 can bypass the VPN.

@@ -1,5 +1,7 @@
 # VPN → Mullvad Rotator
 
+Für die erste Einrichtung führt der [Schnellstart für ein Gerät](Schnellstart.md) vom Tunnelimport bis zur getesteten Europa-Rotation mit Multihop.
+
 Diese Anleitung verwendet die Feldnamen der Plugin-Oberfläche. Menü und Seite sind unter
 `/ui/mullvadrotator/index` erreichbar. Für die Rotation wird eine funktionierende
 Mullvad-Konfiguration in einem isolierten Testnetz benötigt. Die Auswahl von Tunnel, Clients
@@ -27,6 +29,9 @@ Die Werte manuell eintragen oder eine einfache Mullvad-Konfiguration mit einem P
 Unterstützt werden ein numerischer IPv4-Endpoint mit Port, eine IPv4-Tunneladresse mit /32
 und optional eine IPv6-Adresse mit /128. Für den Peer sind die Standardrouten vorgesehen.
 Keine Konfiguration mit zusätzlichem PSK oder eigenen Skripten verwenden.
+
+Das Feld **Keepalive (Sekunden, optional)** übernimmt `PersistentKeepalive` aus der Datei.
+Ein Wert von 1 bis 65535 legt das Intervall in Sekunden fest. Leer lassen, um Keepalive zu deaktivieren.
 
 **Deaktiviert anlegen** speichert nach Bestätigung zunächst den Peer und dann die Instanz
 mit **Disable Routes** direkt in OPNsense. Dazu ist das native WireGuard-Konfigurationsrecht

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2 · development build
+
+- Import optional PersistentKeepalive and verify the newly created disabled WireGuard objects before selecting them in a draft.
+- Explain the automatic router probe rule without suggesting a global gateway setting change.
+- Added a [guided setup](docs/Schnellstart.md) for a single IPv4 client, European multihop, outage tests and daily rotation.
+
 ## 0.4.1 · development build
 
 - The tunnel wizard proposes a WireGuard IPv4 gateway. After interface assignment, Profiles can create a matching non-upstream system gateway with a separate confirmation. Existing gateways are preserved.

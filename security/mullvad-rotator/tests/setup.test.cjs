@@ -16,7 +16,7 @@ function lab({url = 'https://test.invalid/', fail = '', confirm = true} = {}) {
     const {window:w} = new JSDOM('<html lang="en"><base href="https://elsewhere.invalid/"><body><div id="mv_msg"></div></body></html>',
         {runScripts:'outside-only', url});
     const d = w.document;
-    const posts = [], messages = [], reloads = [];
+    const posts = [], messages = [], reloads = [], selections = [];
     w.HTMLElement.prototype.scrollIntoView = () => {};
     for (const script of ['common','setup']) {
         w.eval(fs.readFileSync(path.join(__dirname, '../src/opnsense/www/js/mullvadrotator/', script + '.js'), 'utf8'));
@@ -30,10 +30,13 @@ function lab({url = 'https://test.invalid/', fail = '', confirm = true} = {}) {
         return {ok:true,json:async () => ({result:'saved',uuid:fail === 'id' ? key : uuid})};
     };
     const inventory = {supported:true,enabled:true,servers:[{name:'Existing',uuid:'old',tunneladdress:['10.0.0.1/24']}], clients:[]};
-    const panel = w.mvTunnelSetup({inventory, exclusive:work => work(), reload:async ids => {
-        reloads.push(ids);
-        return {servers:[{uuid:server,enabled:fail === 'verify',peers:[peer],gateway:posts[1]?.body.server.gateway}],
-            clients:[{uuid:peer,enabled:false}]};
+    const panel = w.mvTunnelSetup({inventory, exclusive:work => work(), select:(s,c)=>selections.push([s.uuid,c.uuid]), reload:async () => {
+        reloads.push(true);
+        const s = posts[1]?.body.server, c = posts[0].body.client;
+        return {servers:[{uuid:server,enabled:fail === 'verify',peers:[peer],gateway:s?.gateway || '',name:s?.name,
+            disableroutes:fail !== 'routes',tunneladdress:fail === 'address' ? ['10.0.0.8/32'] : s?.tunneladdress.split(',')}],
+            clients:[{uuid:peer,name:c.name,enabled:false,default4:fail !== 'allowed',
+                keepalive:fail === 'interval' ? '33' : c.keepalive || ''}]};
     }});
     d.body.append(panel);
     panel.open = true;
@@ -50,7 +53,7 @@ function lab({url = 'https://test.invalid/', fail = '', confirm = true} = {}) {
         assert.ok(!JSON.stringify({messages,reloads,html:d.body.innerHTML}).includes(key));
         assert.equal(w.localStorage.length + w.sessionStorage.length,0);
     }
-    return {w,d,field,panel,submit,upload,posts,messages,reloads};
+    return {w,d,field,panel,submit,upload,posts,messages,reloads,selections};
 }
 
 test('Native wizard creates one disabled peer and bound instance, never applies or posts to Rotator', async () => {
@@ -73,9 +76,50 @@ test('Native wizard creates one disabled peer and bound instance, never applies 
         disableroutes:'1',peers:peer,gateway:'10.1.2.2'}});
     assert.equal(l.messages.length,1);
     assert.match(l.messages[0],/10\.1\.2\.2/);
-    assert.deepEqual({...l.reloads[0]},{server,peer});
+    assert.deepEqual(l.selections,[[server,peer]]);
     assert.equal(l.field('Private key').value,'');
     assert.match(l.d.getElementById('mv_msg').textContent,/created/);
+    l.w.close();
+});
+
+const interval = 'Keepalive (seconds, optional)';
+
+test('PersistentKeepalive is optional, confirmed and sent only to the native peer', async () => {
+    for (const value of ['1','21','65535']) {
+        const l = lab();
+        l.field('Instance name').value = 'New';
+        await l.upload(config.replace(':51820',':3022') + '\nPersistentKeepalive = ' + value);
+        assert.equal(l.field(interval).value,value);
+        await l.submit();
+        assert.ok(l.messages[0].includes('Keepalive ' + value + ' s'));
+        assert.equal(l.posts[0].body.client.keepalive,value);
+        assert.equal(l.posts[0].body.client.serverport,'3022');
+        assert.ok(!Object.hasOwn(l.posts[1].body.server,'keepalive'));
+        assert.deepEqual(l.selections,[[server,peer]]);
+        l.w.close();
+    }
+});
+
+test('Keepalive values cannot leak between imports. Validate before either native write', async () => {
+    const l = lab();
+    l.field('Instance name').value = 'New';
+    await l.upload(config + '\nPersistentKeepalive = 21');
+    await l.upload(config);
+    assert.equal(l.field(interval).value,'');
+    for (const invalid of ['0','65536','-5','1.5','2e1','3600s']) {
+        await l.upload(config + '\nPersistentKeepalive = ' + invalid);
+        assert.equal(l.field('Private key').value,'');
+        await l.upload(config);
+        l.field(interval).value = invalid;
+        await l.submit();
+        assert.equal(l.posts.length,0);
+    }
+    await l.upload(config + '\nPersistentKeepalive = 1\npersistentkeepalive=10');
+    assert.equal(l.field('Private key').value,'');
+    await l.upload(config);
+    l.field(interval).value = '15';
+    await l.submit();
+    assert.equal(l.posts[0].body.client.keepalive,'15');
     l.w.close();
 });
 
@@ -152,7 +196,7 @@ test('A pending file read cannot replace a manual input or refill a closed panel
 });
 
 test('Ambiguous responses and partial creation stop without leaking keys or deleting any object', async () => {
-    for (const fail of ['id','server','verify']) {
+    for (const fail of ['id','server','verify','interval','routes','address','allowed']) {
         const l = lab({fail});
         l.field('Instance name').value = 'New';
         await l.upload(config);
@@ -161,6 +205,7 @@ test('Ambiguous responses and partial creation stop without leaking keys or dele
         assert.match(l.d.getElementById('mv_msg').textContent,/Check WireGuard/);
         assert.equal(l.field('Private key').value,'');
         assert.equal(l.reloads.length,1);
+        assert.deepEqual(l.selections,[]);
         l.w.close();
     }
 });

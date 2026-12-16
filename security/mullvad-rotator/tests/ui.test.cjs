@@ -561,11 +561,14 @@ test('Native creation selects the disabled pair locally without touching an exis
     fill('Peer public key',Buffer.alloc(32, 2).toString('base64'));
     fill('Tunnel addresses','10.2.3.4/32');
     fill('Endpoint (IPv4:port)','198.51.100.10:51820');
+    fill('Keepalive (seconds, optional)','25');
     w.$.ajaxSettings = {beforeSend:xhr=>xhr.setRequestHeader('X-CSRFToken','fixture')};
     w.fetch = async (url,req) => {
         const peer = url.endsWith('/client/add_client/');
-        if (peer) inventory.clients.push({uuid:uuid(20),name:'New_peer',enabled:false});
-        else inventory.servers.push({...server(14,21,20),enabled:false,name:'New',gateway:JSON.parse(req.body).server.gateway});
+        const {server:instance,client} = JSON.parse(req.body);
+        if (peer) inventory.clients.push({uuid:uuid(20),name:'New_peer',enabled:false,default4:true,keepalive:client.keepalive});
+        else inventory.servers.push({...server(14,21,20),enabled:false,name:'New',gateway:instance.gateway || '',
+            tunneladdress:instance.tunneladdress.split(',')});
         return {ok:true,json:async()=>({result:'saved',uuid:uuid(peer ? 20 : 21)})};
     };
     panel.querySelector('button').click();
@@ -850,6 +853,8 @@ test('Disabling a managed kill switch discloses persistent LAN changes and submi
     const row = {id:profile.id,rev:'v1',draft:profile,guard:fullPlan,state:{guard_loaded:true}};
     const {get,button,w,requests} = await page('de-DE',false,true,'fullGuard',{profiles:[row]});
     assert.ok(!button('Vollständigen Schutz prüfen'));
+    assert.match(w.document.body.textContent,/Skip rules gilt eigens für diese Prüfregel/);
+    assert.doesNotMatch(w.document.body.textContent,/Nur bei bereits aktivem Skip rules/);
     let prompt;
     w.confirm = text => {prompt = text; return true;};
     button('Kill Switch ausschalten').click();

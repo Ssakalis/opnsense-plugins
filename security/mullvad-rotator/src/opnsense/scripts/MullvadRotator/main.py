@@ -37,7 +37,7 @@ def public_inventory(inv, relays=()):
     result = pick(inv, 'timezone version supported enabled ha skip_rules nat_mode gateway_groups gateway_switching')
     for section, keys in {
         'servers': 'uuid name instance interface enabled disableroutes peers carp present current tunneladdress gateway',
-        'clients': 'uuid name enabled',
+        'clients': 'uuid name enabled keepalive',
         'aliases': 'uuid name type enabled',
         'interfaces': 'id device name enabled addresses up',
         'gateways': 'uuid name interface family gateway enabled monitor monitor_disabled monitor_noroute default far online',

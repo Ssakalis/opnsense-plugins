@@ -402,22 +402,19 @@ window.mvStart = async function () {
             suggestions, profiles:data.profiles, refresh:() => run('refresh'),
             redraw:() => { renderProfile(); renderCatalog(); renderOverview(); renderRotation(); }}));
         if (suggestions) {
-            suggestions.append(window.mvTunnelSetup({inventory, exclusive, reload:async created => {
+            suggestions.append(window.mvTunnelSetup({inventory, exclusive, reload:async () => {
                 await reload('');
-                const server = inventory.servers.find(s => s.uuid === created?.server);
-                const peer = inventory.clients.find(c => c.uuid === created?.peer);
-                if (server?.enabled === false && peer?.enabled === false && server.peers.includes(peer.uuid)) {
-                    change('name', server.name);
-                    change('server', server.uuid);
-                    change('instance', server.instance);
-                    change('peer', peer.uuid);
-                    if (peer.mullvad) change('multihop', peer.mullvad.entry !== peer.mullvad.exit);
-                    renderProfile();
-                    renderCatalog();
-                    renderRotation();
-                    renderOverview();
-                }
                 return inventory;
+            }, select:(server,peer) => {
+                change('name', server.name);
+                change('server', server.uuid);
+                change('instance', server.instance);
+                change('peer', peer.uuid);
+                if (peer.mullvad) change('multihop', peer.mullvad.entry !== peer.mullvad.exit);
+                renderProfile();
+                renderCatalog();
+                renderRotation();
+                renderOverview();
             }}));
         }
         if (!status) return;

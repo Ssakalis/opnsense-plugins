@@ -155,6 +155,7 @@ function inventory(
         $clients[] = [
             'uuid' => $id, 'name' => (string)$node->name, 'enabled' => (string)$node->enabled === '1',
             'tunneladdress' => $node->tunneladdress->getValues(), 'pubkey' => (string)$node->pubkey,
+            'keepalive' => (string)$node->keepalive,
             'serveraddress' => (string)$node->serveraddress, 'serverport' => (int)(string)$node->serverport,
         ];
     }

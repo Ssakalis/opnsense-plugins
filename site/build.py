@@ -19,6 +19,7 @@ PAGES = [
     ('README.md', 'collection', 'de', 'OPNsense Community Plugins'),
     (PLUGIN + 'README.md', 'mullvad', 'de', 'Mullvad Rotator · DE'),
     (PLUGIN + 'README.en.md', 'mullvad-en', 'en', 'Mullvad Rotator · EN'),
+    (DOCS + 'Schnellstart.md', 'quickstart', 'de', 'Schnellstart'),
     (DOCS + 'GUI.md', 'setup', 'de', 'Einrichtung'),
     (DOCS + 'Gateway.md', 'gateway', 'de', 'IPv4-Gateway'),
     (DOCS + 'Selection.md', 'selection', 'de', 'Serverauswahl'),
@@ -46,7 +47,7 @@ PAGES = [
     ('site/README.md', 'site', 'en', 'Documentation build'),
 ]
 GROUPS = {'collection': ('Dokumentation', 'Documentation'),
-          'setup': ('Betrieb', 'Configuration'),
+          'quickstart': ('Betrieb', 'Configuration'),
           'lab': ('Tests und Pakete', 'Testing and packages'),
           'api': ('Projekt', 'Project')}
 # Source references link to GitHub. Do not copy executable files into the site.
@@ -89,7 +90,7 @@ def landing(lang, version):
         return de if lang == 'de' else en
 
     links = [
-        ('setup', tr('Profil einrichten', 'Configure a profile'), tr('Tunnel, Server und Länder', 'Tunnel, servers and countries')),
+        (tr('quickstart', 'setup'), tr('Ein Gerät einrichten', 'Configure a profile'), tr('Tunnel, Kill Switch und Rotation', 'Tunnel, servers and countries')),
         ('routing', tr('Verkehr absichern', 'Protect traffic'), tr('Aliase, Regeln und DNS', 'Aliases, rules and DNS')),
         ('lab', tr('Ausfall testen', 'Test a failure'), tr('Prüfplan für drei Geräte', 'Three-device lab plan')),
     ]

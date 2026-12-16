@@ -192,14 +192,15 @@ class Transaction(unittest.TestCase):
         self.assertFalse(self.lab.actions)
 
     def test_public_match_exposes_only_known_relays_transport_and_digest(self):
+        self.lab.values['keepalive'] = '25'
         client = self.service.index()['inventory']['clients'][0]
         signature = f"{BASE['serveraddress']}|51820|{BASE['pubkey']}"
-        self.assertEqual(client, dict(uuid=PEER, default4=False, mullvad=dict(entry=A, exit=A, outer=4,
+        self.assertEqual(client, dict(uuid=PEER, default4=False, keepalive='25', mullvad=dict(entry=A, exit=A, outer=4,
             digest=hashlib.sha256(signature.encode()).hexdigest())))
         self.lab.values['serveraddress'] = ALL[0]['ipv6_addr_in']
         self.assertEqual(self.service.index()['inventory']['clients'][0]['mullvad']['outer'], 6)
         self.lab.values['pubkey'] = 'unknown'
-        self.assertEqual(self.service.index()['inventory']['clients'], [dict(uuid=PEER, default4=False)])
+        self.assertEqual(self.service.index()['inventory']['clients'], [dict(uuid=PEER, default4=False, keepalive='25')])
 
     def test_guard_upgrade_requires_fresh_inventory_and_identical_pins(self):
         base = dict(sources=['192.0.2.10'], lan='lan', uplinks=['wan'])

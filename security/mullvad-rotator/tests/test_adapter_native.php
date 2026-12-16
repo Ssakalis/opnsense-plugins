@@ -106,6 +106,7 @@ $unrelated->serverport = '1235';
 check($before['revision'] === $read()['revision'], 'independent peer revision');
 $unrelated->serverport = '1234';
 check(!str_contains(json_encode($before), $secret), 'non-disclosure');
+check(array_column($before['clients'], 'keepalive') === ['25', ''], 'optional peer keepalive');
 check($before['nat_mode'] === 'hybrid' && !$before['nat'][0]['enabled'], 'legacy nat');
 check(array_column($before['rules'], 'type') === ['legacy', 'mvc'], 'rule sources');
 check($before['skip_rules'] === true, 'skip');

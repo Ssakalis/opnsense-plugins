@@ -46,7 +46,7 @@ const mvNative = (() => {
 
 window.mvTunnelSetup = function (context) {
     'use strict';
-    const {inventory, exclusive, reload} = context;
+    const {inventory, exclusive, reload, select} = context;
     const {el,t,note,tools,button,notify} = window.mvUI;
     const panel = el('details');
     panel.id = 'mv_tunnel_setup';
@@ -75,6 +75,8 @@ window.mvTunnelSetup = function (context) {
     const addresses = input(t('Tunnel addresses','Tunneladressen'),'text','10.1.2.3/32, fc00::1/128');
     const hop = input(t('WireGuard IPv4 gateway','WireGuard-IPv4-Gateway'));
     const endpoint = input(t('Endpoint (IPv4:port)','Endpoint (IPv4:Port)'),'text','198.51.100.1:51820');
+    const keepalive = input(t('Keepalive (seconds, optional)','Keepalive (Sekunden, optional)'),'text','1–65535');
+    keepalive.inputMode = 'numeric';
     const privateKey = input(t('Private key','Privater Schlüssel'),'password');
     const publicKey = input(t('Peer public key','Öffentlicher Schlüssel des Peers'),'password');
     let selection = 0;
@@ -83,7 +85,8 @@ window.mvTunnelSetup = function (context) {
         privateKey.value = publicKey.value = file.value = '';
     }
     panel.ontoggle = () => {if (!panel.open) clear();};
-    for (const field of [hop,endpoint,privateKey,publicKey]) field.oninput = () => {selection++;};
+    for (const field of [hop,endpoint,keepalive,privateKey,publicKey]) field.oninput = () => {selection++;};
+    const validInterval = value => !value || (/^[1-9]\d{0,4}$/.test(value) && Number(value) <= 65535);
     const validKey = key => /^[A-Za-z0-9+/]{43}=$/.test(key) && btoa(atob(key)) === key && !/^A{43}=$/.test(key);
     const {ipv4,freeHop,add} = mvNative;
     const address = cidr => {
@@ -130,19 +133,22 @@ window.mvTunnelSetup = function (context) {
                 const match = /^([a-z]+)\s*=\s*(.+)$/i.exec(line);
                 if (!match || !group) return null;
                 const key = match[1].toLowerCase();
-                const allowed = group === 'interface' ? ['privatekey','address','dns'] : ['publickey','endpoint','allowedips'];
+                const allowed = group === 'interface' ? ['privatekey','address','dns'] :
+                    ['publickey','endpoint','allowedips','persistentkeepalive'];
                 if (!allowed.includes(key) || values.has(key)) return null;
                 values.set(key,match[2]);
             }
         }
         const args = ['address','endpoint','privatekey','publickey'].map(k => values.get(k) || '');
         const parsed = parse(...args);
-        return parsed && parsed.allowed === split(values.get('allowedips') || '').join(',') ? args : null;
+        const interval = values.get('persistentkeepalive') || '';
+        return parsed && validInterval(interval) && parsed.allowed === split(values.get('allowedips') || '').join(',') ?
+            [...args,interval] : null;
     }
     file.onchange = async () => {
         const local = file.files[0];
         clear();
-        endpoint.value = addresses.value = hop.value = '';
+        endpoint.value = addresses.value = hop.value = keepalive.value = '';
         const serial = selection;
         let values;
         try {
@@ -154,7 +160,7 @@ window.mvTunnelSetup = function (context) {
                 'Einfache Mullvad-.conf mit einem Peer und Standardrouten verwenden oder Felder von Hand ausfüllen.'),true);
             return;
         }
-        [addresses.value,endpoint.value,privateKey.value,publicKey.value] = values;
+        [addresses.value,endpoint.value,privateKey.value,publicKey.value,keepalive.value] = values;
         addresses.oninput();
         notify('');
     };
@@ -176,6 +182,12 @@ window.mvTunnelSetup = function (context) {
                 'Beide Schlüssel, IPv4-Endpoint und freie Tunneladressen prüfen (/32 und optional /128).'), true);
             return;
         }
+        const interval = keepalive.value.trim();
+        if (!validInterval(interval)) {
+            notify(t('Enter a keepalive interval of 1–65535 seconds or leave it blank.',
+                'Für Keepalive 1–65535 Sekunden eingeben oder das Feld leer lassen.'),true);
+            return;
+        }
         const gateway = hop.value.trim();
         if (gateway && (!freeHop(inventory,gateway) || gateway === address(data.hosts[0]) || gateway === data.ip)) {
             notify(t('Choose a free private or CGNAT IPv4 address distinct from the tunnel and public endpoint.',
@@ -184,7 +196,7 @@ window.mvTunnelSetup = function (context) {
         }
         if (!window.confirm([t('Save a disabled instance and peer in WireGuard?', 'Deaktivierte Instanz und Peer in WireGuard speichern?'),
             label + ' · ' + peerName + ' · ' + endpoint.value, data.hosts.join(', ') + ' · AllowedIPs ' + data.allowed,
-            'WireGuard · Gateway ' + (gateway || '—'),
+            'WireGuard · Gateway ' + (gateway || '—') + ' · Keepalive ' + (interval ? interval + ' s' : t('off','aus')),
             t('The private key goes to the native WireGuard API on this firewall and will be included in configuration backups. No service changes.',
                 'Der private Schlüssel geht an die native WireGuard-API dieser Firewall und ist in Konfigurationssicherungen enthalten. Keine Dienständerung.')].join('\n'))) return;
         return exclusive(async () => {
@@ -193,18 +205,23 @@ window.mvTunnelSetup = function (context) {
             let peer, server, updated;
             try {
                 peer = await add('client',{enabled:'0',name:peerName,pubkey:pub,tunneladdress:data.allowed,
-                    serveraddress:data.ip,serverport:data.port});
+                    serveraddress:data.ip,serverport:data.port,...(interval ? {keepalive:interval} : {})});
                 if (peer && !inventory.clients.some(c => c.uuid === peer)) {
                     server = await add('server',{enabled:'0',name:label,privkey:secret,disableroutes:'1',
                         tunneladdress:data.hosts.join(','),peers:peer,...(gateway ? {gateway} : {})});
                 }
             } catch { /* A timeout can follow a successful write. Never retry or delete automatically. */ }
             try {
-                updated = await reload(server ? {server,peer} : undefined);
+                updated = await reload();
             } catch { /* Treat a failed read-back as unverified. */ }
-            if (server && updated?.servers.some(s=>s.uuid===server && s.enabled===false && s.peers.length===1 && s.peers[0]===peer &&
-                    (!gateway || s.gateway === gateway))
-                    && updated.clients.some(c=>c.uuid===peer && c.enabled===false)) {
+            const instance = updated?.servers.find(s=>s.uuid===server);
+            const client = updated?.clients.find(c=>c.uuid===peer);
+            if (server && !inventory.servers.some(s=>s.uuid===server) && instance?.enabled === false &&
+                instance.name === label && instance.disableroutes && instance.gateway === gateway &&
+                instance.tunneladdress.join(',') === data.hosts.join(',') &&
+                instance.peers.length===1 && instance.peers[0]===peer &&
+                client?.enabled === false && client.name === peerName && client.default4 && client.keepalive === interval) {
+                select(instance,client);
                 notify(t('Disabled tunnel created. Review and enable both entries in WireGuard, then assign the interface and gateway.',
                     'Tunnel deaktiviert angelegt. Beide Einträge in WireGuard prüfen und aktivieren, dann Interface und Gateway zuweisen.'));
             } else {
