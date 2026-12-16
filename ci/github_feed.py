@@ -98,7 +98,7 @@ def publish(channel, directory):
        f"OPNsense CE {release.CE} · FreeBSD 15 {release.ARCH} · {commit}\n\n"
        "Install **os-mullvad-rotator** from the signed repository. "
        "**mullvad-rotator-pq** is optional. Quantum resistance is experimental and off by default. "
-       "Live Mullvad negotiation still needs appliance testing.\n\n"
+       "[Live test results and limitations](https://ssakalis.github.io/opnsense-plugins/tests.html).\n\n"
        "[Repository setup](https://ssakalis.github.io/opnsense-plugins/distribution.html) · "
        "[Profile setup](https://ssakalis.github.io/opnsense-plugins/setup.html)\n\n"
        f"Confirm the public key SHA-256 independently before installation: `{release.sha(release.read(directory / release.PUB))}`",

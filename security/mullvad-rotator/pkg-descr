@@ -11,6 +11,12 @@ quantum resistance is off by default and intended for lab use only.
 Plugin Changelog
 ================
 
+0.5.1
+
+* Limit TCP segment size for the HTTPS exit check on low-MTU tunnels.
+* Read about the optional helper and inspect its source at
+  https://ssakalis.github.io/opnsense-plugins/helper-en.html
+
 0.5.0
 
 * Add experimental quantum resistance for single-hop and multihop.

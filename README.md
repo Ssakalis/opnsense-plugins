@@ -8,13 +8,17 @@ Diese Sammlung enthält unabhängige Plugins für OPNsense. Jedes Plugin hat ein
 
 | Plugin | Funktion | Ziel und Stand |
 | --- | --- | --- |
-| [os-mullvad-rotator](security/mullvad-rotator/README.md) | Serverwechsel für bestehende Mullvad-WireGuard-Tunnel, Zeitplan, Watchdog und ein Assistent für selektives Routing | OPNsense CE 26.7 amd64 · [0.5.0](security/mullvad-rotator/CHANGELOG.md) |
+| [os-mullvad-rotator](security/mullvad-rotator/README.md) | Serverwechsel für bestehende Mullvad-WireGuard-Tunnel, Zeitplan, Watchdog und ein Assistent für selektives Routing | OPNsense CE 26.7 amd64 · [0.5.1](security/mullvad-rotator/CHANGELOG.md) |
 
 [Über den signierten Stable-Kanal installieren](security/mullvad-rotator/README.md#installation-aus-dem-stable-kanal) · [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releases) · [Schnellstart für ein Gerät](security/mullvad-rotator/docs/Schnellstart.md)
 
 Vor der ersten Installation den Fingerabdruck des öffentlichen Schlüssels über einen unabhängigen, vertrauenswürdigen Kontakt bestätigen. Installation und Ausfallschutz dieser Version sind auf einer echten OPNsense noch zu prüfen.
 
-### Neu in 0.5.0
+### Neu in 0.5.1
+
+Der Rotator prüft den Mullvad-Ausstieg mit kleineren TCP-Segmenten, damit die HTTPS-Prüfung auch bei einer Tunnel-MTU von 1280 funktioniert.
+
+### Seit 0.5.0
 
 Für Single-Hop und Multihop gibt es unter **Profile** die experimentelle [Quantenresistenz](security/mullvad-rotator/docs/GUI.md#quantenresistenz-im-labor). Sie bleibt standardmäßig aus und erfordert ein separates FreeBSD-Hilfsprogramm sowie den vollständigen IPv4-Kill Switch. Die Einrichtung zunächst an einem eigenen Testtunnel durchführen.
 
@@ -65,7 +69,7 @@ This collection hosts independent community plugins for OPNsense. Each category 
 
 | Plugin | Purpose | Target and status |
 | --- | --- | --- |
-| [os-mullvad-rotator](security/mullvad-rotator/README.en.md) | Rotate an existing Mullvad WireGuard peer, schedule checks and review selective routing | OPNsense CE 26.7 amd64 · [0.5.0](security/mullvad-rotator/CHANGELOG.md) |
+| [os-mullvad-rotator](security/mullvad-rotator/README.en.md) | Rotate an existing Mullvad WireGuard peer, schedule checks and review selective routing | OPNsense CE 26.7 amd64 · [0.5.1](security/mullvad-rotator/CHANGELOG.md) |
 
 [Install from the signed stable channel](distribution/README.md#stable-channel-installation) · [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releases)
 

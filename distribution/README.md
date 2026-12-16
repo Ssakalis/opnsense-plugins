@@ -4,9 +4,9 @@
 
 ## Stable channel installation
 
-The community repository `SsakalisPlugins` targets **OPNsense CE 26.7 amd64**. Start in an isolated lab with independent console access and an encrypted backup. Installation, live WireGuard changes and client failover for version 0.5.0 still need acceptance testing on OPNsense.
+The community repository `SsakalisPlugins` targets **OPNsense CE 26.7 amd64**. Start in an isolated lab with independent console access and an encrypted backup. Check the [test report](../security/mullvad-rotator/docs/Tests.md) for the versions and scenarios exercised on OPNsense.
 
-1. In [Ssakalis/opnsense-plugins Releases](https://github.com/Ssakalis/opnsense-plugins/releases), locate the stable release tagged `opnsense-stable-<40-character-commit>` containing `os-mullvad-rotator-0.5.0.pkg`. Download `public.pem` and the tagged source archive. Review `distribution/release.py` from that exact revision. Transfer the reviewed script and the public key to the appliance as `/root/release.py` and `/root/public.pem`.
+1. In [Ssakalis/opnsense-plugins Releases](https://github.com/Ssakalis/opnsense-plugins/releases), locate the stable release tagged `opnsense-stable-<40-character-commit>` containing `os-mullvad-rotator-0.5.1.pkg`. Download `public.pem` and the tagged source archive. Review `distribution/release.py` from that exact revision. Transfer the reviewed script and the public key to the appliance as `/root/release.py` and `/root/public.pem`.
 2. Obtain the SHA-256 fingerprint of the exact public PEM through an independent trusted contact with the maintainer. Never use a private signing key on a client. Stop if the release, trusted fingerprint or signed feed is unavailable.
 3. In a root `sh` shell replace the placeholder below with the independently confirmed 64 lowercase hexadecimal characters. The tool appends the channel path to the project URL. The complete stable feed URL is `https://ssakalis.github.io/opnsense-plugins/26.7/amd64/stable/`.
 
@@ -65,10 +65,10 @@ The fingerprint is the lowercase 64-digit SHA-256 of the exact public PEM file i
 
 | Channel | Package version example | Intended use |
 | --- | --- | --- |
-| development | `0.5.0.a1780000000` | Lab builds. The suffix uses the source commit's Unix timestamp. |
-| stable | `0.5.0` | Reviewed, separately built and signed release from an approved commit. Test on the target appliance before relying on automation. |
+| development | `0.5.1.a1780000000` | Lab builds. The suffix uses the source commit's Unix timestamp. |
+| stable | `0.5.1` | Reviewed, separately built and signed release from an approved commit. Test on the target appliance before relying on automation. |
 
-Both channels use the same package name. Verify the ordering with `pkg version -t 0.5.0.a1780000000 0.5.0`. Expect `<`. A development build of the next release needs a higher base version than the last stable package. Bump the plugin version for every stable release. The self-hosted origin rejects older or changed equal-version snapshots. Repeat promotion of the identical signed snapshot is idempotent.
+Both channels use the same package name. Verify the ordering with `pkg version -t 0.5.1.a1780000000 0.5.1`. Expect `<`. A development build of the next release needs a higher base version than the last stable package. Bump the plugin version for every stable release. The self-hosted origin rejects older or changed equal-version snapshots. Repeat promotion of the identical signed snapshot is idempotent.
 
 ## 2. Build from a reviewed commit
 

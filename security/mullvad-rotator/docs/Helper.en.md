@@ -1,6 +1,6 @@
 # What does the helper do?
 
-**Standard rotation works without the helper, including multihop.** `mullvad-rotator-pq` is a separate program developed by this community project. It negotiates additional keys for experimental quantum resistance. The feature is off by default. Negotiation with live Mullvad servers remains unverified. Use an isolated lab for testing.
+**Standard rotation works without the helper, including multihop.** `mullvad-rotator-pq` is a separate program developed by this community project. It negotiates additional keys for experimental quantum resistance. The feature is off by default. In a [live 0.5.0 test](Tests.md), both relays negotiated keys successfully. The subsequent HTTPS exit check failed at MTU 1280. Use an isolated lab for testing.
 
 [Read the 0.5.0 source](https://github.com/Ssakalis/opnsense-plugins/tree/2c2387f2b66195d7d4386b5de1eff5fd4805a1fe/security/mullvad-rotator/pq) · [Signed release](https://github.com/Ssakalis/opnsense-plugins/releases/tag/opnsense-stable-2c2387f2b66195d7d4386b5de1eff5fd4805a1fe) · [Deutsch](Helper.md)
 

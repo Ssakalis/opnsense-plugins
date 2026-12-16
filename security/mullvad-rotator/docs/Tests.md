@@ -1,4 +1,12 @@
-# Testbericht für 0.3.0
+# Testbericht für Mullvad Rotator
+
+## Live-Test mit 0.5.0
+
+Am 16. Dezember 2026 auf OPNsense CE 26.7.11p1, FreeBSD 15.1 amd64 mit einem IPv4-Client und verwaltetem Kill Switch geprüft. Installation und Update aus der signierten Quelle sowie die Nachinstallation des Hilfsprogramms über den Rotator gelangen. Bei abgeschaltetem Tunnel scheiterten neue Verbindungen des Clients zu einem externen Ziel auf TCP 80 und 443. Nach dem Wiederverbinden bestätigte Mullvad den ursprünglichen Ausstieg.
+
+Bei zwei echten Multihop-Verbindungen mit Quantenresistenz gelangen Schlüsselaustausch, WireGuard-Handshake und Ping. Die HTTPS-Prüfung des Ausstiegs scheiterte mit MTU 1280. Der Rotator sperrte die Verbindung. Das Problem ließ sich auch ohne Quantenresistenz reproduzieren. FreeBSD meldete beim TLS-Verbindungsaufbau eine zu große Nachricht. Mit kleineren TCP-Segmenten am verbundenen Prüfsocket antwortete derselbe Dienst erfolgreich. Diese Tests decken weder IPv6 noch alle Ausfallszenarien ab.
+
+## Frühere Offline- und API-Tests mit 0.3.0
 
 Stand laut Testumgebung am 15. Dezember 2026. **Kein Produktivnachweis.** Getestet wurden Quellcode, temporäre Modelle, der gerenderte Inhalt der Seite, Skripte und öffentliche API-Verträge. Es gab keinen Zugriff auf eine produktive Firewall, keinen echten WireGuard-Wechsel und keinen praktischen Leak-Test.
 

@@ -1,6 +1,6 @@
 # Was macht das Hilfsprogramm?
 
-**Für die normale Rotation mit einem oder zwei Servern brauchst du es nicht.** `mullvad-rotator-pq` ist ein separates Programm aus diesem Community-Projekt. Es handelt zusätzliche Schlüssel für die experimentelle Quantenresistenz aus. Die Funktion ist standardmäßig aus. Der Austausch mit echten Mullvad-Servern ist noch nicht bestätigt. Bitte nur im isolierten Labor testen.
+**Für die normale Rotation mit einem oder zwei Servern brauchst du es nicht.** `mullvad-rotator-pq` ist ein separates Programm aus diesem Community-Projekt. Es handelt zusätzliche Schlüssel für die experimentelle Quantenresistenz aus. Die Funktion ist standardmäßig aus. Beim [Live-Test mit 0.5.0](Tests.md) gelang der Schlüsselaustausch mit beiden Servern. Die anschließende HTTPS-Prüfung scheiterte bei MTU 1280. Bitte nur im isolierten Labor testen.
 
 [Quellcode von 0.5.0 ansehen](https://github.com/Ssakalis/opnsense-plugins/tree/2c2387f2b66195d7d4386b5de1eff5fd4805a1fe/security/mullvad-rotator/pq) · [Signiertes Release](https://github.com/Ssakalis/opnsense-plugins/releases/tag/opnsense-stable-2c2387f2b66195d7d4386b5de1eff5fd4805a1fe) · [English](Helper.en.md)
 

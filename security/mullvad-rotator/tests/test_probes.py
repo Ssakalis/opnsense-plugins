@@ -2,8 +2,10 @@
 from datetime import datetime
 import json
 from pathlib import Path
+import socket
 import sys
 import unittest
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/opnsense/scripts/MullvadRotator"))
@@ -168,6 +170,61 @@ class Lab:
 
     def sent(self):
         return [call for call in self.calls if call[0] in ("tcp", "/sbin/ping", "https")]
+
+
+class ExitSocketTests(unittest.TestCase):
+    def setUp(self):
+        self.sock = self.enterContext(patch.object(socket, "socket")).return_value
+        self.sock.__enter__.return_value = self.sock
+        self.tls = self.enterContext(patch.object(probes.ssl, "create_default_context")).return_value
+
+    def test_limit_only_large_connected_segments_before_tls(self):
+        response = self.enterContext(patch.object(probes.http.client, "HTTPResponse"))
+        reply = response.return_value.__enter__.return_value
+        reply.status, reply.getheader.return_value, reply.read.return_value = 200, "identity", b'{}'
+        for mss in (1340, 1180, 1000):
+            with self.subTest(mss=mss):
+                self.sock.reset_mock()
+
+                def negotiated(level, option):
+                    self.sock.bind.assert_called_once_with(("10.1.1.9", 0))
+                    self.sock.connect.assert_called_once_with((ENDPOINT, 443))
+                    self.assertEqual((level, option), (socket.IPPROTO_TCP, socket.TCP_MAXSEG))
+                    return mss
+
+                def handshake(sock, server_hostname):
+                    self.assertIs(sock, self.sock)
+                    self.assertEqual(server_hostname, probes.CHECK_HOST)
+                    sock.getsockopt.assert_called_once()
+                    if mss > 1180:
+                        sock.setsockopt.assert_called_once_with(socket.IPPROTO_TCP, socket.TCP_MAXSEG, 1180)
+                    else:
+                        sock.setsockopt.assert_not_called()
+                    return self.tls
+
+                self.sock.getsockopt.side_effect = negotiated
+                self.tls.wrap_socket.side_effect = handshake
+                self.assertEqual(probes._fetch("10.1.1.9", ENDPOINT), {})
+
+    def test_mss_error_fails_closed_without_tls_or_retry(self):
+        lab = Lab()
+        lab.probes.fetch = probes._fetch
+        for negotiated in (OSError("cannot read MSS"), 0, 1340):
+            with self.subTest(negotiated=negotiated):
+                self.sock.reset_mock()
+                self.sock.getsockopt.side_effect = [negotiated]
+                self.sock.setsockopt.side_effect = OSError("cannot limit TCP segment")
+                result = lab.check(verify_exit=True)
+                self.assertFalse(result["verified"])
+                self.assertEqual(result["reason"], "exit_unavailable")
+                self.tls.wrap_socket.assert_not_called()
+                self.sock.connect.assert_called_once_with((lab.ip, 443))
+                self.sock.__exit__.assert_called_once()
+
+    def test_connectivity_only_probe_does_not_change_mss(self):
+        self.assertTrue(probes._tcp("10.1.1.9", ENDPOINT))
+        self.sock.getsockopt.assert_not_called()
+        self.sock.setsockopt.assert_not_called()
 
 
 class RuntimeTests(unittest.TestCase):

@@ -17,6 +17,7 @@ import health
 import quantum
 
 CHECK_HOST = "am.i.mullvad.net"
+EXIT_MAXSEG = 1180
 WG = "/usr/bin/wg"
 
 
@@ -58,6 +59,13 @@ def _fetch(source, dest):
     # Connect to the checked numeric address only. Retain the real name for TLS.
     ctx = ssl.create_default_context()
     with _bound(source, dest) as sock:
+        # FreeBSD can keep the WAN MSS even when PF routes this socket through
+        # a 1280-byte WireGuard tunnel. Limit the connected socket before TLS.
+        mss = sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG)
+        if mss <= 0:
+            return None
+        if mss > EXIT_MAXSEG:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG, EXIT_MAXSEG)
         with ctx.wrap_socket(sock, server_hostname=CHECK_HOST) as stream:
             request = f"GET /json HTTP/1.1\r\nHost: {CHECK_HOST}\r\nConnection: close\r\n\r\n"
             stream.sendall(request.encode("ascii"))
