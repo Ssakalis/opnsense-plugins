@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.3 · development build
+
+- Derive the instance public key from the imported private key in the browser. Without HTTPS and Web Crypto support for X25519, the wizard stops before creating the peer or instance.
+- Explain how to [repair a missing instance public key](docs/GUI.md) and [apply WireGuard again after interface assignment](docs/Gateway.md) so the Rotator can detect the tunnel and offer gateway creation.
+
 ## 0.4.2 · development build
 
 - Import optional PersistentKeepalive and verify the newly created disabled WireGuard objects before selecting them in a draft.

@@ -29,8 +29,12 @@ auf Überschneidungen prüfen. Den Vorschlag bei Bedarf ändern oder das Feld le
 um diesen Schritt zu überspringen.
 
 Instanz und Peer in WireGuard prüfen, aktivieren und anwenden. Das Interface
-zuweisen, aktivieren und anwenden. Anschließend den Rotator neu laden und den
-Tunnel auswählen. Bei bestehenden Instanzen verwendet der Assistent ausschließlich
+zuweisen, aktivieren und anwenden. Danach unter **VPN → WireGuard** nochmals
+**Anwenden** anklicken. Im Rotator **Neu laden → Neues Profil** wählen und den
+erkannten Tunnel übernehmen. Fehlt das System-Gateway und sind die Voraussetzungen
+erfüllt, erscheint **IPv4-Gateway anlegen**.
+
+Bei bestehenden Instanzen verwendet der Assistent ausschließlich
 deren gespeichertes Gateway. Fehlt es, in den erweiterten Einstellungen der
 WireGuard-Instanz konfigurieren. Der Rotator überschreibt keine bestehende Instanz.
 

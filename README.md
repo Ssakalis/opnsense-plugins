@@ -8,9 +8,13 @@ Diese Sammlung enthält unabhängige Plugins für OPNsense. Jedes Plugin hat ein
 
 | Plugin | Funktion | Ziel und Stand |
 | --- | --- | --- |
-| [os-mullvad-rotator](security/mullvad-rotator/README.md) | Serverwechsel für bestehende Mullvad-WireGuard-Tunnel, Zeitplan, Watchdog und ein Assistent für selektives Routing | OPNsense CE 26.7 · [0.4.2](security/mullvad-rotator/CHANGELOG.md) · **Laborversion** |
+| [os-mullvad-rotator](security/mullvad-rotator/README.md) | Serverwechsel für bestehende Mullvad-WireGuard-Tunnel, Zeitplan, Watchdog und ein Assistent für selektives Routing | OPNsense CE 26.7 · [0.4.3](security/mullvad-rotator/CHANGELOG.md) · **Laborversion** |
 
-### Neu in 0.4.2
+### Neu in 0.4.3
+
+Beim [Tunnelimport](security/mullvad-rotator/docs/GUI.md) leitet der Browser den öffentlichen Schlüssel der WireGuard-Instanz lokal ab. Dafür braucht er HTTPS und Web Crypto mit X25519.
+
+### Seit 0.4.2
 
 Der [Schnellstart](security/mullvad-rotator/docs/Schnellstart.md) führt vom WireGuard-Import bis zum Ausfalltest und zur täglichen Europa-Rotation. Beim Import lässt sich das Keepalive-Intervall übernehmen.
 
@@ -43,7 +47,7 @@ This collection hosts independent community plugins for OPNsense. Each category 
 
 | Plugin | Purpose | Target and status |
 | --- | --- | --- |
-| [os-mullvad-rotator](security/mullvad-rotator/README.en.md) | Rotate an existing Mullvad WireGuard peer, schedule checks and review selective routing | OPNsense CE 26.7 · [0.4.2](security/mullvad-rotator/CHANGELOG.md) · **Lab build** |
+| [os-mullvad-rotator](security/mullvad-rotator/README.en.md) | Rotate an existing Mullvad WireGuard peer, schedule checks and review selective routing | OPNsense CE 26.7 · [0.4.3](security/mullvad-rotator/CHANGELOG.md) · **Lab build** |
 
 New profiles use a single server. Enable **VPN → Mullvad Rotator → Profiles → Multihop** for separate entry and exit servers. Existing 0.1.0 profiles retain multihop. Preview and verify each mode change before enabling automation. Configure policy routing in OPNsense. The plugin can prefill a new draft from a detected tunnel. New GUI drafts start with scheduling off. Existing settings stay unchanged. Server filters now support scrolling and search.
 

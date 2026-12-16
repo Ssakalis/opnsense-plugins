@@ -9,9 +9,12 @@ Nach der [Installation](../README.md#manuelle-erstinstallation) **VPN → Mullva
 **Tunnel schon vorhanden?** Läuft die Instanz mit **Disable Routes**, einem eigenen aktiven Peer und zugewiesenem Interface, direkt zu Schritt 2 springen.
 
 1. **Neues Profil → Neuen WireGuard-Tunnel anlegen** öffnen. Einen freien Namen wie `Mullvad_1` eingeben und die Mullvad-Datei `.conf` auswählen. Die Datei enthält einen privaten Schlüssel. Niemals weitergeben.
-2. Tunneladresse, Endpoint und gegebenenfalls Keepalive prüfen. Das vorgeschlagene **WireGuard-IPv4-Gateway** muss frei sein. **Deaktiviert anlegen** bestätigen. Bei einem Fehler vor dem nächsten Versuch prüfen, ob der Peer schon existiert.
+2. Tunneladresse, Endpoint und gegebenenfalls Keepalive prüfen. Das vorgeschlagene **WireGuard-IPv4-Gateway** muss frei sein. **Deaktiviert anlegen** bestätigen. Der Browser leitet den öffentlichen Instanzschlüssel lokal ab. Ohne HTTPS und Web Crypto mit X25519 bricht der Import vor dem ersten Speichern ab. Bei einem Fehler vor dem nächsten Versuch prüfen, ob der Peer schon existiert.
 3. Unter **VPN → WireGuard** Peer und Instanz aktivieren. **Disable Routes** prüfen, WireGuard einschalten und Änderungen anwenden.
 4. Unter **Interfaces → Zuweisungen** das neue WireGuard-Gerät zuweisen. Das Interface aktivieren, beide IP-Konfigurationstypen auf **Keine** lassen und die Änderungen anwenden. [OPNsense-Anleitung zur Zuweisung](https://docs.opnsense.org/manual/how-tos/wireguard-selective-routing.html)
+5. Zurück unter **VPN → WireGuard** nochmals **Anwenden** anklicken. Erst danach kann der Rotator den zugewiesenen Tunnel beim Neuladen erkennen und die Gateway-Anlage anbieten.
+
+**Älterer Import ohne öffentlichen Instanzschlüssel?** Den [passenden Schlüssel nachtragen](GUI.md). Kein neues Schlüsselpaar erzeugen.
 
 ## 2. Gerät und Gateway zuordnen
 

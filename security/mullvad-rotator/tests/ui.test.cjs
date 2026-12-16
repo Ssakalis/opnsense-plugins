@@ -549,6 +549,7 @@ test('Native creation selects the disabled pair locally without touching an exis
     const fixture = detectedTunnel();
     const {get,requests,w} = await page('en-US',false,false,'multi',fixture);
     t.after(() => w.close());
+    Object.defineProperty(w,'crypto',{value:require('node:crypto').webcrypto});
     const inventory = fixture.inventory, existing = structuredClone(inventory.servers[0]);
     get('link_profiles').click();
     const panel = get('tunnel_setup');
@@ -571,8 +572,14 @@ test('Native creation selects the disabled pair locally without touching an exis
             tunneladdress:instance.tunneladdress.split(',')});
         return {ok:true,json:async()=>({result:'saved',uuid:uuid(peer ? 20 : 21)})};
     };
-    panel.querySelector('button').click();
-    await tick();
+    const create = panel.querySelector('button');
+    await new Promise(resolve => {
+        const observer = new w.MutationObserver(() => {
+            if (!create.disabled) { observer.disconnect(); resolve(); }
+        });
+        observer.observe(create,{attributes:true,attributeFilter:['disabled']});
+        create.click();
+    });
     assert.equal(get('server').value,uuid(21),get('msg').textContent);
     assert.equal(get('peer').value,uuid(20));
     assert.equal(get('name').value,'New');
@@ -647,6 +654,21 @@ test('Assigned WG gateway requires confirmation, verified native creation and pr
     assert.equal(get('name').value,'Keep draft');
     assert.ok(!button('Create IPv4 gateway'));
     assert.ok(requests.every(r=>r.method==='GET'));
+});
+
+test('A pending WireGuard apply after interface assignment explains how to unlock the gateway', async t => {
+    for (const [locale,action,hint] of [
+        ['de-DE','IPv4-Gateway anlegen',/VPN → WireGuard.*erneut „Anwenden“.*Rotator neu laden/],
+        ['en-US','Create IPv4 gateway',/VPN → WireGuard.*Apply again.*reload the Rotator/]
+    ]) {
+        const fixture = needsGateway();
+        fixture.inventory.servers[0].current = false;
+        const {w,get,button,requests} = await page(locale,false,false,'multi',fixture);
+        t.after(()=>w.close());
+        assert.match(get('gateway4').closest('tr').textContent,hint);
+        assert.ok(!button(action));
+        assert.ok(requests.every(r=>r.method==='GET'));
+    }
 });
 
 test('Gateway creation refuses unsafe, conflicting and stale inventory or an ambiguous system default', async t => {

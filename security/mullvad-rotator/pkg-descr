@@ -10,6 +10,11 @@ the firewall configuration before testing it on an isolated appliance.
 Plugin Changelog
 ================
 
+0.4.3
+
+* Derive the WireGuard instance public key locally before import.
+* Explain when to apply WireGuard again after interface assignment.
+
 0.4.2
 
 * Preserve optional PersistentKeepalive and verify tunnel creation.

@@ -5,8 +5,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {JSDOM} = require('jsdom');
+const {createPrivateKey,createPublicKey,webcrypto} = require('node:crypto');
 const key = Buffer.alloc(32, 1).toString('base64');
 const pub = Buffer.alloc(32, 2).toString('base64');
+const instancePublic = createPublicKey(createPrivateKey({
+    key:Buffer.concat([Buffer.from('302e020100300506032b656e04220420','hex'),Buffer.from(key,'base64')]),
+    format:'der',type:'pkcs8'
+})).export({format:'der',type:'spki'}).subarray(-32).toString('base64');
 const peer = '10000000-0000-4000-8000-000000000001', server = '20000000-0000-4000-8000-000000000002';
 const config = ['[Interface]', 'PrivateKey = ' + key, 'Address = 10.1.2.3/32, fc00::1/128', 'DNS = 10.64.0.1',
     '[Peer]','PublicKey = ' + pub,'AllowedIPs = 0.0.0.0/0, ::/0','Endpoint = 198.51.100.1:51820'].join('\n');
@@ -16,6 +21,7 @@ function lab({url = 'https://test.invalid/', fail = '', confirm = true} = {}) {
     const {window:w} = new JSDOM('<html lang="en"><base href="https://elsewhere.invalid/"><body><div id="mv_msg"></div></body></html>',
         {runScripts:'outside-only', url});
     const d = w.document;
+    if (fail !== 'crypto') Object.defineProperty(w,'crypto',{value:webcrypto});
     const posts = [], messages = [], reloads = [], selections = [];
     w.HTMLElement.prototype.scrollIntoView = () => {};
     for (const script of ['common','setup']) {
@@ -30,7 +36,8 @@ function lab({url = 'https://test.invalid/', fail = '', confirm = true} = {}) {
         return {ok:true,json:async () => ({result:'saved',uuid:fail === 'id' ? key : uuid})};
     };
     const inventory = {supported:true,enabled:true,servers:[{name:'Existing',uuid:'old',tunneladdress:['10.0.0.1/24']}], clients:[]};
-    const panel = w.mvTunnelSetup({inventory, exclusive:work => work(), select:(s,c)=>selections.push([s.uuid,c.uuid]), reload:async () => {
+    let running;
+    const panel = w.mvTunnelSetup({inventory, exclusive:work => (running=work()), select:(s,c)=>selections.push([s.uuid,c.uuid]), reload:async () => {
         reloads.push(true);
         const s = posts[1]?.body.server, c = posts[0].body.client;
         return {servers:[{uuid:server,enabled:fail === 'verify',peers:[peer],gateway:s?.gateway || '',name:s?.name,
@@ -49,6 +56,7 @@ function lab({url = 'https://test.invalid/', fail = '', confirm = true} = {}) {
     async function submit() {
         panel.querySelector('button').click();
         panel.querySelector('button')?.click();
+        await running;
         await tick();
         assert.ok(!JSON.stringify({messages,reloads,html:d.body.innerHTML}).includes(key));
         assert.equal(w.localStorage.length + w.sessionStorage.length,0);
@@ -72,14 +80,28 @@ test('Native wizard creates one disabled peer and bound instance, never applies 
     }
     assert.deepEqual(l.posts[0].body,{client:{enabled:'0',name:'New_peer',pubkey:pub,tunneladdress:'0.0.0.0/0,::/0',
         serveraddress:'198.51.100.1', serverport:'51820'}});
-    assert.deepEqual(l.posts[1].body,{server:{enabled:'0',name:'New',privkey:key,tunneladdress:'10.1.2.3/32,fc00::1/128',
+    assert.deepEqual(l.posts[1].body,{server:{enabled:'0',name:'New',privkey:key,pubkey:instancePublic,tunneladdress:'10.1.2.3/32,fc00::1/128',
         disableroutes:'1',peers:peer,gateway:'10.1.2.2'}});
     assert.equal(l.messages.length,1);
     assert.match(l.messages[0],/10\.1\.2\.2/);
     assert.deepEqual(l.selections,[[server,peer]]);
     assert.equal(l.field('Private key').value,'');
-    assert.match(l.d.getElementById('mv_msg').textContent,/created/);
+    assert.match(l.d.getElementById('mv_msg').textContent,/created.*interface.*WireGuard.*Apply again.*reload the Rotator/);
     l.w.close();
+});
+
+test('Stop before creating a peer when X25519 is unavailable or the peer is the local instance', async () => {
+    for (const fail of ['crypto','self']) {
+        const l = lab({fail});
+        l.field('Instance name').value = 'New';
+        await l.upload(fail === 'self' ? config.replace(pub,instancePublic) : config);
+        await l.submit();
+        assert.equal(l.posts.length,0);
+        assert.equal(l.reloads.length,0);
+        assert.equal(l.field('Private key').value,'');
+        assert.match(l.d.getElementById('mv_msg').textContent,fail === 'crypto' ? /X25519/ : /peer public key/i);
+        l.w.close();
+    }
 });
 
 const interval = 'Keepalive (seconds, optional)';

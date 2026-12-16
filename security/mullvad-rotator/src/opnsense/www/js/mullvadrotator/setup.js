@@ -88,6 +88,26 @@ window.mvTunnelSetup = function (context) {
     for (const field of [hop,endpoint,keepalive,privateKey,publicKey]) field.oninput = () => {selection++;};
     const validInterval = value => !value || (/^[1-9]\d{0,4}$/.test(value) && Number(value) <= 65535);
     const validKey = key => /^[A-Za-z0-9+/]{43}=$/.test(key) && btoa(atob(key)) === key && !/^A{43}=$/.test(key);
+    // CE's peer generator and diagnostics use server.pubkey. Apply never fills it.
+    async function instancePublicKey(secret) {
+        // RFC 8410: PKCS#8 wrapper for a raw 32-byte X25519 private key.
+        const encoded = new Uint8Array(48);
+        encoded.set([0x30,0x2e,0x02,0x01,0,0x30,0x05,0x06,0x03,0x2b,0x65,0x6e,0x04,0x22,0x04,0x20]);
+        const raw = atob(secret);
+        for (let i=0; i<32; i++) encoded[i+16] = raw.charCodeAt(i);
+        let key;
+        try {
+            key = await crypto.subtle.importKey('pkcs8',encoded,'X25519',false,['deriveBits']);
+        } finally {
+            encoded.fill(0);
+        }
+        // RFC 7748 §6.1: X25519 with base point 9 yields the public key.
+        const base = new Uint8Array(32);
+        base[0] = 9;
+        const point = await crypto.subtle.importKey('raw',base,'X25519',false,[]);
+        const bytes = await crypto.subtle.deriveBits({name:'X25519',public:point},key,256);
+        return btoa(String.fromCharCode(...new Uint8Array(bytes)));
+    }
     const {ipv4,freeHop,add} = mvNative;
     const address = cidr => {
         const ip = cidr.split('/')[0];
@@ -202,12 +222,26 @@ window.mvTunnelSetup = function (context) {
         return exclusive(async () => {
             const secret = privateKey.value, pub = publicKey.value;
             clear();
+            let local;
+            try {
+                local = await instancePublicKey(secret);
+            } catch { /* Never display key material or WebCrypto errors. */ }
+            if (!validKey(local)) {
+                notify(t('Cannot derive the instance public key. Use a browser with X25519 support over HTTPS. Nothing saved.',
+                    'Instanzschlüssel konnte nicht berechnet werden. Browser mit X25519-Unterstützung über HTTPS verwenden. Nichts gespeichert.'),true);
+                return;
+            }
+            if (local === pub) {
+                notify(t('The peer public key matches this instance. Enter the Mullvad relay public key.',
+                    'Der Peer-Schlüssel gehört zu dieser Instanz. Öffentlichen Schlüssel des Mullvad-Servers eingeben.'),true);
+                return;
+            }
             let peer, server, updated;
             try {
                 peer = await add('client',{enabled:'0',name:peerName,pubkey:pub,tunneladdress:data.allowed,
                     serveraddress:data.ip,serverport:data.port,...(interval ? {keepalive:interval} : {})});
                 if (peer && !inventory.clients.some(c => c.uuid === peer)) {
-                    server = await add('server',{enabled:'0',name:label,privkey:secret,disableroutes:'1',
+                    server = await add('server',{enabled:'0',name:label,privkey:secret,pubkey:local,disableroutes:'1',
                         tunneladdress:data.hosts.join(','),peers:peer,...(gateway ? {gateway} : {})});
                 }
             } catch { /* A timeout can follow a successful write. Never retry or delete automatically. */ }
@@ -222,8 +256,8 @@ window.mvTunnelSetup = function (context) {
                 instance.peers.length===1 && instance.peers[0]===peer &&
                 client?.enabled === false && client.name === peerName && client.default4 && client.keepalive === interval) {
                 select(instance,client);
-                notify(t('Disabled tunnel created. Review and enable both entries in WireGuard, then assign the interface and gateway.',
-                    'Tunnel deaktiviert angelegt. Beide Einträge in WireGuard prüfen und aktivieren, dann Interface und Gateway zuweisen.'));
+                notify(t('Disabled tunnel created. Review, enable and apply both WireGuard entries. Assign and enable the interface. Under VPN → WireGuard click Apply again, then reload the Rotator to create the gateway.',
+                    'Tunnel deaktiviert angelegt. Beide WireGuard-Einträge prüfen, aktivieren und anwenden. Interface zuweisen und aktivieren. Unter VPN → WireGuard erneut „Anwenden“ wählen, dann den Rotator neu laden und das Gateway anlegen.'));
             } else {
                 notify((peer ? t('Peer saved. ', 'Peer gespeichert. ') : '') +
                     t('Creation not confirmed. Check WireGuard entries and permissions before retrying.',
@@ -253,6 +287,11 @@ window.mvGatewaySetup = function (panel,context) {
     if (!server?.gateway) {
         panel.append(el('span',t('Set the IPv4 gateway on the WireGuard instance first, then apply and reload.',
             'Zuerst das IPv4-Gateway der WireGuard-Instanz eintragen, anwenden und neu laden.')));
+        return;
+    }
+    if (server.enabled && server.current === false) {
+        panel.append(note(t('After assigning the interface, go to VPN → WireGuard and click Apply again. Then reload the Rotator.',
+            'Nach der Interface-Zuweisung unter VPN → WireGuard erneut „Anwenden“ wählen. Danach den Rotator neu laden.'),'warning'));
         return;
     }
     const name = 'MVR_' + server.interface.toUpperCase();

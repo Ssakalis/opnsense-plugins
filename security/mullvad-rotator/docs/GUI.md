@@ -33,16 +33,27 @@ Keine Konfiguration mit zusätzlichem PSK oder eigenen Skripten verwenden.
 Das Feld **Keepalive (Sekunden, optional)** übernimmt `PersistentKeepalive` aus der Datei.
 Ein Wert von 1 bis 65535 legt das Intervall in Sekunden fest. Leer lassen, um Keepalive zu deaktivieren.
 
+Der Browser leitet den öffentlichen Instanzschlüssel lokal aus dem privaten Schlüssel ab.
+Dazu benötigt er HTTPS und Web Crypto mit X25519. Scheitert die Ableitung, bricht der
+Assistent vor dem ersten POST ab.
+
 **Deaktiviert anlegen** speichert nach Bestätigung zunächst den Peer und dann die Instanz
 mit **Disable Routes** direkt in OPNsense. Dazu ist das native WireGuard-Konfigurationsrecht
 erforderlich. Der private Schlüssel geht über HTTPS an die native Instanzverwaltung und steht
 danach in der OPNsense-Konfiguration und ihren Sicherungen. Im Rotator-Profil stehen nur die
 Zuordnungen. Die neue Instanz und den Peer unter **VPN → WireGuard** prüfen und dort gezielt
-aktivieren. Das Interface zuweisen und das Inventar neu laden. Bei fehlendem System-Gateway
+aktivieren und anwenden. Das Interface zuweisen, aktivieren und anwenden.
+Dann unter **VPN → WireGuard** erneut **Anwenden** anklicken. Im Rotator **Neu laden**
+wählen und den erkannten Tunnel übernehmen. Bei fehlendem System-Gateway
 unter **Profile** das [IPv4-Gateway anlegen](Gateway.md), unter **System → Gateways**
 prüfen und anwenden. Anschließend den Tunnel prüfen.
 Nach einem Abbruch zuerst in WireGuard nach den neu angelegten Einträgen sehen. Die beiden
 Speichervorgänge sind getrennt. Das Verwerfen eines Entwurfs löscht keine WireGuard-Objekte.
+
+**Älterer Import ohne öffentlichen Instanzschlüssel** – Die Instanz unter **VPN → WireGuard**
+bearbeiten. Nur den überprüften öffentlichen Schlüssel zum vorhandenen privaten Schlüssel
+der Instanz eintragen. Der öffentliche Schlüssel des Peers gehört zum Mullvad-Server.
+Kein neues Schlüsselpaar erzeugen. Speichern und anwenden.
 
 **Bestehender Tunnel** – Wer nur eine lokale Datei mit einem vorhandenen Peer vergleichen
 möchte, verwendet den [lokalen Abgleich](Mullvad.md). Dafür genügt eine bereinigte Datei
