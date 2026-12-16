@@ -4,7 +4,7 @@
 
 **Since 0.6.0**, one switch enables ML-KEM-1024 and HQC-256 together. The helper combines both results into an additional key for each relay, following the [Mullvad app protocol](https://github.com/mullvad/mullvadvpn-app/tree/main/talpid-tunnel-config-client). If a relay returns only one of the two required values, the helper aborts the exchange. An existing 0.5.x connection needs a fresh negotiation.
 
-[0.6.0 source](https://github.com/Ssakalis/opnsense-plugins/tree/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/pq) · [Stable 0.6.0](https://github.com/Ssakalis/opnsense-plugins/releases/tag/opnsense-stable-c92eb359cdeb3d1001972b1021ecf8cd2dd90e31) · [Test report](Tests.md) · [Deutsch](Helper.md)
+[0.6.1 source](https://github.com/Ssakalis/opnsense-plugins/tree/9efdfdafb3c62fbd4b074af6c1e31df7b01f68c5/security/mullvad-rotator/pq) · [Stable 0.6.1](https://github.com/Ssakalis/opnsense-plugins/releases/tag/opnsense-stable-9efdfdafb3c62fbd4b074af6c1e31df7b01f68c5) · [Test report](Tests.md) · [Deutsch](Helper.md)
 
 ## What happens during installation?
 
@@ -27,14 +27,14 @@ A failed activation can leave the test client without internet access. Before re
 
 ## How can I verify it?
 
-Use the [release](https://github.com/Ssakalis/opnsense-plugins/releases) matching your package version and commit. The following example and checksums apply only to Stable 0.6.0.
+Use the [release](https://github.com/Ssakalis/opnsense-plugins/releases) matching your package version and commit. The following example and checksums apply only to Stable 0.6.1.
 
-For the exact 0.6.0 code, open the source archive attached to the [release](https://github.com/Ssakalis/opnsense-plugins/releases/tag/opnsense-stable-c92eb359cdeb3d1001972b1021ecf8cd2dd90e31) containing `mullvad-rotator-pq-0.6.0.pkg`. Look under `security/mullvad-rotator/pq`. The current [exchange code](https://github.com/Ssakalis/opnsense-plugins/blob/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/pq/exchange.go) uses Go’s `crypto/mlkem` and the [bundled PQClean HQC code](https://github.com/Ssakalis/opnsense-plugins/tree/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/pq/internal/hqc). You can also inspect the [installer](https://github.com/Ssakalis/opnsense-plugins/blob/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/src/opnsense/scripts/MullvadRotator/companion.py), the [Rotator integration](https://github.com/Ssakalis/opnsense-plugins/blob/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/src/opnsense/scripts/MullvadRotator/quantum.py) and the [WireGuard handoff](https://github.com/Ssakalis/opnsense-plugins/blob/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/pq/main.go). The source links point to the exact 0.6.0 release commit.
+For the exact 0.6.1 code, open the source archive attached to the [release](https://github.com/Ssakalis/opnsense-plugins/releases/tag/opnsense-stable-9efdfdafb3c62fbd4b074af6c1e31df7b01f68c5) containing `mullvad-rotator-pq-0.6.1.pkg`. Look under `security/mullvad-rotator/pq`. The current [exchange code](https://github.com/Ssakalis/opnsense-plugins/blob/9efdfdafb3c62fbd4b074af6c1e31df7b01f68c5/security/mullvad-rotator/pq/exchange.go) uses Go’s `crypto/mlkem` and the [bundled PQClean HQC code](https://github.com/Ssakalis/opnsense-plugins/tree/9efdfdafb3c62fbd4b074af6c1e31df7b01f68c5/security/mullvad-rotator/pq/internal/hqc). You can also inspect the [installer](https://github.com/Ssakalis/opnsense-plugins/blob/9efdfdafb3c62fbd4b074af6c1e31df7b01f68c5/security/mullvad-rotator/src/opnsense/scripts/MullvadRotator/companion.py), the [Rotator integration](https://github.com/Ssakalis/opnsense-plugins/blob/9efdfdafb3c62fbd4b074af6c1e31df7b01f68c5/security/mullvad-rotator/src/opnsense/scripts/MullvadRotator/quantum.py) and the [WireGuard handoff](https://github.com/Ssakalis/opnsense-plugins/blob/9efdfdafb3c62fbd4b074af6c1e31df7b01f68c5/security/mullvad-rotator/pq/main.go). The source links point to the exact 0.6.1 release commit.
 
 Compare the SHA-256 of your download with its entry under `files` in the verified signed manifest `release.json` for that release. Check the [repository key independently](../../../distribution/README.md#stable-channel-installation).
 
 ```sh
-sha256 -q mullvad-rotator-pq-0.6.0.pkg
+sha256 -q mullvad-rotator-pq-0.6.1.pkg
 ```
 
 On a firewall with the package installed, check its version, files and integrity without running the helper.
@@ -48,9 +48,16 @@ sha256 -q /usr/local/libexec/mullvad-rotator-pq
 
 If a check fails, stop and verify the installation before opening the Rotator. [Build the helper locally](Build.md#optional-freebsd-helper)
 
-### SHA-256 for Stable 0.6.0 on FreeBSD amd64
+### SHA-256 for Stable 0.6.1 on FreeBSD amd64
 
 Three FreeBSD builds and the installed helper matched byte for byte. The [live test](Tests.md) covered single-hop and multihop with both algorithms.
+
+- Package `mullvad-rotator-pq-0.6.1.pkg` · `65b128de88c94686084acb091f450d868cb9051af3fb3021d2ffacb1841eb304`
+- Extracted executable · `e728541e9d2cb36297658fa619fc6ef071914203cd2442d91fc5584e3a8720b5`
+
+### Archived checksums for 0.6.0
+
+[Stable 0.6.0](https://github.com/Ssakalis/opnsense-plugins/releases/tag/opnsense-stable-c92eb359cdeb3d1001972b1021ecf8cd2dd90e31) · Source [0.6.0](https://github.com/Ssakalis/opnsense-plugins/tree/c92eb359cdeb3d1001972b1021ecf8cd2dd90e31/security/mullvad-rotator/pq)
 
 - Package `mullvad-rotator-pq-0.6.0.pkg` · `f948b0a903023f1ce0a72819babce69e597228bc92812a9a8dfdf57d63dbec23`
 - Extracted executable · `e728541e9d2cb36297658fa619fc6ef071914203cd2442d91fc5584e3a8720b5`

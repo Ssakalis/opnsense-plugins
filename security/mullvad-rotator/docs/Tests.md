@@ -1,5 +1,23 @@
 # Testbericht für Mullvad Rotator
 
+## Live-Test mit 0.6.1
+
+**Der Rotator passte die MTU bei jedem Wechsel automatisch an.** Am 16. Dezember 2026 haben wir Plugin und Hilfsprogramm über die signierte Paketquelle von 0.6.0 auf 0.6.1 aktualisiert. Der Test lief auf OPNsense CE 26.7.11p1 mit einem IPv4-Client. Das MTU-Feld in WireGuard war leer. Die laufende Schnittstelle hatte vor dem Test eine MTU von 1420 Byte.
+
+| Schritt | Gemessene MTU |
+|---|---:|
+| Entwurf speichern und Vorschau öffnen | 1420 Byte |
+| Multihop mit Quantenresistenz übernehmen | 1280 Byte |
+| Mit Quantenresistenz zu Single-Hop wechseln | 1420 Byte |
+| Erneut Multihop mit Quantenresistenz übernehmen | 1280 Byte |
+| Quantenresistenz ausschalten und ursprüngliches Profil wiederherstellen | 1420 Byte |
+
+Die MTU änderte sich jeweils erst beim Übernehmen. Der Rotator bestätigte die Ausstiege und ordnete den geschützten Sitzungen ML-KEM-1024 und HQC-256 zu. Der Client bestätigte die erwarteten Ausstiege für beide geschützten Betriebsarten und das ursprüngliche Serverpaar. Die WireGuard-Instanzen, die MTU des Kontrolltunnels und die geladenen Filter- und NAT-Regeln blieben unverändert.
+
+Im [FreeBSD-Test](https://github.com/Ssakalis/opnsense-plugins/actions/runs/49813082268) prüften wir an einer isolierten WireGuard-Schnittstelle zusätzlich die Rotation, eine simulierte Neuverbindung und die Rücknahme der MTU nach einem erzwungenen Fehler. Modell und Gegenstellen waren dort simuliert. Auf der Firewall blieb der IPv4-Kill-Switch geladen. Den Ausfalltest aus 0.6.0 haben wir bei diesem Update nicht wiederholt.
+
+[Signierter Build](https://github.com/Ssakalis/opnsense-plugins/actions/runs/49813084804) · [Prüfung der öffentlichen Paketquelle](https://github.com/Ssakalis/opnsense-plugins/actions/runs/49816370907) · [Quellcode und Prüfsummen](Helper.md)
+
 ## Live-Test mit 0.6.0
 
 **Der hybride Schlüsselaustausch funktionierte mit einem und mit zwei echten Mullvad-Servern.** Am 16. Dezember 2026 haben wir den Rotator und das optionale Hilfsprogramm über die signierte Paketquelle von 0.5.1 auf 0.6.0 aktualisiert. Die Testumgebung lief mit OPNsense CE 26.7.11p1 und FreeBSD 15.1 amd64. Für den Test nutzten wir IPv4 und MTU 1280.
