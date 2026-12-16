@@ -1,6 +1,6 @@
 # Build and test os-mullvad-rotator
 
-Version 0.5.1 targets **OPNsense Community 26.7 amd64**. For a signed installation follow the [stable channel instructions](../../../distribution/README.md#stable-channel-installation). The procedures below cover isolated lab builds and acceptance tests.
+Version 0.6.0 targets **OPNsense Community 26.7 amd64**. For a signed installation follow the [stable channel instructions](../../../distribution/README.md#stable-channel-installation). The procedures below cover isolated lab builds and acceptance tests.
 The [release notes](https://github.com/opnsense/changelog/blob/master/community/26.7/26.7)
 and [build settings](https://github.com/opnsense/tools/blob/master/config/26.7/build.conf)
 specify FreeBSD 15.1, PHP 8.5 and Python 3.13. Check the actual patch levels
@@ -32,13 +32,19 @@ The experimental **Quantum resistance** option requires a separate executable. W
 
 ### Manual alternative
 
-Build the helper on a trusted host with Go 1.26 or later from the same reviewed revision as the plugin. To reproduce Stable 0.5.1, use Go 1.27.5 with the [0.5.1 source archive](https://github.com/Ssakalis/opnsense-plugins/releases/tag/opnsense-stable-a85779ad3bf54a645882886233eed07dec8f660d) and compare the executable SHA-256 with the [published digest](Helper.en.md#how-can-i-verify-it). Start in `security/mullvad-rotator`. The first run downloads Go modules.
+Build the 0.6.0 helper on a trusted FreeBSD 15.1 amd64 builder with Go 1.27.5 and the system C compiler. Use the same reviewed commit as the plugin. Go provides `crypto/mlkem` and cgo builds the bundled PQClean HQC-256 code. Start in `security/mullvad-rotator`. The first run downloads Go modules.
 
 ```sh
+set -eu
 cd pq
+export CGO_ENABLED=1 CC=/usr/bin/cc GOTOOLCHAIN=local GOWORK=off GOENV=off
+out=$(mktemp -d /tmp/mvr-build.XXXXXXXX)
+go mod download
+go mod verify
 go test -mod=readonly ./...
-CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -mod=readonly -trimpath -buildvcs=false -ldflags='-s -w' -o /tmp/mullvad-rotator-pq .
-openssl dgst -sha256 /tmp/mullvad-rotator-pq
+go build -mod=readonly -trimpath -buildvcs=false -ldflags='-s -w' -o "$out/mullvad-rotator-pq" .
+test "$("$out/mullvad-rotator-pq" version)" = mvr-pq-2
+sha256 "$out/mullvad-rotator-pq"
 ```
 
 Alternatively, open a successful [FreeBSD quantum transport](https://github.com/Ssakalis/opnsense-plugins/actions/workflows/quantum.yml) push run for that commit. Within seven days, extract `mullvad-rotator-pq` and `SHA256` from `mullvad-rotator-pq-freebsd-amd64-<commit>`. Use a trusted build source. A matching digest alone cannot authenticate a download.
@@ -64,7 +70,7 @@ git clone --branch stable/26.7 --single-branch https://github.com/opnsense/plugi
 git -C /usr/plugins-rotator checkout --detach 79dbe8caaa0445850861a360923566638a10ec7f
 python3 -B tests/test_package.py -v
 sh tools/build.sh /usr/plugins-rotator
-pkg info -l -F work/pkg/os-mullvad-rotator-0.5.1.pkg
+pkg info -l -F work/pkg/os-mullvad-rotator-0.6.0.pkg
 ```
 
 The helper stages a copy under the framework's `security` directory,
@@ -89,9 +95,9 @@ to the VM, compare its digest with the builder output and inspect its contents.
 Local packages are unsigned. Confirm their provenance before installing.
 
 ```sh
-sha256 ./os-mullvad-rotator-0.5.1.pkg
-pkg info -l -F ./os-mullvad-rotator-0.5.1.pkg
-pkg add ./os-mullvad-rotator-0.5.1.pkg &&
+sha256 ./os-mullvad-rotator-0.6.0.pkg
+pkg info -l -F ./os-mullvad-rotator-0.6.0.pkg
+pkg add ./os-mullvad-rotator-0.6.0.pkg &&
     /usr/local/opnsense/scripts/firmware/register.php install os-mullvad-rotator
 pkg info -l os-mullvad-rotator
 configctl configd actions | grep mullvadrotator
@@ -112,9 +118,9 @@ Confirm that **System → Firmware → Plugins** lists it without a misconfigura
    twice and verify no rotation or WireGuard reload. On a configured system
    this command can perform real work. The startup hook invokes
    `configctl mullvadrotator recover` before the core starts cron.
-4. To test an upgrade, start from a separate 0.1.0, 0.2.0, 0.3.0, 0.4.0, 0.4.1, 0.4.2, 0.4.3, 0.4.4, 0.4.5 or 0.5.0 snapshot. Pause all
+4. To test an upgrade, start from a separate 0.1.0, 0.2.0, 0.3.0, 0.4.0, 0.4.1, 0.4.2, 0.4.3, 0.4.4, 0.4.5, 0.5.0 or 0.5.1 snapshot. Pause all
    profiles, confirm there is no pending recovery and install the reviewed
-   package with `pkg add -f ./os-mullvad-rotator-0.5.1.pkg`. After a successful
+   package with `pkg add -f ./os-mullvad-rotator-0.6.0.pkg`. After a successful
    upgrade, repeat the registration command above. Verify that
    legacy drafts and active policies without the `multihop` field still use
    multihop. A blank GUI draft should default to single-hop on UDP 51820
@@ -122,9 +128,12 @@ Confirm that **System → Firmware → Plugins** lists it without a misconfigura
    quantum resistance defaults to off for new profiles and older profiles without
    this field. Verify that upgrades preserve explicit settings. Before resuming a
    profile with quantum resistance enabled, confirm that the helper matches the
-   installed plugin version and source revision. Verify that
+   installed plugin version and source revision. For upgrades from 0.5.x,
+   confirm that an older session cannot appear as hybrid. Reapply the
+   profile to negotiate both algorithms and check the new session.
+   Reapplying resumes the profile. Verify that
    the upgrade preserves existing schedules, IPv6 policies and kill switches.
-   Compare the live peer with its pre-upgrade values and check that one
+   Compare the live peer with the expected selection and check that one
    cron entry, the expected actions and all three privileges remain.
    Repeat the install to check idempotence. Test an explicit mode change
    using [the lab plan](Lab.md) before resuming scheduled changes.

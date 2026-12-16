@@ -14,6 +14,7 @@ import sys
 from catalog import valid_key
 from storage import require
 
+SUITE = 'ML-KEM-1024 + HQC-256'
 HELPER = Path('/usr/local/libexec/mullvad-rotator-pq')
 RUN = Path('/var/run/mullvadrotator')
 
@@ -31,7 +32,7 @@ def available():
         return (sys.platform.startswith('freebsd') and stat.S_ISREG(attrs.st_mode)
                 and attrs.st_uid == 0 and not attrs.st_mode & 0o022 and os.access(HELPER, os.X_OK)
                 and subprocess.check_output([str(HELPER), 'version'], env={}, timeout=2,
-                                            stderr=subprocess.DEVNULL) == b'mvr-pq-1\n')
+                                            stderr=subprocess.DEVNULL) == b'mvr-pq-2\n')
     except (OSError, subprocess.SubprocessError):
         return False
 
@@ -73,7 +74,8 @@ def session(p, target, command):
     """Match the current public identity as well as the per-rotation endpoint."""
     try:
         record = json.loads((RUN / ('pq-' + p['id'] + '.json')).read_bytes())
-        if record['target'] != target or record['multi'] is not p['multihop']:
+        if (record['suite'] != SUITE or record['target'] != target
+                or record['multi'] is not p['multihop']):
             return None
         if p['multihop']:
             os.kill(record['pid'], 0)
@@ -108,7 +110,7 @@ def connect(store, p, source, target, relays, pair, recheck):
     try:
         proc.stdin.write(json.dumps(request).encode('ascii') + b'\n')
         proc.stdin.flush()
-        require(_line(proc, 60) == b'ready\n', 'quantum_failed')
+        require(_line(proc, 60) == b'ready mvr-pq-2\n', 'quantum_failed')
         with store.lock('publication', shared=True, wait=True), store.lock('config', wait=True):
             recheck()
             proc.stdin.write(b'commit\n')
@@ -116,14 +118,14 @@ def connect(store, p, source, target, relays, pair, recheck):
             receipt = json.loads(_line(proc, 32))
             local, endpoint = receipt['local'], receipt['endpoint']
             host, port = endpoint.rsplit(':', 1)
-            require(valid_key(local) and 1 <= int(port) <= 65535
+            require(receipt['suite'] == SUITE and valid_key(local) and 1 <= int(port) <= 65535
                     and (host == '127.0.0.1' if p['multihop'] else
                          ipaddress.ip_address(host.strip('[]')) == ipaddress.ip_address(request['EntryIP'])
                          and port == '51820'), 'quantum_failed')
             if not p['multihop']:
                 require(proc.wait(timeout=3) == 0, 'quantum_failed')
             store.write('pq-' + p['id'], dict(local=local, endpoint=endpoint, peer=request['ExitKey'],
-                                             target=target, multi=p['multihop'], pid=proc.pid), True)
+                                             target=target, multi=p['multihop'], pid=proc.pid, suite=SUITE), True)
             done = True
     except (OSError, KeyError, TypeError, subprocess.SubprocessError, json.JSONDecodeError):
         raise ValueError('quantum_failed') from None

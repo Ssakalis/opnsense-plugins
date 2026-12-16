@@ -2,6 +2,9 @@
 # Ship the license and notice files for the exact target dependency graph.
 set -eu
 cat ../LICENSE
+printf '\nPQClean HQC-256 (pqcrypto-hqc 0.2.2, clean)\n\n'
+cat internal/hqc/LICENSE
+head -n 6 internal/hqc/fips202.c
 printf '\nGo standard library\n\n'
 root=$(go env GOROOT)
 if [ -f "$root/LICENSE" ]; then

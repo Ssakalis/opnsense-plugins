@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"crypto/mlkem"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net"
@@ -12,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Ssakalis/opnsense-plugins/security/mullvad-rotator/pq/internal/hqc"
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
@@ -107,31 +109,57 @@ func negotiate(ctx context.Context, source netip.Addr, original, freshPublic wgt
 	return registerPeer(ctx, client, original.PublicKey(), freshPublic)
 }
 
-// Mullvad's RegisterPeerV1 protocol accepts a single ML-KEM-1024 key.
-// With one KEM its 32-byte shared secret is already the complete WireGuard PSK.
+const hybridSuite = "ML-KEM-1024 + HQC-256"
+
+// Match Mullvad's RegisterPeerV1 ordering and combiner for each relay.
+// https://github.com/mullvad/mullvadvpn-app/tree/main/talpid-tunnel-config-client
+// No retry with a reduced offer, even when a relay returns only one ciphertext.
 func registerPeer(ctx context.Context, client grpc.ClientConnInterface, parent, fresh wgtypes.Key) (wgtypes.Key, error) {
 	var zero wgtypes.Key
 	k, err := mlkem.GenerateKey1024()
 	if err != nil {
 		return zero, errExchange
 	}
+	public, private, err := hqc.GenerateKey()
+	if err != nil {
+		return zero, errExchange
+	}
+	defer clear(private[:])
 	offer := &registration{
 		Device: parent[:], Session: fresh[:],
-		Quantum: &kemOffer{Keys: []*kemKey{{Algorithm: "ML-KEM-1024", Public: k.EncapsulationKey().Bytes()}}},
+		Quantum: &kemOffer{Keys: []*kemKey{
+			{Algorithm: "ML-KEM-1024", Public: k.EncapsulationKey().Bytes()},
+			{Algorithm: "HQC-256", Public: public},
+		}},
 	}
 	var reply registrationReply
-	if err := client.Invoke(ctx, registerMethod, offer, &reply, grpc.MaxCallRecvMsgSize(8192)); err != nil || reply.Quantum == nil {
+	if err := client.Invoke(ctx, registerMethod, offer, &reply, grpc.MaxCallRecvMsgSize(16*1024)); err != nil || reply.Quantum == nil {
 		return zero, errExchange
 	}
 	cts := reply.Quantum.Ciphertexts
-	if len(cts) != 1 || len(cts[0]) != mlkem.CiphertextSize1024 {
+	if len(cts) != 2 || len(cts[0]) != mlkem.CiphertextSize1024 || len(cts[1]) != hqc.CiphertextSize {
 		return zero, errExchange
 	}
 	secret, err := k.Decapsulate(cts[0])
-	if err != nil || wgtypes.Key(secret) == zero {
+	if err != nil {
 		return zero, errExchange
 	}
-	return wgtypes.Key(secret), nil
+	defer clear(secret)
+	hqcSecret, err := private.Decapsulate(cts[1])
+	if err != nil {
+		return zero, errExchange
+	}
+	defer clear(hqcSecret)
+	// HQC produces 64 bytes. RegisterPeerV1 hashes that result to 32 bytes
+	// before mixing it with the 32-byte ML-KEM secret.
+	psk := wgtypes.Key(sha256.Sum256(hqcSecret))
+	for i := range psk {
+		psk[i] ^= secret[i]
+	}
+	if psk == zero {
+		return zero, errExchange
+	}
+	return psk, nil
 }
 
 // tunnel creates an isolated in-memory network with exactly one routable

@@ -1,0 +1,13 @@
+HQC-256 used by Mullvad's talpid-tunnel-config-client
+https://github.com/mullvad/mullvadvpn-app/tree/main/talpid-tunnel-config-client
+https://static.crates.io/crates/pqcrypto-hqc/pqcrypto-hqc-0.2.2.crate
+SHA-256 41b53d94e26b7e7e625a4bd379b7237987b986e7791e07bee4081d9478c20a0f
+
+The following public-domain source files are unmodified from that archive.
+  pqclean/crypto_kem/hqc-256/clean/*.[ch] and LICENSE
+  pqclean/common/fips202.[ch] and randombytes.h
+
+Keep these files together. Other revisions named HQC-256 can have incompatible
+public key and shared secret sizes. The local randombytes.c supplies the system
+CSPRNG. hybrid.go checks buffer sizes at the cgo boundary. No Rust runtime,
+external crypto library or code download is needed on the firewall.

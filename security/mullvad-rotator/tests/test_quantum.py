@@ -363,7 +363,7 @@ class ProtectedRotation(unittest.TestCase):
         host = '127.0.0.1:53201'
         public = ALL[1]['pubkey']
         peer = ALL[2]['pubkey']
-        receipt = dict(target=target, multi=True, endpoint=host, local=public, peer=peer, pid=os.getpid())
+        receipt = dict(suite=quantum.SUITE, target=target, multi=True, endpoint=host, local=public, peer=peer, pid=os.getpid())
         inv = self.lab.native('check')
         inv['interfaces'] = [dict(id=p['interface'], device='wg7')]
         answers = {'-u': 'wg7', 'public-key': public, 'endpoints': peer + ' ' + host,
@@ -371,8 +371,13 @@ class ProtectedRotation(unittest.TestCase):
         probes = Probes(command=lambda argv, timeout: answers[argv[-1]])
         with patch('quantum.RUN', self.store.run):
             self.assertFalse(probes.snapshot(p, inv, target)['matches'])
+            legacy = dict(receipt)
+            del legacy['suite']
+            self.store.write('pq-' + self.key, legacy, True)
+            self.assertFalse(probes.snapshot(p, inv, target)['matches'])
             self.store.write('pq-' + self.key, receipt, True)
             self.assertTrue(probes.snapshot(p, inv, target)['quantum'])
+            self.assertEqual(probes.snapshot(p, inv, target)['quantum_suite'], quantum.SUITE)
             for key, value in (('local', peer), ('multi', False), ('endpoint', '127.0.0.1:1234'), ('target', BASE)):
                 self.store.write('pq-' + self.key, dict(receipt, **{key: value}), True)
                 self.assertFalse(probes.snapshot(p, inv, target)['matches'])
@@ -381,8 +386,8 @@ class ProtectedRotation(unittest.TestCase):
     def test_helper_pipe_rechecks_before_kernel_commit(self):
         helper = Path(self.store.run) / 'fake'
         helper.write_text('#!/usr/bin/env python3\nimport json,sys\nr=json.loads(input())\n'
-                          'print("ready",flush=True)\nassert input()=="commit"\n'
-                          'print(json.dumps({"local":r["EntryKey"],"endpoint":r["EntryIP"]+":51820"}))\n')
+                          'print("ready mvr-pq-2",flush=True)\nassert input()=="commit"\n'
+                          'print(json.dumps({"suite":"ML-KEM-1024 + HQC-256","local":r["EntryKey"],"endpoint":r["EntryIP"]+":51820"}))\n')
         helper.chmod(0o700)
         p = dict(self.engine().p, multihop=False)
         pair = A, A
@@ -391,8 +396,17 @@ class ProtectedRotation(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'changed'):
                 connect(*args, recheck=self.fail_guard)
             self.assertEqual(self.store.read('pq-' + self.key, True), {})
+            valid = helper.read_text()
+            for old, new in (('ready mvr-pq-2', 'ready'), (quantum.SUITE, 'ML-KEM-1024')):
+                helper.write_text(valid.replace(old, new))
+                with self.assertRaisesRegex(ValueError, 'quantum_failed'):
+                    connect(*args, recheck=lambda: None)
+                self.assertEqual(self.store.read('pq-' + self.key, True), {})
+            helper.write_text(valid)
             connect(*args, recheck=lambda: None)
-            self.assertEqual(self.store.read('pq-' + self.key, True)['peer'], ALL[0]['pubkey'])
+            receipt = self.store.read('pq-' + self.key, True)
+            self.assertEqual(receipt['peer'], ALL[0]['pubkey'])
+            self.assertEqual(receipt['suite'], quantum.SUITE)
 
     def fail_guard(self):
         raise ValueError('changed')

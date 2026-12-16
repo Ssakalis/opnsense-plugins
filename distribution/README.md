@@ -6,7 +6,7 @@
 
 The community repository `SsakalisPlugins` targets **OPNsense CE 26.7 amd64**. Start in an isolated lab with independent console access and an encrypted backup. Check the [test report](../security/mullvad-rotator/docs/Tests.md) for the versions and scenarios exercised on OPNsense.
 
-1. In [Ssakalis/opnsense-plugins Releases](https://github.com/Ssakalis/opnsense-plugins/releases), locate the stable release tagged `opnsense-stable-<40-character-commit>` containing `os-mullvad-rotator-0.5.1.pkg`. Download `public.pem` and the tagged source archive. Review `distribution/release.py` from that exact revision. Transfer the reviewed script and the public key to the appliance as `/root/release.py` and `/root/public.pem`.
+1. In [Ssakalis/opnsense-plugins Releases](https://github.com/Ssakalis/opnsense-plugins/releases), locate the stable release tagged `opnsense-stable-<40-character-commit>` containing `os-mullvad-rotator-0.6.0.pkg`. Download `public.pem` and the tagged source archive. Review `distribution/release.py` from that exact revision. Transfer the reviewed script and the public key to the appliance as `/root/release.py` and `/root/public.pem`.
 2. Obtain the SHA-256 fingerprint of the exact public PEM through an independent trusted contact with the maintainer. Never use a private signing key on a client. Stop if the release, trusted fingerprint or signed feed is unavailable.
 3. In a root `sh` shell replace the placeholder below with the independently confirmed 64 lowercase hexadecimal characters. The tool appends the channel path to the project URL. The complete stable feed URL is `https://ssakalis.github.io/opnsense-plugins/26.7/amd64/stable/`.
 
@@ -65,14 +65,14 @@ The fingerprint is the lowercase 64-digit SHA-256 of the exact public PEM file i
 
 | Channel | Package version example | Intended use |
 | --- | --- | --- |
-| development | `0.5.1.a1780000000` | Lab builds. The suffix uses the source commit's Unix timestamp. |
-| stable | `0.5.1` | Reviewed, separately built and signed release from an approved commit. Test on the target appliance before relying on automation. |
+| development | `0.6.0.a1780000000` | Lab builds. The suffix uses the source commit's Unix timestamp. |
+| stable | `0.6.0` | Reviewed, separately built and signed release from an approved commit. Test on the target appliance before relying on automation. |
 
-Both channels use the same package name. Verify the ordering with `pkg version -t 0.5.1.a1780000000 0.5.1`. Expect `<`. A development build of the next release needs a higher base version than the last stable package. Bump the plugin version for every stable release. The self-hosted origin rejects older or changed equal-version snapshots. Repeat promotion of the identical signed snapshot is idempotent.
+Both channels use the same package name. Verify the ordering with `pkg version -t 0.6.0.a1780000000 0.6.0`. Expect `<`. A development build of the next release needs a higher base version than the last stable package. Bump the plugin version for every stable release. The self-hosted origin rejects older or changed equal-version snapshots. Repeat promotion of the identical signed snapshot is idempotent.
 
 ## 2. Build from a reviewed commit
 
-On a disposable OPNsense 26.7 builder with Git, pkg, PHP 8.5, Python 3.13 and Go 1.27.5, start at the clean root of this collection. The framework must be a Git checkout at the pinned revision. The builder needs access to the Go module proxy and checksum service. The companion build in `security/mullvad-rotator/pq/package.sh` runs with a temporary module cache, the local Go toolchain, pinned module versions and `CGO_ENABLED=0`. It includes notices for the target dependency graph. Signer, origin and client do not need Go. Run the tests and [lab procedure](../security/mullvad-rotator/docs/Lab.md) before considering a candidate for stable publication.
+On a disposable OPNsense 26.7 builder with Git, pkg, PHP 8.5, Python 3.13, Go 1.27.5, `/usr/bin/cc` and `/usr/bin/readelf`, start at the clean root of this collection. The framework must be a Git checkout at the pinned revision. The builder needs access to the Go module proxy and checksum service. The companion build in `security/mullvad-rotator/pq/package.sh` runs with a temporary module cache, the local Go toolchain, pinned module versions and `CGO_ENABLED=1` for the PQClean HQC implementation. It includes notices for the target dependency graph. Signer, origin and client do not need Go. Run the tests and [lab procedure](../security/mullvad-rotator/docs/Lab.md) before considering a candidate for stable publication.
 
 ```sh
 set -eu
@@ -150,6 +150,8 @@ pkg query '%n %v %R' os-mullvad-rotator
 Confirm the version and repository, then reload the plugin list. Follow the [plugin guide](../security/mullvad-rotator/README.en.md) to commission a profile. No profile is activated by repository registration.
 
 For upgrades, pause automation, finish jobs and resolve any journal first. Run **Check for updates**, inspect the transaction, then apply the firmware update in a maintenance window. For a CLI preview run `pkg upgrade -n -r SsakalisPlugins os-mullvad-rotator`. Check the installed version, firmware job log, model migration, active peer, control tunnel, routing and client tests afterwards.
+
+If the optional helper is installed, preview both packages together with `pkg upgrade -n -r SsakalisPlugins os-mullvad-rotator mullvad-rotator-pq`. Confirm that both come from the same release. A 0.5.x session needs a fresh [key exchange](../security/mullvad-rotator/README.en.md#experimental-quantum-resistance) to use the hybrid mode in 0.6.0.
 
 **Optional automatic updates** are provided by the native scheduler. Under **System → Settings → Cron**, add **Firmware update check** to check only or **Automatic firmware update** for unattended application. Leave parameters empty and select a maintenance window. This OPNsense job covers the entire eligible system, can restart services and may reboot. It does not pause plugin profiles for you. Use the manual review path where these effects or unattended upgrades are unacceptable. The repository helper creates no cron job. See the [26.7 firmware actions](https://github.com/opnsense/core/blob/532c909592b6baa3dc690ca6c2f8fcdbdf91862b/src/opnsense/service/conf/actions.d/actions_firmware.conf), [package discovery](https://github.com/opnsense/core/blob/532c909592b6baa3dc690ca6c2f8fcdbdf91862b/src/opnsense/scripts/firmware/query.sh) and [maintenance script](https://github.com/opnsense/core/blob/532c909592b6baa3dc690ca6c2f8fcdbdf91862b/src/etc/rc.firmware.subr).
 

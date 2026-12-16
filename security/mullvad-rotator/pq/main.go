@@ -293,7 +293,7 @@ func run() error {
 	}
 	// The parent rechecks revision, policy and the loaded kill switch after
 	// negotiation. EOF or timeout must leave the inert native peer in place.
-	if _, err = fmt.Println("ready"); err != nil {
+	if _, err = fmt.Println("ready mvr-pq-2"); err != nil {
 		return err
 	}
 	if ack, err := input.ReadString('\n'); err != nil || ack != "commit\n" {
@@ -303,7 +303,7 @@ func run() error {
 		return err
 	}
 	public := key.PublicKey().String()
-	if err = json.NewEncoder(os.Stdout).Encode(map[string]string{"local": public, "endpoint": endpoint}); err != nil {
+	if err = json.NewEncoder(os.Stdout).Encode(map[string]string{"local": public, "endpoint": endpoint, "suite": hybridSuite}); err != nil {
 		return err
 	}
 	os.Stdout.Close()
@@ -319,7 +319,7 @@ func run() error {
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "version" {
-		fmt.Println("mvr-pq-1")
+		fmt.Println("mvr-pq-2")
 		return
 	}
 	if len(os.Args) != 1 || os.Geteuid() != 0 || syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{}) != nil || run() != nil {

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/mlkem"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ssakalis/opnsense-plugins/security/mullvad-rotator/pq/internal/hqc"
 	pb "github.com/mullvad/rsw-proto/ephemeralpeer"
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
@@ -57,7 +59,8 @@ func (m *mockRelay) RegisterPeerV1(_ context.Context, req *pb.EphemeralPeerReque
 	defer m.mu.Unlock()
 	keys := req.GetPostQuantum().GetKemPubkeys()
 	if !bytes.Equal(req.WgParentPubkey, m.parent[:]) || len(req.WgEphemeralPeerPubkey) != 32 ||
-		bytes.Equal(req.WgEphemeralPeerPubkey, m.parent[:]) || len(keys) != 1 || keys[0].AlgorithmName != "ML-KEM-1024" {
+		bytes.Equal(req.WgEphemeralPeerPubkey, m.parent[:]) || len(keys) != 2 ||
+		keys[0].AlgorithmName != "ML-KEM-1024" || keys[1].AlgorithmName != "HQC-256" || len(keys[1].KeyData) != 7245 {
 		return nil, errors.New("bad registration request")
 	}
 	key, err := mlkem.NewEncapsulationKey1024(keys[0].KeyData)
@@ -65,13 +68,21 @@ func (m *mockRelay) RegisterPeerV1(_ context.Context, req *pb.EphemeralPeerReque
 		return nil, err
 	}
 	secret, ct := key.Encapsulate()
+	second, hct, err := hqc.Encapsulate(keys[1].KeyData)
+	if err != nil || len(second) != 64 || len(hct) != 14421 {
+		return nil, errors.New("HQC-256 relay encapsulation failed")
+	}
 	m.psk = wgtypes.Key(secret)
+	for i, b := range sha256.Sum256(second) {
+		m.psk[i] ^= b
+	}
 	m.fresh = wgtypes.Key(req.WgEphemeralPeerPubkey)
 	m.registered = true
+	cts := [][]byte{ct, hct}
 	if m.malformed {
-		ct = ct[:len(ct)-1]
+		cts = cts[:1] // emulate an older relay that only returns ML-KEM
 	}
-	return &pb.EphemeralPeerResponseV1{PostQuantum: &pb.PostQuantumResponseV1{Ciphertexts: [][]byte{ct}}}, nil
+	return &pb.EphemeralPeerResponseV1{PostQuantum: &pb.PostQuantumResponseV1{Ciphertexts: cts}}, nil
 }
 
 func (m *mockRelay) Open(uint16) ([]conn.ReceiveFunc, uint16, error) {
@@ -162,6 +173,33 @@ func startMockRelay(t *testing.T, pub wgtypes.Key, via *memoryNet, malformed boo
 	go srv.Serve(sock)
 	t.Cleanup(srv.Stop)
 	return m
+}
+
+// Exercise the exact reply validator without relying on network failures.
+type malformedReply struct {
+	grpc.ClientConnInterface
+	cts [][]byte
+}
+
+func (r malformedReply) Invoke(_ context.Context, _ string, _, response any, _ ...grpc.CallOption) error {
+	response.(*registrationReply).Quantum = &kemReply{Ciphertexts: r.cts}
+	return nil
+}
+
+func TestHybridRejectsIncompleteReply(t *testing.T) {
+	ml, h := make([]byte, mlkem.CiphertextSize1024), make([]byte, hqc.CiphertextSize)
+	for name, cts := range map[string][][]byte{
+		"empty": nil, "only_ml": {ml}, "only_hqc": {h}, "extra": {ml, h, h},
+		"swapped": {h, ml}, "short_ml": {ml[1:], h}, "short_hqc": {ml, h[1:]},
+		"invalid_hqc": {ml, h},
+	} {
+		t.Run(name, func(t *testing.T) {
+			psk, err := registerPeer(t.Context(), malformedReply{cts: cts}, randomTestKey(t).PublicKey(), randomTestKey(t).PublicKey())
+			if !errors.Is(err, errExchange) || psk != (wgtypes.Key{}) {
+				t.Fatal("malformed hybrid reply yielded key material")
+			}
+		})
+	}
 }
 
 func TestExchangeTimeout(t *testing.T) {

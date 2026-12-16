@@ -2,7 +2,7 @@
 
 [English](README.en.md) · [Installation](#installation-aus-dem-stable-kanal) · [Schnellstart für ein Gerät](docs/Schnellstart.md) · [Einrichtung](docs/GUI.md) · [Testbericht](docs/Tests.md) · [Paket bauen](docs/Build.md)
 
-Unabhängiges Community-Plugin für OPNsense CE 26.7 amd64. Keine offizielle Zugehörigkeit zu OPNsense oder Mullvad. BSD-2-Clause. **Version 0.5.1** ist im Stable-Kanal verfügbar. Der [Testbericht](docs/Tests.md) dokumentiert die Ergebnisse und Grenzen der Live-Prüfung.
+Unabhängiges Community-Plugin für OPNsense CE 26.7 amd64. Keine offizielle Zugehörigkeit zu OPNsense oder Mullvad. BSD-2-Clause. Diese Anleitung gilt für **Version 0.6.0**. Der [Testbericht](docs/Tests.md) dokumentiert die Ergebnisse und Grenzen der Live-Prüfung.
 
 Für die Rotation einen bestehenden Mullvad-Tunnel auswählen oder im Rotator [einen neuen Tunnel anlegen](docs/GUI.md). OPNsense speichert neue Instanzen und Peers zunächst deaktiviert unter **VPN → WireGuard**. Für den Betrieb sind eine eigene WireGuard-Instanz, ein aktiver exklusiver Peer und ein zugewiesenes Interface erforderlich. Ein neuer Entwurf bleibt inaktiv.
 
@@ -33,9 +33,11 @@ Für eine einzelne IPv4-Adresse kann der Rotator eine vorhandene LAN-Freigabe au
 
 ## Optionale Quantenresistenz
 
-Für die normale Rotation brauchst du das Hilfsprogramm nicht. [Welche Daten verarbeitet es und wozu braucht es root?](docs/Helper.md) · [Quellcode 0.5.1](https://github.com/Ssakalis/opnsense-plugins/tree/a85779ad3bf54a645882886233eed07dec8f660d/security/mullvad-rotator/pq)
+Für die normale Rotation brauchst du das Hilfsprogramm nicht. [Welche Daten verarbeitet es und wozu braucht es root?](docs/Helper.md) · [Aktueller Quellcode](https://github.com/Ssakalis/opnsense-plugins/tree/main/security/mullvad-rotator/pq)
 
-Die [Einrichtung im Labor](docs/GUI.md#quantenresistenz-im-labor) gilt für neue und bestehende Tunnel. **Profile → Quantenresistenz** ist standardmäßig aus. Updates behalten eine bereits gewählte Einstellung bei. Vor dem Fortsetzen eines Profils mit Quantenresistenz prüfen, ob Hilfsprogramm und Plugin dieselbe Version und denselben Quellstand haben. Der Schalter erfordert ein separates FreeBSD-Hilfsprogramm. Für die Aktivierung muss der vollständige IPv4-Kill Switch geladen sein. Bei Multihop handelt der Rotator mit jedem Server einen eigenen Sitzungsschlüssel aus.
+**Profile → Quantenresistenz** ist standardmäßig aus. Ein Schalter aktiviert ML-KEM-1024 und HQC-256 gemeinsam. Bei Multihop handelt der Helfer mit jedem Server einen eigenen Zusatzschlüssel aus. Für die [Einrichtung im Labor](docs/GUI.md#quantenresistenz-im-labor) muss der vollständige IPv4-Kill Switch geladen sein.
+
+**Update von 0.5.x mit aktiver Quantenresistenz.** Die Einstellung bleibt erhalten. Plugin und Helfer aus demselben Release installieren und die [Sitzung neu aushandeln](docs/Operations.md#quantenresistenz-ab-050). Eine alte Sitzung verwendet nur ML-KEM-1024.
 
 Die Option ist experimentell und nur für isolierte Labortests vorgesehen. Unter **Profile → Quantenresistenz → Hilfsprogramm installieren** das Paket aus der signierten Quelle `SsakalisPlugins` bestätigen. Der Entwurf bleibt unverändert. Die [Installationsanleitung](docs/GUI.md#hilfsprogramm-installieren) erklärt die Voraussetzungen und die manuelle Installation im Labor.
 
@@ -56,7 +58,7 @@ Ohne Auswahl erzeugen die Neuerungen keinen externen Versand und ändern keine F
 ## Installation aus dem Stable-Kanal
 
 1. **Vorbereiten.** Für OPNsense CE 26.7 amd64 eine verschlüsselte Sicherung erstellen und den Zugriff auf die Konsole sicherstellen. Zuerst im isolierten Testnetz arbeiten.
-2. **Version prüfen.** Unter [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releases) für 0.5.1 das Release mit dem Tag `opnsense-stable-<40-stelliger Commit>` und dem Paket `os-mullvad-rotator-0.5.1.pkg` wählen. Die Datei `public.pem` und das Quellarchiv dieses Tags herunterladen. Das Skript `distribution/release.py` aus diesem Archiv vor der Verwendung prüfen. Nur das geprüfte Skript und den öffentlichen Schlüssel als `/root/release.py` und `/root/public.pem` auf die Firewall kopieren.
+2. **Version prüfen.** Unter [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releases) für 0.6.0 das Release mit dem Tag `opnsense-stable-<40-stelliger Commit>` und dem Paket `os-mullvad-rotator-0.6.0.pkg` wählen. Die Datei `public.pem` und das Quellarchiv dieses Tags herunterladen. Das Skript `distribution/release.py` aus diesem Archiv vor der Verwendung prüfen. Nur das geprüfte Skript und den öffentlichen Schlüssel als `/root/release.py` und `/root/public.pem` auf die Firewall kopieren.
 3. **Schlüssel bestätigen.** Den SHA-256-Fingerabdruck der öffentlichen PEM-Datei über einen unabhängigen, vertrauenswürdigen Kontakt mit dem Herausgeber abgleichen. Ohne diese Bestätigung abbrechen. Die Firewall braucht keinen privaten Signierschlüssel.
 4. **Paketquelle einrichten.** Den Platzhalter durch den bestätigten Fingerabdruck ersetzen, 64 Hexadezimalzeichen in Kleinschreibung. In der OPNsense-Shell als root die folgenden Befehle in `sh` ausführen. Die vollständige Paketquelle lautet `https://ssakalis.github.io/opnsense-plugins/26.7/amd64/stable/`. Das Skript ergänzt den Pfad automatisch.
 
@@ -93,13 +95,13 @@ Fehlt das Release oder ist die Paketquelle noch nicht erreichbar, die Installati
 ```sh
 opnsense-version -a
 uname -m
-sha256 -q /tmp/os-mullvad-rotator-0.5.1.pkg
+sha256 -q /tmp/os-mullvad-rotator-0.6.0.pkg
 ```
 
 Nur fortfahren, wenn OPNsense CE `26.7` und `amd64` angezeigt werden, die Herkunft vertrauenswürdig ist und die Prüfsumme exakt mit **SHA-256** im gewählten Lauf übereinstimmt. Jeder neue Build kann eine andere Prüfsumme haben.
 
 ```sh
-pkg add /tmp/os-mullvad-rotator-0.5.1.pkg &&
+pkg add /tmp/os-mullvad-rotator-0.6.0.pkg &&
     /usr/local/opnsense/scripts/firmware/register.php install os-mullvad-rotator
 pkg info os-mullvad-rotator
 ```

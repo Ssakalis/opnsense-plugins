@@ -63,10 +63,12 @@ class Distribution(unittest.TestCase):
         return identity
 
     def pq_archive(self, directory, release, *, uid=65534, owner="root", mode=None,
-                   script=False, deps=False, extra=False):
+                   script=False, deps=False, extra=False, libraries=None):
         path = directory / repo.filename(release, repo.PQ)
         manifest = dict(name=repo.PQ, origin="security/" + repo.PQ, abi=repo.ABI, prefix="/usr/local",
                         version=release["version"], annotations=repo.product(release, repo.PQ))
+        if libraries is not None:
+            manifest["shlibs_required"] = libraries
         with tarfile.open(path, "w:gz") as tar:
             def put(name, data, perm):
                 item = tarfile.TarInfo(name)
@@ -99,7 +101,9 @@ class Distribution(unittest.TestCase):
         for field in ("version", "commit", "tree"):
             with self.subTest(field), self.assertRaises(ValueError):
                 repo.check_pq_archive(pkg, dict(release, **{field: "different"}))
-        for bad in (dict(mode=0o777), dict(script=True), dict(deps=True), dict(extra=True),
+        repo.check_pq_archive(self.pq_archive(self.root, release, libraries=["libc.so.7", "libthr.so.3"]), release)
+        for bad in (dict(libraries=["libextra.so"]), dict(libraries="libc.so.7"),
+                    dict(mode=0o777), dict(script=True), dict(deps=True), dict(extra=True),
                     dict(uid=999), dict(owner="nobody")):
             with self.subTest(bad), self.assertRaises(ValueError):
                 repo.check_pq_archive(self.pq_archive(self.root, release, **bad), release)

@@ -17,6 +17,7 @@ Das Widget liest den lokalen Zustand beim Öffnen und danach alle 60 Sekunden. E
 | --- | --- |
 | Status | Die letzte Tunnelprüfung gilt für zehn Minuten oder zwei Watchdog-Intervalle, je nachdem, was länger ist. Nach Ablauf dieser Zeit oder einem Endpoint-Wechsel ist das Ergebnis veraltet. Mit **Nur prüfen** eine aktuelle Prüfung starten. Bindungsfehler und unvollständige Transaktionen haben Vorrang. |
 | Server, Entry und Exit | Der konfigurierte Peer wird über Adresse, Port und öffentlichen Schlüssel dem lokalen Katalog zugeordnet. Single-Hop zeigt einen Server. Der geladene Endpoint ist separat sichtbar. |
+| Sitzung zugeordnet | **ML-KEM-1024 + HQC-256** erscheint nur bei aktueller Zuordnung der hybriden Sitzung. Handshake, Datenverkehr und bestätigten Exit getrennt prüfen. |
 | Exit bestätigt | Zeit der letzten externen Bestätigung dieses Exit-Hostnamens. Der Exit-Dienst sieht nur den Ausgang. Bei einer Störung bleibt die alte Bestätigungszeit erkennbar. |
 | Handshake und Prüfalter | Zeit seit dem Handshake bzw. der letzten lokalen Prüfung, bezogen auf die Firewall-Uhr. Der Handshake allein genügt für keine Gesundmeldung. |
 | Latenz, Verlust, Schwankung | Median der ICMP-Laufzeiten in Millisekunden, Anteil fehlender Antworten in Prozent und Median der absoluten Abweichungen vom Median in Millisekunden. Das Widget zeigt die Werte gerundet an. ICMP-Filter können das Ergebnis beeinflussen. |
@@ -38,6 +39,8 @@ Der Lesezugriff erfolgt über `GET /api/mullvadrotator/status/dashboard`. Die An
 ## English quick start
 
 In **Lobby → Dashboard**, select **Edit Dashboard → Add Widget → Mullvad Rotator**, drag horizontally to adjust the width and save the layout. The height adjusts automatically to the content. Choose a profile by name and WireGuard device. The dashboard reads local data once a minute. It shows the configured server or entry and exit, loaded endpoint, last external confirmation, handshake age, sample history, watchdog, and rotation times.
+
+For quantum resistance, **Session matched** identifies ML-KEM-1024 + HQC-256 only for a matching session. Verify the handshake, traffic and expected exit separately.
 
 The four graphs summarize up to 48 checks over the last 24 hours. The widget displays rounded values for latency and jitter (milliseconds) and loss (percentage of missing ICMP replies). The pass rate counts conclusive samples only, with gaps for unknown results. This is a sample ratio and cannot establish continuous uptime. Host counts refer to IPv4 addresses in static aliases.
 

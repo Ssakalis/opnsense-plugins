@@ -279,7 +279,7 @@ class Probes:
             runtime["handshake"] = int(show("latest-handshakes", 1)[0])
             runtime["rx"], runtime["tx"] = map(int, show("transfer", 2))
             if binding and runtime["matches"]:
-                runtime["quantum"] = True
+                runtime.update(quantum=True, quantum_suite=binding["suite"])
         except (ValueError, TypeError, KeyError):
             pass
         return runtime

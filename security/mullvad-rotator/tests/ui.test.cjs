@@ -572,12 +572,15 @@ test('New profiles default to one relay on UDP 51820, legacy profiles keep multi
     legacy.w.close();
 });
 
+const hybrid = {quantum:true,quantum_suite:'ML-KEM-1024 + HQC-256',matches:true,loaded_endpoint:'8.8.8.1:51820'};
+
 test('Quantum resistance is optional, requires the helper and edits only the draft for either mode',async t => {
     const fresh = await page('de',true);
     t.after(() => fresh.w.close());
     assert.equal(fresh.get('quantum').checked,false);
     assert.ok(fresh.get('quantum').disabled);
     assert.match(fresh.get('profiles').textContent,/Quantenresistenz.*FreeBSD/);
+    assert.ok(fresh.get('quantum_hint').textContent.includes(hybrid.quantum_suite));
     for (const variant of ['single','multi']) {
         const {get,w,button,requests} = await page('en',false,false,variant,{quantum_available:true});
         t.after(() => w.close());
@@ -585,6 +588,8 @@ test('Quantum resistance is optional, requires the helper and edits only the dra
         assert.ok(!checkbox.disabled && !checkbox.checked);
         checkbox.click();
         assert.match(get('overview').textContent,/Draft mode.*Quantum resistance required/);
+        assert.ok(get('quantum_hint').textContent.includes(hybrid.quantum_suite));
+        assert.ok(!get('overview').textContent.includes(hybrid.quantum_suite));
         assert.match(get('catalog').textContent,/Save to compute eligibility/);
         assert.match(get('profiles').textContent,/experimental/i);
         assert.ok(!requests.some(r=>r.method === 'POST'));
@@ -602,6 +607,23 @@ function quantumRow(enabled, requested) {
         state:{managed:true,guard_loaded:true,pending:enabled !== requested,audit:{verified:true,probe_safe:true},
             preview:{rev:'v1',ranked:[{entry:'a',exit:'b'}]}}};
 }
+
+test('Quantum overview distinguishes a current hybrid session from a draft, history and legacy sessions',async t => {
+    for (const [lang, label] of [['de','Sitzung zugeordnet'],['en','Session matched']]) {
+        for (const runtime of [hybrid, undefined, {quantum:true}, {...hybrid,quantum:false},
+            {...hybrid,quantum_suite:'ML-KEM-1024'}, {...hybrid,matches:false}]) {
+            const row = quantumRow(true,true);
+            row.state.runtime = runtime;
+            row.state.last_check = {verified:true, runtime:hybrid};
+            const {w,get} = await page(lang,false,false,'multi',{profiles:[row],quantum_available:true});
+            t.after(() => w.close());
+            const text = get('overview').textContent;
+            assert.equal(text.includes(label),runtime === hybrid);
+            assert.equal(text.includes(hybrid.quantum_suite),runtime === hybrid);
+            if (!runtime) assert.ok(!text.includes(hybrid.loaded_endpoint));
+        }
+    }
+});
 
 test('Install helper requires permission, signed feed and a missing helper',async t => {
     for (const fixture of [{},{quantum_installable:false},{quantum_installable:'true'},
@@ -716,7 +738,7 @@ test('Missing helper preserves requested protection and still allows an explicit
     await tick();
     assert.equal(requests.find(r=>r.endpoint==='settings/save').body.profile.quantum,false);
     const off = quantumRow(true,false);
-    off.state.runtime = {quantum:true};
+    off.state.runtime = hybrid;
     const ui = await page('en',false,false,'multi',{profiles:[off]});
     t.after(() => ui.w.close());
     assert.match(ui.get('overview').textContent,/Session matched/);
@@ -749,7 +771,7 @@ test('Reapply a paused quantum profile only with a fresh preview and explicit re
 test('Quantum recovery can reapply a matched session after a failed check or operation',async t => {
     for (const failure of [{last_check:{verified:false}},{error:'quantum_failed'},{}]) {
         const row = quantumRow(true,true);
-        Object.assign(row.state,{runtime:{quantum:true}},failure);
+        Object.assign(row.state,{runtime:hybrid},failure);
         const {button,w} = await page('en',false,false,'multi',{profiles:[row],quantum_available:true});
         t.after(() => w.close());
         assert.equal(!!button('Reapply and switch now'),!!Object.keys(failure).length);

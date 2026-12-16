@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0 · hybrid key exchange
+
+- Keep the existing **Quantum resistance** switch off by default. When enabled, require both ML-KEM-1024 and HQC-256 on each hop. A missing component stops the exchange.
+- Show the negotiated algorithms in the overview and dashboard only when the current session matches. Check reachability and exit identity separately.
+- Upgrade the optional helper and plugin together. The new helper interface is `mvr-pq-2`. Renegotiate [sessions from 0.5.x](README.en.md#experimental-quantum-resistance) before relying on hybrid protection.
+- Build the helper with Go and a C compiler for the PQClean HQC implementation. Standard rotation still works without the helper.
+
 ## 0.5.1 · stable channel
 
 - Limit outgoing TCP segments on the HTTPS exit check after connecting. FreeBSD can otherwise use the WAN path size for a policy-routed probe and reject the TLS handshake on a tunnel with MTU 1280.

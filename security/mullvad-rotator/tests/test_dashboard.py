@@ -5,11 +5,13 @@ import random
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src/opnsense/scripts/MullvadRotator'))
 from main import Service
 from storage import Store
-from test_engine import Lab, PROFILE
+from test_engine import A, ALL, Lab, PROFILE
+import selection
 from xml.etree import ElementTree
 
 
@@ -92,6 +94,35 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn('confirmed',card)
         self.assertTrue(card['exit_mismatch'])
         self.assertNotIn('confirmed_exit',eng.live)
+
+    def test_hybrid_dashboard_requires_current_binding_on_managed_active_peer(self):
+        suite = 'ML-KEM-1024 + HQC-256'
+        row = self.lab.rows[self.key]
+        row['draft']['quantum'] = True
+        runtime = dict(matches=True, quantum=True, quantum_suite=suite, loaded_endpoint='8.8.8.1:51820')
+        self.store.write(self.key, dict(checks=[dict(self.sample, runtime=runtime)]), True)
+        with patch.object(self.lab, 'snapshot', return_value=runtime) as snapshot:
+            self.assertNotIn('quantum_suite', self.card())  # Only the draft requested it.
+            row['active'] = row['draft'].copy()
+            self.lab.values = self.state['managed'] = selection.mapping(ALL, (A, A), row['active'])
+            self.store.write(self.key, self.state)
+            self.assertEqual(self.card()['quantum_suite'], suite)
+            self.store.write(self.key, dict(checks=[self.sample]), True)
+            item = self.card()
+            self.assertEqual(item['quantum_suite'], suite)
+            self.assertTrue(item['stale'])  # A previous check on this endpoint predates hybrid support.
+            self.store.write(self.key, dict(checks=[dict(self.sample, runtime=runtime)]), True)
+            for change in (dict(matches=False), dict(quantum=False), dict(quantum_suite=None),
+                           dict(quantum_suite='ML-KEM-1024'), dict(loaded_endpoint=None)):
+                snapshot.return_value = dict(runtime, **change)
+                item = self.card()
+                self.assertNotIn('quantum_suite', item)
+                self.assertNotEqual(item['status'], 'healthy')
+            snapshot.return_value = runtime
+            self.store.write(self.key, dict(self.state, quantum_pending=True))
+            self.assertNotIn('quantum_suite', self.card())
+            self.store.write(self.key, dict(self.state, managed={}))
+            self.assertNotIn('quantum_suite', self.card())
 
     def test_dashboard_blocks_pending_draft_and_runtime_conflicts(self):
         self.lab.rows[self.key]['draft']['multihop'] = True

@@ -14,9 +14,15 @@ In neuen Profilen ist **Multihop** ausgeschaltet. Ein einzelner Server liefert d
 
 ## Quantenresistenz ab 0.5.0
 
+**Update von 0.5.x auf 0.6.0 bei aktiver Quantenresistenz.** Eine laufende Sitzung aus 0.5.x verwendet nur ML-KEM-1024. Für den Wechsel ein Wartungsfenster mit unabhängigem Verwaltungszugang einplanen.
+
+1. Alle Profile pausieren und laufende Aufträge abschließen. Plugin und Helfer aus demselben Release aktualisieren.
+2. Das Routing prüfen, unter **Rotation** eine neue **Vorschau** erstellen und **Erneut anwenden und wechseln** bestätigen. Das kann bestehende Verbindungen unterbrechen und setzt die Automatik für dieses Profil fort.
+3. Unter **Übersicht → Laufzeit und Prüfungen** auf **Sitzung zugeordnet · ML-KEM-1024 + HQC-256** achten. Handshake, Datenverkehr und Ausstieg sowie den [Kill Switch am Client](Lab.md) prüfen.
+
 Bei [aktiver Quantenresistenz](GUI.md#quantenresistenz-im-labor) hält die native Konfiguration einen [Platzhalter](Adapter.md#quantenresistenz) vor. Eine Neuanwendung der nativen Konfiguration kann deshalb den Verkehr sperren. Der Rotator muss die Sitzung neu aushandeln. Das gilt auch nach einem Neustart. Ein laufendes Profil kann die Verbindung bei gültiger Richtlinie und Routingprüfung über den Minutentakt wiederherstellen. Eine Pause hält die Automatik an. Den Zugriff auf den unabhängigen Verwaltungsweg vor jedem Versuch testen.
 
-Die Einstellung, die laufende Sitzung und die Erreichbarkeit getrennt prüfen. Unter **Übersicht** auf **Sitzung zugeordnet** achten. Diese Zuordnung vergleicht öffentliche Kennungen und Endpoint. Sie erkennt eine manuelle Änderung allein am geheimen Sitzungsschlüssel nicht. Danach Handshake, Datenfluss und Exit sowie neue Verbindungen des Testgeräts kontrollieren. Bei fehlender Übereinstimmung das Hilfsprogramm, die native Zuordnung und den vollständigen Kill Switch prüfen. Bei Multihop gehört der lokale UDP-Endpunkt zum Hilfsprogramm. Nach Klärung die Vorschau wiederholen und das Profil erneut anwenden. Dadurch endet eine Pause.
+Die Einstellung, die laufende Sitzung und die Erreichbarkeit getrennt prüfen. Der Rotator prüft die gespeicherte Verfahrenskennung, öffentliche Kennungen und den Endpoint. Eine nachträgliche manuelle Änderung allein am geheimen Sitzungsschlüssel erkennt diese Prüfung nicht. Danach Handshake, Datenfluss und Exit sowie neue Verbindungen des Testgeräts kontrollieren. Bei fehlender Übereinstimmung das Hilfsprogramm, die native Zuordnung und den vollständigen Kill Switch prüfen. Bei Multihop gehört der lokale UDP-Endpunkt zum Hilfsprogramm. Nach Klärung die Vorschau wiederholen und das Profil erneut anwenden. Dadurch endet eine Pause.
 
 ## Zusatzfunktionen ab 0.3.0
 

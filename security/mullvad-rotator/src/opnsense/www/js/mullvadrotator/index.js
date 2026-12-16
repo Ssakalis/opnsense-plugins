@@ -28,13 +28,19 @@ window.mvStart = async function () {
     const multi = p => p.multihop !== false;
     const sameMode = (a,b) => multi(a) === multi(b) && !!a.quantum === !!b.quantum;
     const quantumLabel = t('Quantum resistance','Quantenresistenz');
+    const quantumSuite = 'ML-KEM-1024 + HQC-256';
+    const quantumHintText = t('Experimental','Experimentell') + ' · ' + quantumSuite + '. ';
+    // Historical checks can describe a different session on the same endpoint.
+    const quantumSession = s => s.managed && !s.critical && !s.quantum_pending && !s.released &&
+        !s.issues?.includes('external_change') && s.runtime?.quantum === true &&
+        s.runtime.matches === true && s.runtime.loaded_endpoint && s.runtime.quantum_suite === quantumSuite;
     const mode = p => (multi(p) ? 'Multihop' : 'Single-Hop · UDP 51820') +
         (p.quantum ? t(' · Quantum resistance required',' · Quantenresistenz erforderlich') : '');
     const quantumProtected = () => status?.active?.quantum || state().quantum_pending;
     const quantumIssue = p => p?.quantum && data.quantum_available !== true ? 'quantum_unavailable' :
         (p?.quantum || quantumProtected()) && (!status?.guard?.managed || state().guard_loaded !== true) && 'quantum_guard';
-    const quantumWarning = t('Experimental. No automatic fallback. If key exchange fails, the tunnel may remain blocked.',
-        'Experimentell. Kein automatischer Rückfall. Scheitert der Schlüsselaustausch, kann der Tunnel gesperrt bleiben.');
+    const quantumWarning = quantumHintText + t('No automatic fallback. If key exchange fails, the tunnel may remain blocked.',
+        'Kein automatischer Rückfall. Scheitert der Schlüsselaustausch, kann der Tunnel gesperrt bleiben.');
     const relay = t('Server','Server');
     const describe = pair => Array.isArray(pair) ? (pair[0] === pair[1] ? pair[0] : pair.join(' → ')) : '—';
     const warnIP = t('Changing the public IP may interrupt connections. Continue?',
@@ -402,7 +408,7 @@ window.mvStart = async function () {
         function quantumHint() {
             quantum.disabled = !quantum.checked && data.quantum_available !== true;
             const issue = quantumIssue(draft);
-            hint.textContent = quantum.disabled ? t('Experimental. ','Experimentell. ') + explain('quantum_unavailable') :
+            hint.textContent = quantum.disabled ? quantumHintText + explain('quantum_unavailable') :
                 [quantumWarning, issue && explain(issue), quantum.checked && multi(draft) &&
                     t('Required on both hops.','Für beide Hops erforderlich.')].filter(Boolean).join(' ');
             if (data.quantum_available === true) return;
@@ -583,7 +589,7 @@ window.mvStart = async function () {
             return [name || unknown,row?.city_name || unknown,row?.country_code || unknown,row?.provider || unknown].join(' · ');
         };
         const check = s.last_check || {};
-        const runtime = s.runtime || check.runtime || {};
+        const runtime = s.runtime || (!status.active?.quantum && check.runtime) || {};
         const wd = s.watchdog || {};
         const pair = s.current || [];
         // A newly saved draft may request a different mode than the configured peer.
@@ -613,8 +619,8 @@ window.mvStart = async function () {
                 hop(s.confirmed_exit.host) + ' · ' + localDate(s.confirmed_exit.time) : unknown],
             [t('Most recent exit check','Letzte Exit-Prüfung'),[explain(check.exit_status),check.exit_host].filter(Boolean).join(' · ')]
         ]), details(t('Runtime and checks','Laufzeit und Prüfungen'),[
-            ...(status.active?.quantum ? [[quantumLabel, s.runtime?.quantum === true ?
-                t('Session matched','Sitzung zugeordnet') : explain('quantum_runtime')]] : []),
+            ...(status.active?.quantum ? [[quantumLabel, quantumSession(s) ?
+                t('Session matched','Sitzung zugeordnet') + ' · ' + quantumSuite : explain('quantum_runtime')]] : []),
             [t('Handshake age','Handshake-Alter'),age(runtime.handshake)],
             [t('Measured at','Messzeit'),localDate(check.time) + ' · ' + age(check.time)],
             [t('Latency / loss','Latenz / Verlust'), number(check.ms) + ' / ' + number(check.loss,' %') +
@@ -701,7 +707,7 @@ window.mvStart = async function () {
                 number(r.entry_ms),number(r.e2e_ms),number(r.estimate_ms),number(r.loss,' %'),number(r.jitter),age(r.time),
                 r.history_days,...(two ? [number(r.provider_penalty)] : []),number(r.preference_penalty)])));
         const reapply = status.active?.quantum && !s.pending &&
-            (s.runtime?.quantum !== true || s.last_check?.verified === false || s.error);
+            (!quantumSession(s) || s.last_check?.verified === false || s.error);
         const warning = status.draft.quantum ? quantumWarning : quantumProtected() &&
             t('Disable quantum resistance and return to standard WireGuard?', 'Quantenresistenz ausschalten und zu normalem WireGuard zurückkehren?');
         const activate = button(reapply ? t('Reapply and switch now','Erneut anwenden und wechseln') :

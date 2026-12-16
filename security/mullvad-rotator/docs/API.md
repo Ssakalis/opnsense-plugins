@@ -1,4 +1,4 @@
-# HTTP API 0.5.1
+# HTTP API 0.6.0
 
 Alle Pfade beginnen mit `/api/mullvadrotator/`. Der native OPNsense-Controller authentifiziert die Websitzung. POST erfordert im Browser das gültige Sitzungstoken im Header `X-CSRFToken`. Die native Oberfläche setzt es über den OPNsense-AJAX-Hook. Ein bereits eingerichteter externer OPNsense-API-Client kann die native Authentifizierung nutzen. Das Plugin benötigt keinen eigenen API-Schlüssel. Kein Schlüssel gehört in Anfragekörper, Browsercode, Screenshots oder URLs. TLS-Zertifikate prüfen.
 
@@ -53,7 +53,7 @@ Die Zusatzfelder sind optional. Die API erhält beim Bearbeiten fehlende Zusatzf
 
 | Feld im Profil | Typ und Wirkung |
 | --- | --- |
-| `quantum` | Boolean ab 0.5.0. Ohne Angabe in älteren Profilen `false`. Verlangt bei Multihop einen gesonderten Schlüsselaustausch mit jedem Server. |
+| `quantum` | Boolean ab 0.5.0. Ohne Angabe in älteren Profilen `false`. Seit 0.6.0 aktiviert `true` ML-KEM-1024 und HQC-256 gemeinsam für jeden beteiligten Server. |
 | `prefer_owned`, `ram_only` | Boolean für weiche Eigentumspräferenz bzw. zwingend bestätigtes `stboot` |
 | `excluded_providers`, `preferred_cities`, `preferred_hosts` | Listen aus Betreibernamen, Stadtcodes bzw. Hostnamen für beide Rollen |
 | `notify_channels` | Teilmenge aus `native`, `ntfy`, `gotify`, `webhook`. Standard ist die leere Liste. |
@@ -120,7 +120,7 @@ Beim Anlegen `status/index.defaults` kopieren. Bei einer Bearbeitung das **volls
 
 Nach ausdrücklicher Bestätigung ausschließlich `{"confirm":true}` an `POST settings/installhelper` senden. Der Auftrag prüft das Paket im signierten Repository `SsakalisPlugins` auf Übereinstimmung mit Version und Commit des installierten Plugins. Paketname, URL, Profil und weitere Felder sind keine zulässigen Eingaben. Den Auftrag mit `GET status/job/{job}` verfolgen und bei `done` die Verfügbarkeit mit `GET status/index` prüfen. Die Installation ändert keine Profile.
 
-`draft.quantum` beschreibt den Wunsch im Entwurf, `active.quantum` die aktive Vorgabe. Bei angeforderter Quantenresistenz nur `state.runtime.quantum=true` als erfolgreiche Prüfung der aktuellen Sitzungszuordnung werten. Zusätzlich Handshake, Datenfluss und erwarteten Exit prüfen. Keine privaten Schlüssel, PSKs oder Hilfsprogramm-Pfade an die API senden.
+`draft.quantum` beschreibt den Wunsch im Entwurf, `active.quantum` die aktive Vorgabe. Zur aktuell zugeordneten hybriden Sitzung gehören `state.runtime.quantum=true` und `state.runtime.quantum_suite="ML-KEM-1024 + HQC-256"`. Das Widget erhält die Kennung bei passender Sitzung in `profiles[].quantum_suite` über `GET status/dashboard`. Eine alte Sitzung aus 0.5.x oder ein früherer Prüfwert in `last_check` genügt dafür nicht. Zusätzlich Handshake, Datenfluss und erwarteten Exit prüfen. Keine privaten Schlüssel, PSKs oder Hilfsprogramm-Pfade an die API senden.
 
 Nach [Einrichtung](GUI.md#quantenresistenz-im-labor) die Änderung mit `settings/save`, Routingprüfung, `status/preview` und `settings/activate` übernehmen. Bei `state.quantum_pending=true` die Ursache des fehlgeschlagenen Wechsels prüfen und das Profil ausdrücklich erneut aktivieren. Die Automatik bleibt bis dahin gesperrt. Vor `settings/release`, `settings/baseline` oder dem Abschalten des Kill Switch die Vorgabe ausdrücklich auf `false` setzen und übernehmen.
 

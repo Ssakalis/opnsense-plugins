@@ -174,7 +174,7 @@ Bis zur erfolgreichen Übernahme laufen geplante Wechsel mit den bisherigen Filt
 
 ## Quantenresistenz im Labor
 
-**Standardmäßig aus.** Die Option gilt für neue und bestehende Profile. Für den ersten Versuch einen separaten Testtunnel mit eigenem Mullvad-Geräteschlüssel verwenden. Bei einem Fehler kann der Internetzugang des Testgeräts gesperrt bleiben. Einen unabhängigen Verwaltungszugang bereithalten.
+**Standardmäßig aus.** In 0.6.0 aktiviert ein Schalter ML-KEM-1024 und HQC-256 gemeinsam. Bei Multihop gilt das für Einstieg und Ausstieg. Bei einem [Update von 0.5.x](Operations.md#quantenresistenz-ab-050) die Sitzung neu aushandeln. Für den ersten Versuch einen separaten Testtunnel mit eigenem Mullvad-Geräteschlüssel verwenden. Bei einem Fehler kann der Internetzugang des Testgeräts gesperrt bleiben. Einen unabhängigen Verwaltungszugang bereithalten.
 
 ### Hilfsprogramm installieren
 
@@ -208,7 +208,7 @@ install -o root -g wheel -m 0755 /root/mullvad-rotator-pq /usr/local/libexec/mul
 1. Unter **VPN → WireGuard** die Instanz prüfen. Sie braucht genau eine von Mullvad zugeteilte IPv4-Tunneladresse aus `10.0.0.0/8`. Eine zusätzliche IPv6-Adresse ist möglich. Unter **Allowed IPs** nur `0.0.0.0/0` und optional `::/0` zulassen. Einen Peer ohne statischen **Preshared Key** wählen. Für Multihop die MTU ausdrücklich auf **1280 Byte** setzen. Die Obergrenze beträgt 1320 Byte bei äußerem IPv4 und 1300 Byte bei äußerem IPv6. Native Änderungen anwenden.
 2. Den [vollständigen IPv4-Kill Switch](Schnellstart.md#4-routing-und-kill-switch-einrichten) für ein Gerät einrichten. Unter **Routing und Kill Switch** müssen die Regeln geladen sein. Den [Ausfalltest](Lab.md) vor und nach dem Wechsel durchführen.
 3. Nach einer manuellen Installation oder Änderungen in WireGuard die Seite neu laden. Im Rotator unter **Profile** die **Quantenresistenz** einschalten. Für zwei Server zusätzlich **Multihop** einschalten. **Entwurf speichern**. Bei einem aktiven Profil oben **Entwurf prüfen** wählen. Bei einem neuen Profil Routing, manuelle Nachweise und Vorschau wie beim [ersten Wechsel](#von-der-serverliste-zum-ersten-wechsel) prüfen.
-4. Unter **Rotation** die Übernahme bestätigen. Bestehende Verbindungen können abbrechen. Unter **Übersicht → Laufzeit und Prüfungen** auf **Sitzung zugeordnet** achten. Zusätzlich Handshake, Datenverkehr und den extern bestätigten Exit prüfen. Die Anzeige **Quantenresistenz erforderlich** beschreibt nur die gewählte Richtlinie.
+4. Unter **Rotation** die Übernahme bestätigen. Bestehende Verbindungen können abbrechen. Unter **Übersicht → Laufzeit und Prüfungen** auf **Sitzung zugeordnet · ML-KEM-1024 + HQC-256** achten. Zusätzlich Handshake, Datenverkehr und den extern bestätigten Exit prüfen. Die Anzeige **Quantenresistenz erforderlich** beschreibt nur die gewählte Richtlinie.
 
 **Erste Aktivierung fehlgeschlagen?** Ist der [Platzhalter im nativen Peer](Adapter.md#quantenresistenz) bereits gespeichert, bleibt die Automatik gesperrt. Die Fehler unter **Übersicht** klären, das Profil erneut prüfen und die Übernahme bestätigen. Den Platzhalter nicht von Hand überschreiben.
 

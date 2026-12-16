@@ -11,6 +11,12 @@ quantum resistance is off by default and intended for lab use only.
 Plugin Changelog
 ================
 
+0.6.0
+
+* Negotiate ML-KEM-1024 and HQC-256 together on every protected hop.
+* Require the matching 0.6.0 helper. The optional switch stays off by default.
+* Show the negotiated suite for the current session.
+
 0.5.1
 
 * Limit TCP segment size for the HTTPS exit check on low-MTU tunnels.

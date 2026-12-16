@@ -2,6 +2,7 @@
 from ipaddress import ip_network
 
 import health
+import quantum
 import routing
 import selection
 from engine import fields
@@ -100,7 +101,13 @@ def _describe(service, row, now, relays, locations, fresh):
     if not runtime.get('matches') or not runtime.get('loaded_endpoint'):
         item['status'] = 'runtime'
         return item
+    if active and p.get('quantum'):
+        if runtime.get('quantum') is not True or runtime.get('quantum_suite') != quantum.SUITE:
+            item['status'] = 'runtime'
+            return item
+        item['quantum_suite'] = runtime['quantum_suite']
     if (check and check.get('runtime', {}).get('loaded_endpoint') == runtime['loaded_endpoint']
+            and check['runtime'].get('quantum_suite') == item.get('quantum_suite')
             and 0 <= now - check['time'] <= max(600, 120 * p['interval'])):
         item['stale'] = False
         item['status'] = check['status']

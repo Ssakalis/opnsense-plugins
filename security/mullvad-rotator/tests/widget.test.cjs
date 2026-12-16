@@ -50,6 +50,22 @@ async function page(t, lang='de-DE', operate=false, profiles=[base]) {
     return {widget, state, w, doc, requests, read};
 }
 
+widgetTest('Hybrid session row disappears immediately when the current binding is lost', async t => {
+    const quantum_suite = 'ML-KEM-1024 + HQC-256';
+    for (const [lang, label] of [['de','Sitzung zugeordnet'],['en','Session matched']]) {
+        const {doc,state,widget,requests} = await page(t,lang,false,[{...base,quantum_suite}]);
+        assert.ok(doc.body.textContent.includes(label));
+        assert.ok(doc.body.textContent.includes(quantum_suite));
+        for (const row of [base, {...base,quantum_suite:'ML-KEM-1024'}, {...base,active:false,quantum_suite}]) {
+            state.profiles = [row];
+            await widget.onWidgetTick();
+            assert.ok(!doc.body.textContent.includes(label));
+            assert.ok(!doc.body.textContent.includes(quantum_suite));
+        }
+        assert.ok(!requests.some(r=>r.type==='POST'));
+    }
+});
+
 widgetTest('Saved grid height never caps the widget after loading a dashboard', async t => {
     const {widget,w,doc,read} = await page(t);
     w.eval(read('opnsense_widgets.js'));

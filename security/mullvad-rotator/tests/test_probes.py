@@ -231,6 +231,21 @@ class RuntimeTests(unittest.TestCase):
     def setUp(self):
         self.lab = Lab()
 
+    def test_hybrid_suite_requires_current_session_and_loaded_endpoint(self):
+        lab = self.lab
+        profile = dict(lab.p, quantum=True)
+        binding = dict(suite="ML-KEM-1024 + HQC-256", peer=lab.key, endpoint=lab.endpoint, local="SENSITIVE")
+        for session in (None, dict(binding, endpoint="127.0.0.1:12345"), binding):
+            with patch("quantum.session", return_value=session):
+                result = lab.probes.snapshot(profile, lab.inv, FIELDS)
+            self.assertNotIn("SENSITIVE", json.dumps(result))
+            if session is binding:
+                self.assertTrue(result["quantum"])
+                self.assertEqual(result["quantum_suite"], binding["suite"])
+            else:
+                self.assertNotIn("quantum_suite", result)
+        self.assertNotIn("quantum_suite", lab.probes.snapshot(lab.p, lab.inv, FIELDS))
+
     def test_endpoint_key_port_and_same_second_confirmed(self):
         for key, endpoint in (("other", f"{ENDPOINT}:3012"), ("public", f"{ENDPOINT}:3013"),
                               ("public", "45.142.26.3:3012")):

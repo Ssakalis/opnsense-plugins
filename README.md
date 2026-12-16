@@ -8,13 +8,17 @@ Diese Sammlung enthält unabhängige Plugins für OPNsense. Jedes Plugin hat ein
 
 | Plugin | Funktion | Ziel und Stand |
 | --- | --- | --- |
-| [os-mullvad-rotator](security/mullvad-rotator/README.md) | Serverwechsel für bestehende Mullvad-WireGuard-Tunnel, Zeitplan, Watchdog und ein Assistent für selektives Routing | OPNsense CE 26.7 amd64 · [0.5.1](security/mullvad-rotator/CHANGELOG.md) |
+| [os-mullvad-rotator](security/mullvad-rotator/README.md) | Serverwechsel für bestehende Mullvad-WireGuard-Tunnel, Zeitplan, Watchdog und ein Assistent für selektives Routing | OPNsense CE 26.7 amd64 · [0.6.0](security/mullvad-rotator/CHANGELOG.md) |
 
 [Über den signierten Stable-Kanal installieren](security/mullvad-rotator/README.md#installation-aus-dem-stable-kanal) · [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releases) · [Schnellstart für ein Gerät](security/mullvad-rotator/docs/Schnellstart.md)
 
 Vor der ersten Installation den Fingerabdruck des öffentlichen Schlüssels über einen unabhängigen, vertrauenswürdigen Kontakt bestätigen. Der [Live-Test mit 0.5.1](security/mullvad-rotator/docs/Tests.md) dokumentiert Multihop mit Quantenresistenz und den IPv4-Ausfalltest für einen Client.
 
-### Neu in 0.5.1
+### Neu in 0.6.0
+
+Der Schalter **Quantenresistenz** aktiviert jetzt ML-KEM-1024 und HQC-256 gemeinsam. Bei Multihop gilt das für beide Server. Unter **Übersicht** lässt sich das Verfahren für die laufende Sitzung prüfen. Wer die Funktion bereits nutzt, muss beim [Update von 0.5.x](security/mullvad-rotator/docs/Operations.md#quantenresistenz-ab-050) auch den Helfer aktualisieren und die Sitzung neu aushandeln.
+
+### Seit 0.5.1
 
 Der Rotator prüft den Mullvad-Ausstieg mit kleineren TCP-Segmenten, damit die HTTPS-Prüfung auch bei einer Tunnel-MTU von 1280 funktioniert.
 
@@ -22,7 +26,7 @@ Der Rotator prüft den Mullvad-Ausstieg mit kleineren TCP-Segmenten, damit die H
 
 Für Single-Hop und Multihop gibt es unter **Profile** die experimentelle [Quantenresistenz](security/mullvad-rotator/docs/GUI.md#quantenresistenz-im-labor). Sie bleibt standardmäßig aus und erfordert ein separates FreeBSD-Hilfsprogramm sowie den vollständigen IPv4-Kill Switch. Die Einrichtung zunächst an einem eigenen Testtunnel durchführen.
 
-Mit einer passenden signierten Paketquelle lässt sich das [Hilfsprogramm direkt im Profil installieren](security/mullvad-rotator/docs/GUI.md#hilfsprogramm-installieren). Quantenresistenz nur im isolierten Labor testen. [Was macht das Hilfsprogramm?](security/mullvad-rotator/docs/Helper.md) · [Quellcode 0.5.1](https://github.com/Ssakalis/opnsense-plugins/tree/a85779ad3bf54a645882886233eed07dec8f660d/security/mullvad-rotator/pq)
+Mit einer passenden signierten Paketquelle lässt sich das [Hilfsprogramm direkt im Profil installieren](security/mullvad-rotator/docs/GUI.md#hilfsprogramm-installieren). Quantenresistenz nur im isolierten Labor testen. [Was macht das Hilfsprogramm?](security/mullvad-rotator/docs/Helper.md) · [Aktueller Quellcode](https://github.com/Ssakalis/opnsense-plugins/tree/main/security/mullvad-rotator/pq)
 
 ### Seit 0.4.5
 
@@ -69,7 +73,7 @@ This collection hosts independent community plugins for OPNsense. Each category 
 
 | Plugin | Purpose | Target and status |
 | --- | --- | --- |
-| [os-mullvad-rotator](security/mullvad-rotator/README.en.md) | Rotate an existing Mullvad WireGuard peer, schedule checks and review selective routing | OPNsense CE 26.7 amd64 · [0.5.1](security/mullvad-rotator/CHANGELOG.md) |
+| [os-mullvad-rotator](security/mullvad-rotator/README.en.md) | Rotate an existing Mullvad WireGuard peer, schedule checks and review selective routing | OPNsense CE 26.7 amd64 · [0.6.0](security/mullvad-rotator/CHANGELOG.md) |
 
 [Install from the signed stable channel](distribution/README.md#stable-channel-installation) · [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releases)
 
@@ -83,9 +87,9 @@ The optional [kill switch](security/mullvad-rotator/docs/Routing.md) blocks dire
 
 ### Optional features and distribution
 
-Version 0.5.0 adds experimental [quantum resistance](security/mullvad-rotator/README.en.md#experimental-quantum-resistance) for single-hop and multihop. It defaults to off and requires a separate FreeBSD helper and full IPv4 kill switch protection. Use a dedicated test tunnel.
+In 0.6.0, the experimental [Quantum resistance](security/mullvad-rotator/README.en.md#experimental-quantum-resistance) switch enables ML-KEM-1024 and HQC-256 together on each hop. It defaults to off and requires a matching FreeBSD helper and full IPv4 kill switch protection. Use a dedicated test tunnel. If you used this feature in 0.5.x, upgrade both packages together and negotiate a new session.
 
-With a matching signed package repository, choose **Install helper** under **Profiles** only for an isolated lab test. [Helper permissions and connections](security/mullvad-rotator/docs/Helper.en.md) · [Source code for 0.5.1](https://github.com/Ssakalis/opnsense-plugins/tree/a85779ad3bf54a645882886233eed07dec8f660d/security/mullvad-rotator/pq). [Manual installation](security/mullvad-rotator/docs/Build.md#optional-freebsd-helper) is also supported in the lab.
+With a matching signed package repository, choose **Install helper** under **Profiles** only for an isolated lab test. [Helper permissions and connections](security/mullvad-rotator/docs/Helper.en.md) · [Current source code](https://github.com/Ssakalis/opnsense-plugins/tree/main/security/mullvad-rotator/pq). [Manual installation](security/mullvad-rotator/docs/Build.md#optional-freebsd-helper) is also supported in the lab.
 
 The [widget](security/mullvad-rotator/docs/Widget.md) reports observed samples, with separate evidence for client failure tests. [Notifications](security/mullvad-rotator/docs/Notifications.md) are disabled by default. [Mullvad helpers](security/mullvad-rotator/docs/Mullvad.md) work locally. Maintainers can review the [signed package workflow](ci/README.md#signed-downloads-on-github-releases) and [CE compatibility checks](ci/Compatibility.md). Build the documentation offline with `python3 site/build.py site-build`.
 

@@ -231,6 +231,9 @@ export default class MullvadRotator extends BaseWidget {
             relayLine('Exit', row.exit);
         }
         line(t('Loaded endpoint', 'Geladener Endpoint'), row.loaded || unknown);
+        if (row.active && row.quantum_suite === 'ML-KEM-1024 + HQC-256') {
+            line(t('Session matched', 'Sitzung zugeordnet'), row.quantum_suite);
+        }
         line(t('Exit confirmed', 'Exit bestätigt'), row.exit_mismatch ?
             t('Wrong exit', 'Falscher Exit') : row.confirmed ?
                 timestamp(row.confirmed,row.timezone) : t('No evidence', 'Kein Nachweis'));

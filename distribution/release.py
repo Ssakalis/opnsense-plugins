@@ -233,6 +233,11 @@ def check_pq_archive(package, release):
             manifest = json.loads(tar.extractfile(item).read())
             allowed = {"name", "origin", "version", "comment", "maintainer", "www", "abi", "arch",
                        "prefix", "flatsize", "licenselogic", "licenses", "desc", "categories", "annotations"}
+            # FreeBSD pkg can list the cgo runtime's base-system libraries.
+            # Do not accept external libraries, package dependencies or hooks.
+            libs = manifest.pop("shlibs_required", [])
+            require(isinstance(libs, list) and all(lib in ("libc.so.7", "libthr.so.3") for lib in libs),
+                    "Unexpected companion library")
             if item.name == "+MANIFEST":
                 files = manifest.pop("files")
                 require(files.keys() == PQ_FILES.keys(), "Wrong companion file list")
