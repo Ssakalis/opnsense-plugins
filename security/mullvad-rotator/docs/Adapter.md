@@ -14,7 +14,7 @@ Revisionen sind vor dem Labortest zu protokollieren.
 | [Core stable/26.7](https://github.com/opnsense/core/tree/532c909592b6baa3dc690ca6c2f8fcdbdf91862b) | 532c909592b6baa3dc690ca6c2f8fcdbdf91862b | Codeanalyse und Offline-Test der Originalmodelle |
 | [Core 26.7.11](https://github.com/opnsense/core/tree/92892df20aa292957c5609b75c0d7c2bfd29ada6) | 92892df20aa292957c5609b75c0d7c2bfd29ada6 | Vergleich und gleicher Offline-Test |
 | [Plugins stable/26.7](https://github.com/opnsense/plugins/tree/79dbe8caaa0445850861a360923566638a10ec7f) | 79dbe8caaa0445850861a360923566638a10ec7f | Struktur und Paketrahmen |
-| CE 26.7 auf FreeBSD | siehe [Build](Build.md) | Paketinstallation, echte Einzelsteuerung, Netzwerk- und Ausfalltests offen |
+| CE 26.7.11p1 auf FreeBSD 15.1 | siehe [Live-Test](Tests.md) | Stable-Update, gezielter WireGuard-Wechsel und IPv4-Ausfalltest mit einem Client geprüft |
 
 Diese Prüfung ist keine Produktionsfreigabe. Der Adapter akzeptiert nur
 FreeBSD und das Produkt `opnsense` der Serie 26.7 mit den in

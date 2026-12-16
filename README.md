@@ -12,7 +12,7 @@ Diese Sammlung enthält unabhängige Plugins für OPNsense. Jedes Plugin hat ein
 
 [Über den signierten Stable-Kanal installieren](security/mullvad-rotator/README.md#installation-aus-dem-stable-kanal) · [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releases) · [Schnellstart für ein Gerät](security/mullvad-rotator/docs/Schnellstart.md)
 
-Vor der ersten Installation den Fingerabdruck des öffentlichen Schlüssels über einen unabhängigen, vertrauenswürdigen Kontakt bestätigen. Installation und Ausfallschutz dieser Version sind auf einer echten OPNsense noch zu prüfen.
+Vor der ersten Installation den Fingerabdruck des öffentlichen Schlüssels über einen unabhängigen, vertrauenswürdigen Kontakt bestätigen. Der [Live-Test mit 0.5.1](security/mullvad-rotator/docs/Tests.md) dokumentiert Multihop mit Quantenresistenz und den IPv4-Ausfalltest für einen Client.
 
 ### Neu in 0.5.1
 
@@ -22,7 +22,7 @@ Der Rotator prüft den Mullvad-Ausstieg mit kleineren TCP-Segmenten, damit die H
 
 Für Single-Hop und Multihop gibt es unter **Profile** die experimentelle [Quantenresistenz](security/mullvad-rotator/docs/GUI.md#quantenresistenz-im-labor). Sie bleibt standardmäßig aus und erfordert ein separates FreeBSD-Hilfsprogramm sowie den vollständigen IPv4-Kill Switch. Die Einrichtung zunächst an einem eigenen Testtunnel durchführen.
 
-Mit einer passenden signierten Paketquelle lässt sich das [Hilfsprogramm direkt im Profil installieren](security/mullvad-rotator/docs/GUI.md#hilfsprogramm-installieren). Quantenresistenz nur im isolierten Labor testen. [Was macht das Hilfsprogramm?](security/mullvad-rotator/docs/Helper.md) · [Quellcode 0.5.0](https://github.com/Ssakalis/opnsense-plugins/tree/2c2387f2b66195d7d4386b5de1eff5fd4805a1fe/security/mullvad-rotator/pq)
+Mit einer passenden signierten Paketquelle lässt sich das [Hilfsprogramm direkt im Profil installieren](security/mullvad-rotator/docs/GUI.md#hilfsprogramm-installieren). Quantenresistenz nur im isolierten Labor testen. [Was macht das Hilfsprogramm?](security/mullvad-rotator/docs/Helper.md) · [Quellcode 0.5.1](https://github.com/Ssakalis/opnsense-plugins/tree/a85779ad3bf54a645882886233eed07dec8f660d/security/mullvad-rotator/pq)
 
 ### Seit 0.4.5
 
@@ -59,7 +59,7 @@ Für die Installation [SsakalisPlugins einrichten](security/mullvad-rotator/READ
 
 Neue Profile verwenden einen Server. Für getrennte Entry- und Exit-Server im Menü **VPN → Mullvad Rotator → Profile** die Option **Multihop** einschalten. Profile aus 0.1.0 behalten Multihop. Eine Änderung wird erst nach Vorschau und erfolgreicher Aktivierung wirksam.
 
-Die Auswahl eines Quellalias routet keine Geräte. Richte Freigaben, NAT, DNS und Gateways in OPNsense ein. Für einen einzelnen IPv4-Client kann der Rotator eine vorhandene LAN-Freigabe anpassen, eine Sperre direkt darunter ergänzen und die Routerprobe absichern. Erst wenn du den Kill Switch gesondert bestätigst, lädt OPNsense die Filterregeln neu. Die LAN-Regeln bleiben nach dem Ausschalten bestehen. Vor dem Einsatz sind die native Installation und der Ausfalltest mit echten Clients noch im isolierten Labor zu prüfen.
+Die Auswahl eines Quellalias routet keine Geräte. Richte Freigaben, NAT, DNS und Gateways in OPNsense ein. Für einen einzelnen IPv4-Client kann der Rotator eine vorhandene LAN-Freigabe anpassen, eine Sperre direkt darunter ergänzen und die Routerprobe absichern. Erst wenn du den Kill Switch gesondert bestätigst, lädt OPNsense die Filterregeln neu. Die LAN-Regeln bleiben nach dem Ausschalten bestehen. Beim Live-Test mit 0.5.1 scheiterten neue Verbindungen eines IPv4-Clients zum Prüfziel auf TCP-Port 80 und 443, solange die WireGuard-Schnittstelle ausgeschaltet war. Prüfe den Schutz für deine eigenen Geräte und Ausfallszenarien im Labor.
 
 [Einrichtung](security/mullvad-rotator/docs/GUI.md) · [Routing und Kill Switch](security/mullvad-rotator/docs/Routing.md) · [Testbericht](security/mullvad-rotator/docs/Tests.md) · [Laborplan](security/mullvad-rotator/docs/Lab.md)
 
@@ -79,13 +79,13 @@ New profiles use a single server. Enable **VPN → Mullvad Rotator → Profiles 
 
 For clients that only use IPv4, choose **IPv4 only** under **Profiles → IPv6 policy**. This mode leaves IPv6 outside the VPN and the checks. The default remains **Block external IPv6**.
 
-The optional [kill switch](security/mullvad-rotator/docs/Routing.md) blocks direct WAN access for one fixed IPv4 address and an optional fixed IPv6 address on one LAN. For a single IPv4 client it can also update an existing LAN pass, add an adjacent block and protect the router probe path. Confirming a change reloads the firewall filter. The LAN rules remain after disabling the switch. Native installation and real client failure tests are pending.
+The optional [kill switch](security/mullvad-rotator/docs/Routing.md) blocks direct WAN access for one fixed IPv4 address and an optional fixed IPv6 address on one LAN. For a single IPv4 client it can also update an existing LAN pass, add an adjacent block and protect the router probe path. Confirming a change reloads the firewall filter. The LAN rules remain after disabling the switch. In the [0.5.1 live test](security/mullvad-rotator/docs/Tests.md), one IPv4 client could not open new connections to the test target on TCP ports 80 and 443 while the WireGuard interface was down. Test your own clients and failure scenarios in a lab.
 
 ### Optional features and distribution
 
 Version 0.5.0 adds experimental [quantum resistance](security/mullvad-rotator/README.en.md#experimental-quantum-resistance) for single-hop and multihop. It defaults to off and requires a separate FreeBSD helper and full IPv4 kill switch protection. Use a dedicated test tunnel.
 
-With a matching signed package repository, choose **Install helper** under **Profiles** only for an isolated lab test. [Helper permissions and connections](security/mullvad-rotator/docs/Helper.en.md) · [Source code for 0.5.0](https://github.com/Ssakalis/opnsense-plugins/tree/2c2387f2b66195d7d4386b5de1eff5fd4805a1fe/security/mullvad-rotator/pq). [Manual installation](security/mullvad-rotator/docs/Build.md#optional-freebsd-helper) is also supported in the lab.
+With a matching signed package repository, choose **Install helper** under **Profiles** only for an isolated lab test. [Helper permissions and connections](security/mullvad-rotator/docs/Helper.en.md) · [Source code for 0.5.1](https://github.com/Ssakalis/opnsense-plugins/tree/a85779ad3bf54a645882886233eed07dec8f660d/security/mullvad-rotator/pq). [Manual installation](security/mullvad-rotator/docs/Build.md#optional-freebsd-helper) is also supported in the lab.
 
 The [widget](security/mullvad-rotator/docs/Widget.md) reports observed samples, with separate evidence for client failure tests. [Notifications](security/mullvad-rotator/docs/Notifications.md) are disabled by default. [Mullvad helpers](security/mullvad-rotator/docs/Mullvad.md) work locally. Maintainers can review the [signed package workflow](ci/README.md#signed-downloads-on-github-releases) and [CE compatibility checks](ci/Compatibility.md). Build the documentation offline with `python3 site/build.py site-build`.
 

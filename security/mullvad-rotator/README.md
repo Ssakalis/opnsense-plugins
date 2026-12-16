@@ -2,7 +2,7 @@
 
 [English](README.en.md) · [Installation](#installation-aus-dem-stable-kanal) · [Schnellstart für ein Gerät](docs/Schnellstart.md) · [Einrichtung](docs/GUI.md) · [Testbericht](docs/Tests.md) · [Paket bauen](docs/Build.md)
 
-Unabhängiges Community-Plugin für OPNsense CE 26.7 amd64. Keine offizielle Zugehörigkeit zu OPNsense oder Mullvad. BSD-2-Clause. **Version 0.5.1** ist für den Stable-Kanal vorgesehen. Der [Testbericht](docs/Tests.md) dokumentiert die Ergebnisse und Grenzen der Live-Prüfung.
+Unabhängiges Community-Plugin für OPNsense CE 26.7 amd64. Keine offizielle Zugehörigkeit zu OPNsense oder Mullvad. BSD-2-Clause. **Version 0.5.1** ist im Stable-Kanal verfügbar. Der [Testbericht](docs/Tests.md) dokumentiert die Ergebnisse und Grenzen der Live-Prüfung.
 
 Für die Rotation einen bestehenden Mullvad-Tunnel auswählen oder im Rotator [einen neuen Tunnel anlegen](docs/GUI.md). OPNsense speichert neue Instanzen und Peers zunächst deaktiviert unter **VPN → WireGuard**. Für den Betrieb sind eine eigene WireGuard-Instanz, ein aktiver exklusiver Peer und ein zugewiesenes Interface erforderlich. Ein neuer Entwurf bleibt inaktiv.
 
@@ -33,7 +33,7 @@ Für eine einzelne IPv4-Adresse kann der Rotator eine vorhandene LAN-Freigabe au
 
 ## Optionale Quantenresistenz
 
-Für die normale Rotation brauchst du das Hilfsprogramm nicht. [Welche Daten verarbeitet es und wozu braucht es root?](docs/Helper.md) · [Quellcode 0.5.0](https://github.com/Ssakalis/opnsense-plugins/tree/2c2387f2b66195d7d4386b5de1eff5fd4805a1fe/security/mullvad-rotator/pq)
+Für die normale Rotation brauchst du das Hilfsprogramm nicht. [Welche Daten verarbeitet es und wozu braucht es root?](docs/Helper.md) · [Quellcode 0.5.1](https://github.com/Ssakalis/opnsense-plugins/tree/a85779ad3bf54a645882886233eed07dec8f660d/security/mullvad-rotator/pq)
 
 Die [Einrichtung im Labor](docs/GUI.md#quantenresistenz-im-labor) gilt für neue und bestehende Tunnel. **Profile → Quantenresistenz** ist standardmäßig aus. Updates behalten eine bereits gewählte Einstellung bei. Vor dem Fortsetzen eines Profils mit Quantenresistenz prüfen, ob Hilfsprogramm und Plugin dieselbe Version und denselben Quellstand haben. Der Schalter erfordert ein separates FreeBSD-Hilfsprogramm. Für die Aktivierung muss der vollständige IPv4-Kill Switch geladen sein. Bei Multihop handelt der Rotator mit jedem Server einen eigenen Sitzungsschlüssel aus.
 

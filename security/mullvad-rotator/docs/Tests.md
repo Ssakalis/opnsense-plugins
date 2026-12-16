@@ -1,5 +1,21 @@
 # Testbericht für Mullvad Rotator
 
+## Live-Test mit 0.5.1
+
+**Multihop mit Quantenresistenz hat im Test funktioniert.** Auf OPNsense CE 26.7.11p1 mit FreeBSD 15.1 amd64 haben wir am 16. Dezember 2026 das Plugin und das optionale Hilfsprogramm über die signierte Paketquelle von 0.5.0 auf 0.5.1 aktualisiert. Die Funktion bleibt experimentell. Neue Profile starten mit ausgeschalteter Quantenresistenz.
+
+| Prüfung | Beobachtung |
+|---|---|
+| Paket und Herkunft | Beide installierten Pakete bestanden die Integritätsprüfung. Ein lokaler Build mit Go 1.27.5 ergab dieselbe ausführbare Datei wie das [veröffentlichte Hilfsprogramm](Helper.md). |
+| Sitzung mit zwei Mullvad-Servern | Mit äußerem IPv4 und MTU 1280 gelangen beide Schlüsselaustausche. Die lokale Weiterleitung lief, der temporäre Schlüssel war geladen und die Empfangs- und Sendezähler stiegen. |
+| Ausstieg | Die HTTPS-Prüfung des Rotators und zwei neue Anfragen des Clients mit und ohne Namensauflösung bestätigten denselben erwarteten Ausstieg. Im Test lag die gemessene Latenz bei rund 16 ms. |
+| Kontrollierter Ausfall | Bei deaktivierter WireGuard-Schnittstelle liefen neue TCP-Verbindungen eines IPv4-Clients zum Prüfziel auf Port 80 und 443 in einen Timeout. Auch HTTPS mit vorgegebener Zieladresse scheiterte. Die Sperrregel blieb geladen. |
+| Wiederverbindung | Nach dem Einschalten bestätigten der Rotator und der Client wieder den erwarteten Ausstieg. Anschließend wurden der ursprüngliche Serverpfad, das Profil und die MTU wiederhergestellt. Es blieb kein temporärer Schlüssel oder Weiterleitungsprozess aktiv. |
+
+Der Versuch prüfte einen IPv4-Client und ein externes Ziel bei abgeschalteter Schnittstelle. Er deckt keine IPv6-Verbindungen, keinen gesonderten DNS-Leak-Test, keinen stillen Ausfall bei aktiver Schnittstelle und keinen Langzeitbetrieb ab. Ein Live-Test der Quantenresistenz mit nur einem Server steht aus.
+
+[Signierter Build](https://github.com/Ssakalis/opnsense-plugins/actions/runs/49794436219) · [Abruf aus dem öffentlichen Paketkanal](https://github.com/Ssakalis/opnsense-plugins/actions/runs/49796178158) · [Testablauf für das eigene Labor](Lab.md)
+
 ## Live-Test mit 0.5.0
 
 Am 16. Dezember 2026 auf OPNsense CE 26.7.11p1, FreeBSD 15.1 amd64 mit einem IPv4-Client und verwaltetem Kill Switch geprüft. Installation und Update aus der signierten Quelle sowie die Nachinstallation des Hilfsprogramms über den Rotator gelangen. Bei abgeschaltetem Tunnel scheiterten neue Verbindungen des Clients zu einem externen Ziel auf TCP 80 und 443. Nach dem Wiederverbinden bestätigte Mullvad den ursprünglichen Ausstieg.
@@ -77,6 +93,6 @@ Der folgende Lauf ruft nur die beiden öffentlichen HTTPS-Endpunkte ab. Er sende
 MULLVAD_ONLINE=1 python3 -B -m unittest discover -s tests -p '*_live.py' -v
 ```
 
-## Verbleibende Abnahme
+## Offene Prüfungen zum damaligen Stand von 0.3.0
 
-Die lokalen Tests liefen in einem Linux-Container, der Paketbau in einer separaten FreeBSD-VM auf GitHub. Eine OPNsense-VM mit Testabonnement stand nicht zur Verfügung. Die [Installationskommandos und Soll-Ergebnisse](Build.md) und der [Laborplan mit Clientbefehlen](Lab.md) sind vor einem Einsatz separat auszuführen. Offen bleiben insbesondere installierter Webserver mit Theme und echter Anmeldung, configd und Cron samt Upgrade/Reboot, aktive PF-Regeln beider Verwaltungswege, gebundene Routerproben, tatsächliche Exit-Attribution, stummer Tunnel, Gateway-down und Rückkehr. Bei laufendem Kontrollverkehr A/B, C, DNS, IPv6, beide WANs, bestehende States, Default-Routen und den zweiten WG-Tunnel pro Szenario messen. Bis dahin lautet der praktische Schutzstatus **nicht geprüft**.
+Für 0.3.0 liefen die lokalen Tests in einem Linux-Container, der Paketbau in einer separaten FreeBSD-VM auf GitHub. Eine OPNsense-VM mit Testabonnement stand nicht zur Verfügung. Die [Installationskommandos und Soll-Ergebnisse](Build.md) und der [Laborplan mit Clientbefehlen](Lab.md) sind vor einem Einsatz separat auszuführen. Offen bleiben insbesondere installierter Webserver mit Theme und echter Anmeldung, configd und Cron samt Upgrade/Reboot, aktive PF-Regeln beider Verwaltungswege, gebundene Routerproben, tatsächliche Exit-Attribution, stummer Tunnel, Gateway-down und Rückkehr. Bei laufendem Kontrollverkehr A/B, C, DNS, IPv6, beide WANs, bestehende States, Default-Routen und den zweiten WG-Tunnel pro Szenario messen. Bis dahin lautet der praktische Schutzstatus **nicht geprüft**.

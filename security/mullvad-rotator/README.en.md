@@ -2,7 +2,7 @@
 
 [Deutsch](README.md) · [Signed installation](../../distribution/README.md#stable-channel-installation) · [Build and install](docs/Build.md) · [Test report](docs/Tests.md)
 
-Independent BSD-2-Clause community plugin for OPNsense CE 26.7 amd64. No official affiliation with Mullvad or OPNsense. **Version 0.5.1** targets the stable package channel. See the [test report](docs/Tests.md) for live results and limitations.
+Independent BSD-2-Clause community plugin for OPNsense CE 26.7 amd64. No official affiliation with Mullvad or OPNsense. **Version 0.5.1** is available on the stable channel. See the [test report](docs/Tests.md) for live results and limitations.
 
 Select an existing tunnel or choose **Create tunnel** in the toolbar to add a disabled WireGuard peer and instance. Load a Mullvad `.conf` or enter the device private key and the Mullvad server public key manually. The wizard requires HTTPS and Web Crypto with X25519. It derives the instance public key locally before sending the private key directly to OPNsense. If derivation fails, the wizard stops before the first POST. Protect the native configuration and its backups. Verify both entries in **VPN → WireGuard** before enabling them. Rotation requires a dedicated instance with one enabled, exclusive peer and an assigned interface.
 
@@ -31,7 +31,7 @@ For a single IPv4 address, the plugin can restrict an existing LAN pass to nonlo
 
 ## Experimental quantum resistance
 
-Standard rotation works without the helper. [What does it access and why does it need root?](docs/Helper.en.md) · [Source code for 0.5.0](https://github.com/Ssakalis/opnsense-plugins/tree/2c2387f2b66195d7d4386b5de1eff5fd4805a1fe/security/mullvad-rotator/pq)
+Standard rotation works without the helper. [What does it access and why does it need root?](docs/Helper.en.md) · [Source code for 0.5.1](https://github.com/Ssakalis/opnsense-plugins/tree/a85779ad3bf54a645882886233eed07dec8f660d/security/mullvad-rotator/pq)
 
 **Profiles → Quantum resistance** defaults to off. Upgrades keep explicit settings. Before resuming an enabled profile, check that the helper matches the plugin version and source revision. Test it on an isolated tunnel with independent management access. Check the [test report](docs/Tests.md) for the tested configurations.
 

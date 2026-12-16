@@ -32,7 +32,7 @@ The experimental **Quantum resistance** option requires a separate executable. W
 
 ### Manual alternative
 
-Build the helper on a trusted host with Go 1.26 or later from the same reviewed revision as the plugin. To reproduce Stable 0.5.0, use Go 1.27.5 with the [0.5.0 source archive](https://github.com/Ssakalis/opnsense-plugins/releases/tag/opnsense-stable-2c2387f2b66195d7d4386b5de1eff5fd4805a1fe) and compare the executable SHA-256 with the [published digest](Helper.en.md#how-can-i-verify-it). Start in `security/mullvad-rotator`. The first run downloads Go modules.
+Build the helper on a trusted host with Go 1.26 or later from the same reviewed revision as the plugin. To reproduce Stable 0.5.1, use Go 1.27.5 with the [0.5.1 source archive](https://github.com/Ssakalis/opnsense-plugins/releases/tag/opnsense-stable-a85779ad3bf54a645882886233eed07dec8f660d) and compare the executable SHA-256 with the [published digest](Helper.en.md#how-can-i-verify-it). Start in `security/mullvad-rotator`. The first run downloads Go modules.
 
 ```sh
 cd pq
