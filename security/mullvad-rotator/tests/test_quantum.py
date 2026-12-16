@@ -364,6 +364,20 @@ class ProtectedRotation(unittest.TestCase):
         self.assertNotIn('mtu', self.lab.actions)
         self.assertEqual(self.lab.runtime_mtu, 1280)
 
+    def test_unset_native_mtu_restores_effective_value_after_rekey(self):
+        self.lab.mtu, self.lab.runtime_mtu = 0, 1420
+        self.review()
+        self.act('activate')
+        self.assertEqual(self.lab.runtime_mtu, 1280)
+        self.lab.running = False
+        self.act('rekey')
+        self.assertEqual(self.engine().state['mtu']['original'], 1420)
+        self.edit(quantum=False)
+        self.review()
+        self.act('activate')
+        self.assertEqual(self.lab.runtime_mtu, 1420)
+        self.assertEqual(self.lab.mtu, 0)
+
     def test_recover_verified_job_after_restart_requires_fresh_keys(self):
         self.review()
         self.lab.crash = 'put'

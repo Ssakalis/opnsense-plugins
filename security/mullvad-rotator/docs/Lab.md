@@ -70,7 +70,7 @@ Vor dem ersten Wechsel die MTU unter **VPN → WireGuard** und die tatsächliche
 | Erneut Multihop mit Quantenresistenz übernehmen, anschließend Quantenresistenz ausschalten und übernehmen | Erst 1280 Byte, dann ursprünglicher Wert |
 | Wechsel im Labor nach der MTU-Anpassung abbrechen und Wiederherstellung prüfen | Wert unmittelbar vor dem Versuch. Die Verbindung kann gesperrt bleiben. |
 
-Zusätzlich in einer VM-Kopie die MTU bei laufendem Betrieb extern ändern. Bei einem Konflikt muss der Rotator den Vorgang stoppen und die fremde Änderung erhalten.
+Zusätzlich in einer VM-Kopie vor der nächsten Rotation die laufende MTU auf einen dritten Wert ändern. Der Rotator muss den Konflikt vor dem Wechsel erkennen und den Wert erhalten. Während eines Wechsels die MTU nicht parallel bearbeiten. Muss der Rotator die Verbindung nach einem Fehler sperren, kann OPNsense beim Neustart der Instanz eine fest konfigurierte MTU erneut setzen.
 
 ## A · Bestandsaufnahme und statische Prüfung
 
