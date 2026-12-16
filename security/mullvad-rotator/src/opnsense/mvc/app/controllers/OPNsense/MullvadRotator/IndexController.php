@@ -6,14 +6,14 @@ class IndexController extends \OPNsense\Base\IndexController
 {
     protected function templateJSIncludes()
     {
-        return array_merge(parent::templateJSIncludes(), [
-            '/ui/js/mullvadrotator/common.js',
-            '/ui/js/mullvadrotator/mullvad.js',
-            '/ui/js/mullvadrotator/setup.js',
-            '/ui/js/mullvadrotator/catalog.js',
-            '/ui/js/mullvadrotator/routing.js',
-            '/ui/js/mullvadrotator/index.js'
-        ]);
+        // CE's cache_safe() only changes when the core front controller changes.
+        $files = parent::templateJSIncludes();
+        $directory = dirname(__DIR__, 5) . '/www/js/mullvadrotator';
+        foreach (['common', 'mullvad', 'setup', 'catalog', 'routing', 'index'] as $name) {
+            $digest = substr(hash_file('sha256', "$directory/$name.js"), 0, 16);
+            $files[] = "/ui/js/mullvadrotator/$name.js?mvr=$digest";
+        }
+        return $files;
     }
 
     public function indexAction()

@@ -30,6 +30,15 @@ $settings->update('application.tempDir', $dir);
 $settings->update('globals.simulate_mode', true);
 (new Loader([$core . '/controllers', $plugin . '/controllers', $core . '/library', $core . '/models']))->register();
 $page = new IndexController();
+$scripts = (new ReflectionMethod($page, 'templateJSIncludes'))->invoke($page);
+$expected = [];
+foreach (['common', 'mullvad', 'setup', 'catalog', 'routing', 'index'] as $name) {
+    $digest = substr(hash_file('sha256', "$plugin/../../www/js/mullvadrotator/$name.js"), 0, 16);
+    $expected[] = "/ui/js/mullvadrotator/$name.js?mvr=$digest";
+}
+if (array_slice($scripts, -count($expected)) !== $expected) {
+    throw new RuntimeException('Plugin script order or cache key mismatch');
+}
 $page->view->setViewsDir([$core . '/views/', $plugin . '/views/']);
 $page->view->lang = new class {
     public function _(string $text): string
