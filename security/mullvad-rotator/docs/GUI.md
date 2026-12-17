@@ -119,7 +119,7 @@ Gespeicherte Profile aus Version 0.1.0 ohne Schalterwert behalten Multihop.
 
 ## Zeitplan ohne Serverwechsel ändern
 
-Im Entwicklungsstand nach 0.6.1 lässt sich der Zeitplan eines bereits aktivierten Profils direkt ändern.
+Ab 0.6.2 lässt sich der Zeitplan eines bereits aktivierten Profils direkt ändern.
 
 1. Unter **Rotation** den Haken bei **Rotationen planen** entfernen oder die Wochentage und Uhrzeit anpassen.
 2. **Einstellungen speichern** wählen. Die Änderung gilt sofort. Der Rotator lässt die Verbindung und eine bestehende Pause unverändert.

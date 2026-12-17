@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.2 · save settings without switching servers
 
 - Save schedule, watchdog and other operating preferences without switching servers or resuming a paused profile. A new schedule skips times that have already passed.
 - Keep server filters, routing and tunnel changes behind a separate review and explicit switch.

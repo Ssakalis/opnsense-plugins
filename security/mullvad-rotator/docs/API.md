@@ -1,4 +1,4 @@
-# HTTP API 0.6.1
+# HTTP API 0.6.2
 
 Alle Pfade beginnen mit `/api/mullvadrotator/`. Der native OPNsense-Controller authentifiziert die Websitzung. POST erfordert im Browser das gültige Sitzungstoken im Header `X-CSRFToken`. Die native Oberfläche setzt es über den OPNsense-AJAX-Hook. Ein bereits eingerichteter externer OPNsense-API-Client kann die native Authentifizierung nutzen. Das Plugin benötigt keinen eigenen API-Schlüssel. Kein Schlüssel gehört in Anfragekörper, Browsercode, Screenshots oder URLs. TLS-Zertifikate prüfen.
 
@@ -20,7 +20,7 @@ POST nutzt `Content-Type: application/json` und echte JSON-Zahlen und boolesche 
 
 | Verb und Pfad | Recht | Eingabe | Ausgabe bzw. Job |
 |---|---|---|---|
-| GET status/index | R | – | now, inventory, defaults, catalog, quantum_available, quantum_installable, profiles mit id, rev, draft, active, paused, state. Im Entwicklungsstand zusätzlich settings_fields. |
+| GET status/index | R | – | now, inventory, defaults, catalog, quantum_available, quantum_installable, profiles mit id, rev, draft, active, paused, state. Ab 0.6.2 zusätzlich settings_fields. |
 | GET status/dashboard | R | – | now, catalog_ok, can_operate, profiles mit aktivem Modus, Standort, Messreihe und Prüfstand |
 | GET status/catalog | R | – | Katalog und Ländergruppen nach Vorgaben |
 | GET status/catalog/{id} | R | Profil-UUID | relays, summary (countries, pairs, reason, eu, europe, orphans), Rollenfehler im jeweiligen Relay nach Entwurf |
@@ -114,7 +114,7 @@ Beim Anlegen `status/index.defaults` kopieren. Bei einer Bearbeitung das **volls
 
 ## Einstellungen ohne Serverwechsel übernehmen
 
-Im Entwicklungsstand nach 0.6.1 liefert `GET status/index` die Liste `settings_fields`. Sie enthält unter anderem Zeitplan, Watchdog und bevorzugte Latenz. Fehlt die Liste, unterstützt diese Version die direkte Übernahme nicht.
+Ab 0.6.2 liefert `GET status/index` die Liste `settings_fields`. Sie enthält unter anderem Zeitplan, Watchdog und bevorzugte Latenz. Fehlt die Liste, unterstützt diese Version die direkte Übernahme nicht.
 
 1. Bei einem bereits aktivierten Profil den vollständigen Entwurf mit `active` vergleichen. Zum Abschalten der geplanten Rotation nur `schedule` auf `false` setzen.
 2. An `POST settings/save` das vollständige `profile` einschließlich `id` und `rev` senden. Auf derselben Ebene wie `profile` zusätzlich `"apply_settings":true` setzen.

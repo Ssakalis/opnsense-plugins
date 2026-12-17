@@ -11,6 +11,11 @@ quantum resistance is off by default and intended for lab use only.
 Plugin Changelog
 ================
 
+0.6.2
+
+* Save schedule, watchdog and preference changes without switching servers.
+* Skip elapsed rotation times when enabling or editing the schedule.
+
 0.6.1
 
 * Set the running WireGuard interface MTU to 1280 for quantum-resistant

@@ -70,7 +70,7 @@ Unter **Lokale manuelle Nachweise** die Ergebnisse einzeln mit **Befund speicher
 
 1. **Rotation → Entries aktiv über WAN messen → Vorschau** wählen. Die Messung erfasst den Weg zum Einstieg. Nur die Spalte **Tunnel** zeigt Werte für den ganzen Weg.
 2. Serverpaar prüfen und **Regeln mit sofortigem Wechsel anwenden** bestätigen. Offene Verbindungen können abbrechen. Unter **Übersicht** den bestätigten Exit kontrollieren. Die Tests mit beiden Geräten wiederholen.
-3. **Rotationen planen** einschalten. Alle Wochentage wählen, etwa 03:45 Uhr für den Katalog und 04:00 Uhr für die Rotation in der angezeigten Zeitzone. Im Entwicklungsstand nach 0.6.1 **Einstellungen speichern** wählen. Zum [Abschalten der Rotation](GUI.md#zeitplan-ohne-serverwechsel-ändern) den Haken wieder entfernen und genauso speichern. Beides lässt die aktuelle Verbindung bestehen. Unter **Übersicht** die **Nächste Rotation** prüfen.
+3. **Rotationen planen** einschalten. Alle Wochentage wählen, etwa 03:45 Uhr für den Katalog und 04:00 Uhr für die Rotation in der angezeigten Zeitzone. Ab 0.6.2 **Einstellungen speichern** wählen. Zum [Abschalten der Rotation](GUI.md#zeitplan-ohne-serverwechsel-ändern) den Haken wieder entfernen und genauso speichern. Beides lässt die aktuelle Verbindung bestehen. Unter **Übersicht** die **Nächste Rotation** prüfen.
 
 In 0.6.1 erfordert die Übernahme des Zeitplans noch **Speichern und prüfen**, die Kontrolle von Routing und Vorschau und einen bestätigten Serverwechsel.
 
