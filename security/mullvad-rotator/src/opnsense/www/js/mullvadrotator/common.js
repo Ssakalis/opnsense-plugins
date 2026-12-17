@@ -72,6 +72,7 @@ window.mvUI = (() => {
         review_nat: ['Loaded NAT rules changed', 'Geladene NAT-Regeln geändert'],
         review_missing: ['Manual review missing', 'Manuelle Prüfung fehlt'],
         review_changed: ['Earlier review no longer matches', 'Frühere Prüfung ist veraltet'],
+        review_protected: ['Protection unchanged', 'Schutz unverändert'],
         review_passed: ['Manual review recorded', 'Manuelle Prüfung dokumentiert'],
         review_failed: ['Review failed', 'Prüfung fehlgeschlagen'],
         review_untested: ['Not reviewed', 'Nicht geprüft'],
@@ -80,6 +81,8 @@ window.mvUI = (() => {
         rescued: ['Tunnel verified after server change', 'Tunnel nach Serverwechsel geprüft'],
         outage_unconfirmed: ['Outage not confirmed. Use Check only under Watchdog to inspect the path.',
             'Ausfall nicht bestätigt. Unter Watchdog mit „Nur prüfen“ den Pfad prüfen.'],
+        guard_unloaded: ['The saved kill switch rules could not be confirmed. Check the rules on all uplinks.',
+            'Regeln für den gespeicherten Kill Switch nicht bestätigt. Regeln auf allen Uplinks prüfen.'],
         guard_required: ['Check the saved kill switch and loaded rules under Routing and kill switch.',
             'Unter Routing und Kill Switch die gespeicherte Sperre und die geladenen Regeln prüfen.'],
         recovery_target: ['Choose another eligible destination or use “Rotate now” for automatic selection.',
@@ -133,8 +136,8 @@ window.mvUI = (() => {
             'Automatik während der Umstellung gestoppt. Fehler prüfen und Entwurf erneut übernehmen. Für normales WireGuard die Quantenresistenz ausschalten und den Wechsel bestätigen.'],
         quantum_mtu: ['Cannot safely adjust the tunnel MTU. Check the current MTU and pending changes in WireGuard.',
             'Die Tunnel-MTU lässt sich nicht sicher anpassen. Aktuelle MTU und offene Änderungen in WireGuard prüfen.'],
-        quantum_runtime: ['Quantum-resistant session unconfirmed. Check the tunnel and reapply the profile under Rotation.',
-            'Quantenresistente Sitzung unbestätigt. Tunnel prüfen und Profil unter Rotation erneut anwenden.'],
+        quantum_runtime: ['Quantum-resistant session unconfirmed. Check the tunnel and see Rotation.',
+            'Quantenresistente Sitzung unbestätigt. Tunnel prüfen und Hinweise unter Rotation beachten.'],
         counter_deltas: ['RX or TX did not increase', 'RX oder TX nicht angestiegen'],
         handshake_stale: ['Handshake too old', 'Handshake zu alt'],
         partial_loss: ['Partial packet loss', 'Teilweiser Paketverlust'],
@@ -212,13 +215,20 @@ window.mvUI = (() => {
         required: ['Required', 'Erforderlich']
     };
     function explain(value) {
-        if (value == null || value === '') return unknown;
+        if (value == null || value === '' || value === 'unknown') return unknown;
         if (typeof value === 'boolean') return value ? t('Yes', 'Ja') : t('No', 'Nein');
         if (Array.isArray(value)) return value.map(explain).join(', ');
         if (Object.hasOwn(codes, value)) return t(...codes[value]);
         if (typeof value === 'object') return explain(value.reason || value.error || value.status);
         return ('' + value).replace(/^invalid_/, t('Invalid ', 'Ungültig · '))
             .replace(/^duplicate_/, t('Duplicate ', 'Doppelt · ')).replaceAll('_', ' ');
+    }
+    function retainedReview(audit) {
+        // Only the server can decide whether earlier evidence still applies.
+        if (audit?.verified !== true || audit.review_basis !== 'protection' || audit.guard_error ||
+            audit.errors || audit.probe_safe === false || audit.guard_loaded === false) return '';
+        return t('Protection unchanged. Your previous review is still valid.',
+            'Schutz unverändert. Die bisherige Prüfung gilt weiter.');
     }
     function reviewDetail(audit) {
         return ['4','6'].flatMap(family => {
@@ -297,7 +307,12 @@ window.mvUI = (() => {
     }
     const selected = select => Array.from(select.selectedOptions, opt => opt.value);
     function table(headers, rows, scroll = false) {
+        const group = el('div', null, 'mv-data');
+        const hint = el('small', t('↔ Scroll sideways for more columns', '↔ Für weitere Spalten seitlich scrollen'), 'mv-scroll-hint');
         const wrapper = el('div', null, 'table-responsive' + (scroll ? ' mv-grid' : ''));
+        wrapper.setAttribute('role','region');
+        wrapper.setAttribute('aria-label', t('Table', 'Tabelle') + ' · ' + headers.slice(0,3).join(' · '));
+        wrapper.tabIndex = 0;
         const tbl = el('table', null, 'table table-condensed table-striped');
         const row = tbl.createTHead().insertRow();
         for (const name of headers) {
@@ -311,7 +326,17 @@ window.mvUI = (() => {
             for (const value of values) row.insertCell().append(value ?? unknown);
         }
         wrapper.append(tbl);
-        return wrapper;
+        group.append(hint, wrapper);
+        // The table may be built while its tab or disclosure is still closed.
+        if (window.ResizeObserver) {
+            const resize = new ResizeObserver(() => {
+                hint.hidden = wrapper.scrollWidth <= wrapper.clientWidth;
+                wrapper.tabIndex = hint.hidden && wrapper.scrollHeight <= wrapper.clientHeight ? -1 : 0;
+            });
+            resize.observe(wrapper);
+            resize.observe(tbl);
+        }
+        return group;
     }
-    return {get, t, de, unknown, explain, reviewDetail, el, tools, note, notify, button, options, selector, selected, table};
+    return {get, t, de, unknown, explain, reviewDetail, retainedReview, el, tools, note, notify, button, options, selector, selected, table};
 })();

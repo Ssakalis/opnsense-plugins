@@ -76,6 +76,8 @@ In 0.6.1 erfordert die Übernahme des Zeitplans noch **Speichern und prüfen**, 
 
 ## Wenn der Tunnel ausfällt
 
+Bei nachweislich unverändertem Schutz und geladenem Kill Switch musst du die [Konfigurationsprüfung](Routing.md#6-prüfung-und-freigabe) ab 0.6.4 für eine Reparatur nicht erneut speichern. Ist **Jetzt rotieren** gesperrt, lies zuerst den Hinweis am Schalter und behebe die genannte Ursache.
+
 Unter **Watchdog → Nur prüfen · ohne Reparatur** das aktuelle Ergebnis lesen. Unter **Routing und Kill Switch → A** die geladenen Sperren und die Nachweise prüfen. Den Kill Switch eingeschaltet lassen. Bei aktivem Profil unter **Rotation → Aktive Regeln** auf [Jetzt rotieren](GUI.md#ausgefallenen-tunnel-reparieren) klicken und den Wechsel bestätigen. Der Rotator prüft den Ausfall zweimal und wählt ein zulässiges Ziel. Die manuelle Serverwahl nutzt dieselben Sicherheitsprüfungen. Für automatische Reparaturen den Watchdog separat aktivieren. Danach den bestätigten Exit und neue Verbindungen von A und C prüfen.
 
 ## Optionaler Test der Quantenresistenz

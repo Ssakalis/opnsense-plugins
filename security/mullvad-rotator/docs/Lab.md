@@ -200,6 +200,23 @@ Diesen Versuch nur im isolierten Labor mit einer zuvor geprüften, gespeicherten
 7. Mit separat aktiviertem Watchdog und ausgeschalteter Zeitplanung wiederholen. Zuerst muss der Watchdog nach erreichter Schwelle die Störung bestätigen und dieselbe Verbindung prüfen und neu aufbauen. Das bisherige Ziel stumm lassen und den Wechsel zu einem zulässigen Ersatz prüfen. Während der Abkühlzeit darf eine erneute Störung keine zusätzliche manuelle Reparatur auslösen. Separat mit ausgeschaltetem Watchdog prüfen, dass ein reiner Zeitplan bei gestörtem Tunnel keine Reparatur erzwingt.
 8. Bei einem Upgrade von 0.6.2 mit unverändertem Regelbestand die Gültigkeit der übernommenen Prüfungen kontrollieren. Nach der Übernahme eine fremde Adresse auf einem unbeteiligten Interface ändern. Die bisherige Bestätigung muss gültig bleiben, sofern kein Adresskonflikt entsteht. In einer separaten Kopie eine geschützte Quelle ändern. Vor dem erneuten Prüfen darf kein neuer Wechsel möglich sein.
 
+### Konfigurationsprüfung bei unverändertem Schutz ab 0.6.4
+
+Die folgenden Fälle in separaten Kopien derselben Laborinstallation prüfen. Für jeden Lauf die Uhrzeit des letzten manuellen Befunds je erforderlicher IP-Familie und die aktiven Sperren auf allen Uplinks festhalten. Bei **Externes IPv6 sperren** auch die IPv6-Sperre prüfen.
+
+| Fall | Durchführung und Erwartung |
+|---|---|
+| Upgrade von 0.6.3 | Mit übereinstimmendem Profil, vorhandener Bestätigung und geladenem Kill Switch aktualisieren. Unter **Routing und Kill Switch → A** die Regeln lesen. Die frühere Bestätigung muss weiter gelten. |
+| Manuelle Rotation | Bei unverändertem Schutz den Filter im Labor mit denselben Regeln neu laden. **Jetzt rotieren** und die gezielte Serverwahl getrennt testen. Nur die Warnung vor einem möglichen Verbindungsabbruch bestätigen. Das Protokoll darf keine neue manuelle Konfigurationsprüfung enthalten. |
+| Watchdog | Den Ausfall aus Schritt 2 wiederholen, bis die Fehlerschwelle erreicht ist. Bei nachgewiesen unverändertem Schutz muss der Watchdog die Wiederherstellung ohne Browserinteraktion versuchen. |
+| Schutz geändert | Jeweils nur einen Wert ändern, etwa die geschützte Quelladresse oder einen Uplink. Ohne passenden Nachweis dürfen weder der manuelle Wechsel noch der Watchdog den Peer ändern. |
+| Schutz unvollständig | Mit einer isolierten Testkonfiguration ohne wirksame WAN2-Sperre oder ohne abgesicherten Prüfpfad wiederholen. Keine Änderung des Peers und keine Tunnelprobe über WAN. |
+| Aufbewahrung | Nach erfolgreicher Übernahme die reguläre Bereinigung eines alten manuellen Eintrags abwarten. Bei unverändertem Schutz soll die Freigabe weiter gelten. Kein abgelaufener Client-Test darf als aktuell erscheinen. |
+| Bewusstes Löschen | In einer separaten Kopie **Verlauf löschen** wählen. Vor dem nächsten Wechsel muss die Konfiguration erneut geprüft werden. |
+| Gegenbefund | Einen fehlgeschlagenen Test oder ein Leck im Labor dokumentieren. Eine erneute Regelprüfung allein darf diesen Befund nicht aufheben. |
+
+Bei jedem Fall den Kontrolltunnel, die Standardroute und das Kontrollgerät vergleichen. Die laufende Schutzprüfung ersetzt keine praktischen Client-Tests.
+
 ## Weitere Integrationsprüfungen
 
 - Zwei getrennte Browserkonten mit eingeschränkten Berechtigungen nutzen. Der Leser darf weder Profile speichern noch rotieren, Nachweise schreiben oder Verlauf löschen. Betrieb ohne Konfigurationsrecht darf keine Aliase, Profile oder Nachweise ändern. Fehlende CSRF-Token in einer Sitzung und GET auf Schreibaktionen dürfen keinen Auftrag starten.

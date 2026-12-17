@@ -1,6 +1,6 @@
 # Build and test os-mullvad-rotator
 
-Version 0.6.3 targets **OPNsense Community 26.7 amd64**. For a signed installation follow the [stable channel instructions](../../../distribution/README.md#stable-channel-installation). The procedures below cover isolated lab builds and acceptance tests.
+Version 0.6.4 targets **OPNsense Community 26.7 amd64**. For a signed installation follow the [stable channel instructions](../../../distribution/README.md#stable-channel-installation). The procedures below cover isolated lab builds and acceptance tests.
 The [release notes](https://github.com/opnsense/changelog/blob/master/community/26.7/26.7)
 and [build settings](https://github.com/opnsense/tools/blob/master/config/26.7/build.conf)
 specify FreeBSD 15.1, PHP 8.5 and Python 3.13. Check the actual patch levels
@@ -32,7 +32,7 @@ The experimental **Quantum resistance** option requires a separate executable. W
 
 ### Manual alternative
 
-Build the 0.6.3 helper on a trusted FreeBSD 15.1 amd64 builder with Go 1.27.5 and the system C compiler. Use the same reviewed commit as the plugin. Go provides `crypto/mlkem` and cgo builds the bundled PQClean HQC-256 code. Start in `security/mullvad-rotator`. The first run downloads Go modules.
+Build the 0.6.4 helper on a trusted FreeBSD 15.1 amd64 builder with Go 1.27.5 and the system C compiler. Use the same reviewed commit as the plugin. Go provides `crypto/mlkem` and cgo builds the bundled PQClean HQC-256 code. Start in `security/mullvad-rotator`. The first run downloads Go modules.
 
 ```sh
 set -eu
@@ -57,6 +57,16 @@ install -o root -g wheel -m 0755 /root/mullvad-rotator-pq /usr/local/libexec/mul
 
 Reload the GUI and follow the [profile procedure](../README.en.md#experimental-quantum-resistance). A successful build alone leaves live negotiation, the OPNsense lifecycle and client failure handling unverified. A manually installed helper is outside pkg management. When upgrading, review its compatibility separately. Before removing it, turn off quantum resistance on every affected profile, apply the changes and verify regular WireGuard connectivity.
 
+## Check small displays
+
+From the repository root, use the PHP and core setup for `ci/check.sh`. With Playwright 1.62.1 available to Node and a local Chromium executable, run the following additional offline check.
+
+```sh
+CHROMIUM=/usr/bin/chromium node security/mullvad-rotator/tests/mobile.cjs
+```
+
+The test renders the native Volt form and loads the checked-out CE theme and scripts. It supplies synthetic API responses. It checks all eight tabs, table scrolling, keyboard access to scrollable regions, the weekday selector and tunnel setup. Repeat with each supported core checkout. This only tests the Chromium layout. Check native iOS selectors, zoom and Safari separately on a phone.
+
 ## Create the package locally
 
 Use a disposable OPNsense 26.7 build VM with Git and the native tools.
@@ -70,7 +80,7 @@ git clone --branch stable/26.7 --single-branch https://github.com/opnsense/plugi
 git -C /usr/plugins-rotator checkout --detach 79dbe8caaa0445850861a360923566638a10ec7f
 python3 -B tests/test_package.py -v
 sh tools/build.sh /usr/plugins-rotator
-pkg info -l -F work/pkg/os-mullvad-rotator-0.6.3.pkg
+pkg info -l -F work/pkg/os-mullvad-rotator-0.6.4.pkg
 ```
 
 The helper stages a copy under the framework's `security` directory,
@@ -95,9 +105,9 @@ to the VM, compare its digest with the builder output and inspect its contents.
 Local packages are unsigned. Confirm their provenance before installing.
 
 ```sh
-sha256 ./os-mullvad-rotator-0.6.3.pkg
-pkg info -l -F ./os-mullvad-rotator-0.6.3.pkg
-pkg add ./os-mullvad-rotator-0.6.3.pkg &&
+sha256 ./os-mullvad-rotator-0.6.4.pkg
+pkg info -l -F ./os-mullvad-rotator-0.6.4.pkg
+pkg add ./os-mullvad-rotator-0.6.4.pkg &&
     /usr/local/opnsense/scripts/firmware/register.php install os-mullvad-rotator
 pkg info -l os-mullvad-rotator
 configctl configd actions | grep mullvadrotator
@@ -118,9 +128,9 @@ Confirm that **System → Firmware → Plugins** lists it without a misconfigura
    twice and verify no rotation or WireGuard reload. On a configured system
    this command can perform real work. The startup hook invokes
    `configctl mullvadrotator recover` before the core starts cron.
-4. To test an upgrade, start from a separate 0.1.0, 0.2.0, 0.3.0, 0.4.0, 0.4.1, 0.4.2, 0.4.3, 0.4.4, 0.4.5, 0.5.0, 0.5.1, 0.6.0, 0.6.1 or 0.6.2 snapshot. Pause all
+4. To test an upgrade, start from a separate 0.1.0, 0.2.0, 0.3.0, 0.4.0, 0.4.1, 0.4.2, 0.4.3, 0.4.4, 0.4.5, 0.5.0, 0.5.1, 0.6.0, 0.6.1, 0.6.2 or 0.6.3 snapshot. Pause all
    profiles, confirm there is no pending recovery and install the reviewed
-   package with `pkg add -f ./os-mullvad-rotator-0.6.3.pkg`. After a successful
+   package with `pkg add -f ./os-mullvad-rotator-0.6.4.pkg`. After a successful
    upgrade, repeat the registration command above. Verify that
    legacy drafts and active policies without the `multihop` field still use
    multihop. A blank GUI draft should default to single-hop on UDP 51820
@@ -133,6 +143,9 @@ Confirm that **System → Firmware → Plugins** lists it without a misconfigura
    profile to negotiate both algorithms and check the new session.
    Reapplying resumes the profile. Verify that
    the upgrade preserves existing schedules, IPv6 policies and kill switches.
+   For upgrades from 0.6.3, repeat [the review and recovery tests](Lab.md#konfigurationsprüfung-bei-unverändertem-schutz-ab-064).
+   Confirm that manual rotation and the watchdog can use an existing review
+   when protection is unchanged and the saved kill switch is active.
    For 0.6.2, check that an exact match of the previous policy and loaded
    rules preserves a valid review. Repeat with a changed protected source
    and expect the old approval to be rejected. Check each direct uplink

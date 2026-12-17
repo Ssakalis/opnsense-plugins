@@ -2,7 +2,7 @@
 
 [English](README.en.md) · [Installation](#installation-aus-dem-stable-kanal) · [Schnellstart für ein Gerät](docs/Schnellstart.md) · [Einrichtung](docs/GUI.md) · [Testbericht](docs/Tests.md) · [Paket bauen](docs/Build.md)
 
-Unabhängiges Community-Plugin für OPNsense CE 26.7 amd64. Keine offizielle Zugehörigkeit zu OPNsense oder Mullvad. BSD-2-Clause. Diese Anleitung gilt für **Version 0.6.3**. Der [Testbericht](docs/Tests.md) dokumentiert die Ergebnisse und Grenzen der Live-Prüfung.
+Unabhängiges Community-Plugin für OPNsense CE 26.7 amd64. Keine offizielle Zugehörigkeit zu OPNsense oder Mullvad. BSD-2-Clause. Diese Anleitung gilt für **Version 0.6.4**. Der [Testbericht](docs/Tests.md) dokumentiert die Ergebnisse und Grenzen der Live-Prüfung.
 
 Für die Rotation einen bestehenden Mullvad-Tunnel auswählen oder im Rotator [einen neuen Tunnel anlegen](docs/GUI.md). OPNsense speichert neue Instanzen und Peers zunächst deaktiviert unter **VPN → WireGuard**. Für den Betrieb sind eine eigene WireGuard-Instanz, ein aktiver exklusiver Peer und ein zugewiesenes Interface erforderlich. Ein neuer Entwurf bleibt inaktiv.
 
@@ -16,6 +16,8 @@ Der Multihop-Port kann den Exit erkennen lassen. Ein Profil wechselt bei einem F
 **Das Speichern eines Entwurfs ändert keine Client-Routen.** Freigaben, NAT, Aliase, DNS, Gateways und Systemrouten bleiben in OPNsense. Die [Ersteinrichtung](docs/GUI.md) kann einen erkannten Tunnel samt Modus und Ländern übernehmen. Neue Entwürfe in der Weboberfläche starten ohne Zeitplan. Bestehende Profile behalten ihre Einstellungen.
 
 **Profil aktiv, aber keine Verbindung?** Unter **Watchdog → Nur prüfen · ohne Reparatur** den Tunnel testen. Unter **Rotation → Aktive Regeln** auf **Jetzt rotieren** klicken oder einen zulässigen Server bzw. ein Paar auswählen und den Wechsel bestätigen. Die [Reparatur bei Ausfall](docs/GUI.md#ausgefallenen-tunnel-reparieren) ist in diese Aktionen integriert. Der optionale Watchdog versucht zuerst die bestehende Verbindung erneut. Der Kill Switch muss bereits geladen sein und bleibt eingeschaltet. Fehlt ein Nachweis, zeigt die [Regelprüfung](docs/Routing.md#6-prüfung-und-freigabe) die betroffene IP-Familie und den Grund.
+
+**Neu in 0.6.4.** Wenn der Rotator den unveränderten Schutz und den geladenen Kill Switch nachweist, musst du die manuelle Konfigurationsprüfung für **Jetzt rotieren**, eine gezielte Serverwahl oder den Watchdog nicht wiederholen. Vor jedem Eingriff prüft der Dienst die aktuellen Regeln. Den manuellen Serverwechsel bestätigst du weiterhin wegen der möglichen neuen öffentlichen IP.
 
 Ab 0.6.2 lässt sich die [Rotation ohne Serverwechsel ausschalten](docs/GUI.md#zeitplan-ohne-serverwechsel-ändern). Unter **Rotation** den Haken bei **Rotationen planen** entfernen und **Einstellungen speichern** wählen. Katalogabruf und Watchdog behalten ihre eigenen Einstellungen.
 
@@ -64,7 +66,7 @@ Ohne Auswahl erzeugen die Neuerungen keinen externen Versand und ändern keine F
 ## Installation aus dem Stable-Kanal
 
 1. **Vorbereiten.** Für OPNsense CE 26.7 amd64 eine verschlüsselte Sicherung erstellen und den Zugriff auf die Konsole sicherstellen. Zuerst im isolierten Testnetz arbeiten.
-2. **Version prüfen.** Unter [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releases) für 0.6.3 das Release mit dem Tag `opnsense-stable-<40-stelliger Commit>` und dem Paket `os-mullvad-rotator-0.6.3.pkg` wählen. Die Datei `public.pem` und das Quellarchiv dieses Tags herunterladen. Das Skript `distribution/release.py` aus diesem Archiv vor der Verwendung prüfen. Nur das geprüfte Skript und den öffentlichen Schlüssel als `/root/release.py` und `/root/public.pem` auf die Firewall kopieren.
+2. **Version prüfen.** Unter [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releases) für 0.6.4 das Release mit dem Tag `opnsense-stable-<40-stelliger Commit>` und dem Paket `os-mullvad-rotator-0.6.4.pkg` wählen. Die Datei `public.pem` und das Quellarchiv dieses Tags herunterladen. Das Skript `distribution/release.py` aus diesem Archiv vor der Verwendung prüfen. Nur das geprüfte Skript und den öffentlichen Schlüssel als `/root/release.py` und `/root/public.pem` auf die Firewall kopieren.
 3. **Schlüssel bestätigen.** Den SHA-256-Fingerabdruck der öffentlichen PEM-Datei über einen unabhängigen, vertrauenswürdigen Kontakt mit dem Herausgeber abgleichen. Ohne diese Bestätigung abbrechen. Die Firewall braucht keinen privaten Signierschlüssel.
 4. **Paketquelle einrichten.** Den Platzhalter durch den bestätigten Fingerabdruck ersetzen, 64 Hexadezimalzeichen in Kleinschreibung. In der OPNsense-Shell als root die folgenden Befehle in `sh` ausführen. Die vollständige Paketquelle lautet `https://ssakalis.github.io/opnsense-plugins/26.7/amd64/stable/`. Das Skript ergänzt den Pfad automatisch.
 
@@ -90,11 +92,13 @@ Die letzte Zeile zeigt mit `--dry-run` nur die Vorschau. `--yes` bestätigt dies
 
 Fehlt das Release oder ist die Paketquelle noch nicht erreichbar, die Installation unterbrechen. Bei einer abweichenden Version oder Signatur die Ursache klären. Die [Anleitung zur Paketquelle](../../distribution/README.md) beschreibt Updates und das Entfernen der Quelle.
 
-## Update auf 0.6.3
+## Update auf 0.6.4
 
 Wenn der signierte Stable-Kanal bereits eingerichtet ist, die Konfiguration sichern, laufende Aufträge und offene Rücknahmen abschließen und die Profile pausieren. Den Kill Switch eingeschaltet lassen. Unter **System → Firmware → Status** nach Updates suchen. Die angebotenen Änderungen vor dem Update prüfen. Bei installiertem Hilfsprogramm müssen `os-mullvad-rotator` und `mullvad-rotator-pq` aus demselben Release stammen.
 
-Anschließend die Weboberfläche neu laden. Vor dem Fortsetzen der Profile die geladenen Sperren auf allen Uplinks und die [Nachweise](docs/Routing.md#6-prüfung-und-freigabe) kontrollieren. Bei einer Abweichung vom letzten Prüfstand aus 0.6.2 ist eine neue manuelle Prüfung erforderlich. Die [Aktualisierungsanleitung](../../distribution/README.md#5-register-install-and-update-in-opnsense) beschreibt die Paketvorschau.
+**Das Release ist da, aber die Aktualisierung fehlt?** Version und Commit im [öffentlichen Paketkatalog](https://ssakalis.github.io/opnsense-plugins/26.7/amd64/stable/release.json) mit dem GitHub-Release vergleichen. Der Herausgeber veröffentlicht den Stable-Kanal in einem eigenen Schritt. Steht dort noch die Vorgängerversion, die Freigabe abwarten. Die eingerichtete Paketquelle und den vertrauenswürdigen Schlüssel beibehalten.
+
+Nach der Aktualisierung die Weboberfläche neu laden. Vor dem Fortsetzen der Profile die geladenen Sperren auf allen Uplinks und die [Nachweise](docs/Routing.md#6-prüfung-und-freigabe) kontrollieren. Wurde die geschützte Quelle geändert oder lässt sich der frühere Prüfstand nicht mehr sicher zuordnen, die betroffenen IP-Familien erneut prüfen. Eine fehlende Sperre zuerst wiederherstellen. Die [Aktualisierungsanleitung](../../distribution/README.md#5-register-install-and-update-in-opnsense) beschreibt die Paketvorschau.
 
 ## Manuelle Erstinstallation
 
@@ -107,13 +111,13 @@ Anschließend die Weboberfläche neu laden. Vor dem Fortsetzen der Profile die g
 ```sh
 opnsense-version -a
 uname -m
-sha256 -q /tmp/os-mullvad-rotator-0.6.3.pkg
+sha256 -q /tmp/os-mullvad-rotator-0.6.4.pkg
 ```
 
 Nur fortfahren, wenn OPNsense CE `26.7` und `amd64` angezeigt werden, die Herkunft vertrauenswürdig ist und die Prüfsumme exakt mit **SHA-256** im gewählten Lauf übereinstimmt. Jeder neue Build kann eine andere Prüfsumme haben.
 
 ```sh
-pkg add /tmp/os-mullvad-rotator-0.6.3.pkg &&
+pkg add /tmp/os-mullvad-rotator-0.6.4.pkg &&
     /usr/local/opnsense/scripts/firmware/register.php install os-mullvad-rotator
 pkg info os-mullvad-rotator
 ```
@@ -128,7 +132,7 @@ Weboberfläche neu laden und **VPN → Mullvad Rotator** öffnen. Bei der Erstin
 4. [Regeln für die geschützten Geräte, Kontrollgerät C, DNS und IPv6](docs/Routing.md) sowie den separaten [Prüfpfad der Firewall](docs/Health.md) einrichten. Stufe A lesen, Fehler beheben, Stufen B und C im [Labor](docs/Lab.md) durchführen. Ein Fehlversuch kann die WAN-IP offenlegen. Nur harmlose Daten verwenden. Ergebnisse und manuelle Prüfung der gewählten IP-Familien getrennt dokumentieren.
 5. **Watchdog → Nur prüfen**, optional unter **Rotation** die Server bzw. Entries über WAN messen, dann **Vorschau**. Erst nach Abnahme **Regeln mit sofortigem Wechsel anwenden** bestätigen. Eine neue öffentliche IP kann bestehende Verbindungen unterbrechen. Geladenen Endpoint, bestätigten Exit, A/B/C und Kontrolltunnel erneut prüfen. Erst danach Zeitplan und Watchdog nach Bedarf aktivieren und die neuen Einstellungen geprüft übernehmen.
 
-Voreingestellt sind der Katalogabruf um 03:45 und bei eingeschalteter Planung die Rotation um 04:00 Ortszeit, sieben Tage weiche Historie, bevorzugt 50 ms und bis zu drei Versuche. Der separat zuschaltbare Watchdog prüft alle fünf Minuten. Reparaturen erfordern drei negative Zyklen und eine Bestätigung. Nachweise laufen mit der Aufbewahrung ab und müssen erneuert werden. Für Einschränkungen bei HA, fehlendem Laufzeitgerät und unbekannten Core-Ständen siehe [Kompatibilität](docs/Adapter.md).
+Voreingestellt sind der Katalogabruf um 03:45 und bei eingeschalteter Planung die Rotation um 04:00 Ortszeit, sieben Tage weiche Historie, bevorzugt 50 ms und bis zu drei Versuche. Der separat zuschaltbare Watchdog prüft alle fünf Minuten. Reparaturen erfordern drei negative Zyklen und eine Bestätigung. Das [Prüfprotokoll](docs/Routing.md#6-prüfung-und-freigabe) unterliegt der Aufbewahrungsfrist. Der Rotator bewahrt für ein aktives, geschütztes Profil die Freigabe der geprüften Konfiguration separat auf. Für Einschränkungen bei HA, fehlendem Laufzeitgerät und unbekannten Core-Ständen siehe [Kompatibilität](docs/Adapter.md).
 
 ## Weiterführend
 

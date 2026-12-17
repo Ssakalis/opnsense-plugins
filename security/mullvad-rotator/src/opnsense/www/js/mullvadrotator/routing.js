@@ -12,7 +12,7 @@ window.mvClientCommands = (windows, ipv4Only = false) => {
     ].filter(Boolean).join('\n');
 };
 window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api, job, notify, setGuard}) {
-    const {el, table, selector, note, tools, button, reviewDetail} = window.mvUI;
+    const {el, table, selector, note, tools, button, reviewDetail, retainedReview} = window.mvUI;
     const tag = 'MV_NO_WAN_' + p.id.replaceAll('-', '').slice(0, 12).toUpperCase();
     const gateway = f => inv.gateways.find(g => g.uuid === p['gateway' + f]);
     const server = inv.servers.find(s => s.uuid === p.server);
@@ -126,7 +126,9 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
         const valid = typeof scope?.lan === 'string' && scope.lan.trim() && list(scope.sources) && list(scope.uplinks)
             && (!!saved || !plan.managed || full);
         let state = t('Not configured', 'Nicht eingerichtet');
-        if (saved) state = loaded ? t('Rules loaded', 'Regeln geladen') : t('Saved, rules not loaded', 'Gespeichert, Regeln nicht geladen');
+        if (saved) state = loaded ? t('Rules loaded', 'Regeln geladen') :
+            status.state.audit?.guard_error === 'guard_scope' ? t('Saved, check scope and rules', 'Gespeichert, Umfang und Regeln prüfen') :
+            t('Saved, rules not loaded', 'Gespeichert, Regeln nicht geladen');
         else if (report) state = valid ? t('Preview', 'Vorschau') : t('No compatible scope', 'Kein passender Bereich');
         guard.replaceChildren(el('h4', 'Kill Switch · ' + state),
             para(t('When enabled, the kill switch blocks new direct connections over the listed uplinks. Test from the client.',
@@ -258,9 +260,10 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
     ];
     const nameOf = (arr, value) => arr.find(row => row[0] === value)?.[1] || value;
     const reviewStatus = report => t('Manual configuration review · ', 'Manuelle Konfigurationsprüfung · ') +
-        (!report.verified ? t('Pending or blocked', 'Ausstehend oder gesperrt') : ipv4Only
-            ? t('Recorded for IPv4', 'Für IPv4 dokumentiert')
-            : t('Recorded for both families', 'Für beide Familien dokumentiert')) +
+        (report.guard_error ? window.mvUI.explain(report.guard_error) :
+            !report.verified ? t('Pending or blocked', 'Ausstehend oder gesperrt') :
+            retainedReview(report) ? t('Previous review still valid', 'Bisherige Prüfung gilt weiter') :
+            ipv4Only ? t('Recorded for IPv4', 'Für IPv4 dokumentiert') : t('Recorded for both families', 'Für beide Familien dokumentiert')) +
         (reviewDetail(report) ? ' · ' + reviewDetail(report) : '');
     const reviewLine = para(status.state?.audit ? reviewStatus(status.state.audit) : '');
     reviewLine.setAttribute('aria-live', 'polite');
@@ -268,10 +271,10 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
     async function readLog() {
         const data = await api('status/history/' + p.id);
         history.replaceChildren(table([t('Manual · browser time', 'Manuell · Browserzeit'), t('Scenario', 'Szenario'), 'IP',
-            t('Device', 'Gerät'), t('Result', 'Befund'), t('Local / DNS', 'Lokal / DNS'), 'Δ PF', t('Check', 'Prüfung')],
+            t('Device', 'Gerät'), t('Result', 'Befund'), t('Local / DNS', 'Lokal / DNS'), 'Δ PF', t('Rule snapshot', 'Regelstand')],
             (data.records || []).slice().reverse().map(r => [new Date(1000 * r.time).toLocaleString(), nameOf(scenarioNames, r.scenario),
                 r.family, r.device, nameOf(results, r.result), [r.local, r.dns].map(window.mvUI.explain).join(' / '),
-                formatDelta(r.delta), !audit ? '—' : audit.fingerprint === r.fingerprint ? t('Current', 'Aktuell') : t('Expired', 'Veraltet')]), true));
+                formatDelta(r.delta), !audit ? '—' : audit.fingerprint === r.fingerprint ? t('Matches', 'Identisch') : t('Different', 'Abweichend')]), true));
     }
     async function inspect() {
         renderGuard();
@@ -288,11 +291,13 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
         clock.textContent = t('Observe until ', 'Beobachten bis ') + new Date(start + 600000).toLocaleTimeString();
         await readLog();
     }
+    const readRules = button(t('Read rules and start 10-minute window', 'Regeln lesen und 10-Minuten-Fenster starten'), inspect, 'primary');
+    readRules.id = 'mv_read_rules';
     step(t('A · Inspect configuration', 'A · Konfiguration prüfen'),
         link('States', '/ui/diagnostics/firewall/states'),
         para(t('Inspect existing states by source and destination. If necessary end only affected flows. A static result never proves protection during an outage.',
             'Bestehende States nach Quelle und Ziel prüfen. Bei Bedarf ausschließlich betroffene Verbindungen beenden. Eine statische Prüfung belegt nie den Schutz beim Ausfall.')),
-        reviewLine, button(t('Read rules and start 10-minute window', 'Regeln lesen und 10-Minuten-Fenster starten'), inspect, 'primary'), output).open = true;
+        reviewLine, readRules, output).open = true;
     step(t('B · Fresh connections on A, B and C', 'B · Neue Verbindungen auf A, B und C'),
         note(t('Test targets see the outgoing IP. A broken policy may expose your WAN IP. Use harmless lab data only. Do not send access credentials.',
             'Testziele sehen die Ausgangs-IP. Ein Fehler kann die WAN-IP offenlegen. Nur harmlose Labordaten verwenden. Keine Zugangsdaten senden.'), 'warning'),
@@ -316,6 +321,7 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
         const report = await job('record', {record: {fingerprint:audit.fingerprint, counters:audit.counters, scenario:scenario.value,
             family:Number(family.value), device:manual ? 'admin' : device.value, result:result.value, dns:dns.box.checked, local:local.box.checked}});
         if (typeof report?.verified === 'boolean') {
+            renderGuard(report);
             reviewLine.textContent = reviewStatus(report);
         }
         result.value = 'untested';
@@ -331,8 +337,8 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
     element.append(el('h4', t('Local manual evidence', 'Lokale manuelle Nachweise')),
         para((ipv4Only ? t('Record the IPv4 configuration review before activation.', 'Vor Aktivierung die IPv4-Konfigurationsprüfung dokumentieren.') :
             t('Record configuration review separately for both families before activation.', 'Vor Aktivierung Konfigurationsprüfung für beide Familien getrennt bestätigen.')) +
-            t(' Record each client and scenario separately. Counter differences are cumulative since A and may include other traffic. Changing rules, aliases or paths invalidates the observation.',
-                ' Geräte und Szenarien einzeln protokollieren. Zählerdifferenzen seit A sind kumulativ und können Fremdverkehr enthalten. Geänderte Regeln, Aliase oder Wege entwerten den Nachweis.')),
+            t(' Record each client and scenario separately. Counter differences since A may include other traffic. Compare rule snapshots below. Step A shows whether the manual review still applies.',
+                ' Geräte und Szenarien einzeln protokollieren. Zählerdifferenzen seit A können Fremdverkehr enthalten. Die Tabelle vergleicht Regelstände. Ob die manuelle Prüfung weiter gilt, steht in A.')),
         clock, tools(field(t('Scenario', 'Szenario'), scenario), field('IP', family), field(t('Device', 'Gerät'), device), field(t('Result', 'Befund'), result)),
         tools(local.label, dns.label, button(t('Record observation', 'Befund speichern'), save), button(t('Load log', 'Protokoll laden'), readLog)), history);
 };

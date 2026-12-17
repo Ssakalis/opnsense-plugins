@@ -8,13 +8,17 @@ Diese Sammlung enthält unabhängige Plugins für OPNsense. Jedes Plugin hat ein
 
 | Plugin | Funktion | Ziel und Stand |
 | --- | --- | --- |
-| [os-mullvad-rotator](security/mullvad-rotator/README.md) | Serverwechsel für bestehende Mullvad-WireGuard-Tunnel, Zeitplan, Watchdog und ein Assistent für selektives Routing | OPNsense CE 26.7 amd64 · [0.6.3](security/mullvad-rotator/CHANGELOG.md) |
+| [os-mullvad-rotator](security/mullvad-rotator/README.md) | Serverwechsel für bestehende Mullvad-WireGuard-Tunnel, Zeitplan, Watchdog und ein Assistent für selektives Routing | OPNsense CE 26.7 amd64 · [0.6.4](security/mullvad-rotator/CHANGELOG.md) |
 
 [Über den signierten Stable-Kanal installieren](security/mullvad-rotator/README.md#installation-aus-dem-stable-kanal) · [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releases) · [Schnellstart für ein Gerät](security/mullvad-rotator/docs/Schnellstart.md)
 
 Vor der ersten Installation den Fingerabdruck des öffentlichen Schlüssels über einen unabhängigen, vertrauenswürdigen Kontakt bestätigen. Der [Live-Test mit 0.6.0](security/mullvad-rotator/docs/Tests.md) dokumentiert Single-Hop und Multihop mit ML-KEM-1024 und HQC-256 und den IPv4-Ausfalltest für einen Client.
 
-### Neu in 0.6.3
+### Neu in 0.6.4
+
+Bei nachweislich unverändertem Schutz und aktivem Kill Switch gilt die bisherige [manuelle Konfigurationsprüfung](security/mullvad-rotator/docs/Routing.md#6-prüfung-und-freigabe) auch für den nächsten Serverwechsel und den Watchdog. Vor jedem Eingriff prüft der Rotator die geladenen Regeln erneut. Bei einer Sperre steht der Grund direkt an den Schaltflächen.
+
+### Seit 0.6.3
 
 Mit **Jetzt rotieren** oder einer manuellen Serverwahl kannst du auch [einen ausgefallenen Tunnel reparieren](security/mullvad-rotator/docs/GUI.md#ausgefallenen-tunnel-reparieren). Der Rotator prüft den Ausfall zweimal und lässt den Kill Switch eingeschaltet. Der optionale Watchdog versucht zuerst, die bisherige Verbindung wiederherzustellen. Die Oberfläche zeigt den Profilstatus und den Tunnelzustand getrennt. Bei veralteten Nachweisen zeigt die Regelprüfung, für welche IP-Familie du die Konfiguration erneut prüfen musst.
 
@@ -85,7 +89,7 @@ This collection hosts independent community plugins for OPNsense. Each category 
 
 | Plugin | Purpose | Target and status |
 | --- | --- | --- |
-| [os-mullvad-rotator](security/mullvad-rotator/README.en.md) | Rotate an existing Mullvad WireGuard peer, schedule checks and review selective routing | OPNsense CE 26.7 amd64 · [0.6.3](security/mullvad-rotator/CHANGELOG.md) |
+| [os-mullvad-rotator](security/mullvad-rotator/README.en.md) | Rotate an existing Mullvad WireGuard peer, schedule checks and review selective routing | OPNsense CE 26.7 amd64 · [0.6.4](security/mullvad-rotator/CHANGELOG.md) |
 
 [Install from the signed stable channel](distribution/README.md#stable-channel-installation) · [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releases)
 
@@ -101,7 +105,9 @@ The optional [kill switch](security/mullvad-rotator/docs/Routing.md) blocks dire
 
 The experimental [Quantum resistance](security/mullvad-rotator/README.en.md#experimental-quantum-resistance) switch enables ML-KEM-1024 and HQC-256 together on each hop. It defaults to off and requires a matching FreeBSD helper and full IPv4 kill switch protection. Use a dedicated test tunnel. If you used this feature in 0.5.x, upgrade both packages together and negotiate a new session.
 
-In 0.6.3, **Rotate now** and manual server selection can [repair an unresponsive tunnel](security/mullvad-rotator/README.en.md#repair-an-unresponsive-tunnel). The Rotator checks the outage twice and keeps the kill switch enabled. The optional watchdog tries the existing connection first. The interface distinguishes an active profile from a verified connection and identifies the IP families that need review.
+In 0.6.4, manual rotation and the optional watchdog can reuse a previous configuration review when the Rotator verifies unchanged protection and an active kill switch. It checks the loaded rules before changing a peer and shows blocking conditions beside the rotation controls.
+
+Since 0.6.3, **Rotate now** and manual server selection can [repair an unresponsive tunnel](security/mullvad-rotator/README.en.md#repair-an-unresponsive-tunnel). The Rotator checks the outage twice and keeps the kill switch enabled. The optional watchdog tries the existing connection first. The interface distinguishes an active profile from a verified connection and identifies the IP families that need review.
 
 Since 0.6.2, you can [save the schedule without switching servers](security/mullvad-rotator/README.en.md#change-the-schedule-without-switching-servers). Under **Rotation**, clear **Schedule rotations** and choose **Save settings**. The watchdog operates independently.
 

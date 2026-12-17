@@ -29,6 +29,7 @@ class Rule:
     text: str
     id: str
     packets: int = None
+    empty_anchor: bool = False
 
     def __post_init__(self):
         # Never use a label or description as evidence of a match.
@@ -108,12 +109,22 @@ def _snapshot(pf):
         return all(not line.strip() or line.lstrip().startswith(('[', '}'))
                    or re.match(r'^@\d+ ', line) for line in lines.splitlines())
 
-    translations = _rules(nat, 'nat')
+    rules, translations = _rules(raw), _rules(nat, 'nat')
     # Check the contents again on every snapshot. Unknown or unreadable anchors
     # remain in the path and cannot establish a no-translation guarantee.
-    translations = [r for r in translations if not (
-        r.text == 'nat-anchor "miniupnpd" all' and pf('-a', 'miniupnpd', '-sn') == '')]
-    return enabled and parsed(raw), _rules(raw), translations, parsed(nat)
+    if any(r.text in ('nat-anchor "miniupnpd" all', 'rdr-anchor "miniupnpd" all',
+                      'anchor "miniupnpd" all') for r in rules + translations):
+        empty_nat = pf('-a', 'miniupnpd', '-sn') == ''
+        if empty_nat:
+            # Keep the 0.6.3 fingerprint format. In particular do not remove
+            # the rdr/filter references from the ordered lists.
+            translations = [r for r in translations if r.text != 'nat-anchor "miniupnpd" all']
+        anchors = [r for r in rules + translations if r.text in (
+            'rdr-anchor "miniupnpd" all', 'anchor "miniupnpd" all')]
+        if anchors and empty_nat and pf('-a', 'miniupnpd', '-sr') == '':
+            for r in anchors:
+                r.empty_anchor = True
+    return enabled and parsed(raw), rules, translations, parsed(nat)
 
 
 def _contains(token, ip):
@@ -224,13 +235,26 @@ def _guard_plan(p, inv, tables, snapshot, tag):
     for r in rules:
         if tag not in r.words:
             continue
-        if (saved and r.broad and r.dst == 'any' and (
-                (r.kind == 'match' and r.covers('in', lan, 4) and r.value('tag') == tag and r.src == sources[4])
+        if saved and r.broad and r.dst == 'any' and any(
+                (r.kind == 'match' and r.covers('in', lan, family) and r.value('tag') == tag and r.src == source)
                 or (r.kind == 'block' and 'quick' in r.words and r.src == 'any' and r.value('tagged') == tag
-                    and any(r.covers('out', interfaces[u]['device'], 4) for u in uplinks)))):
+                    and any(r.covers('out', interfaces[u]['device'], family) for u in uplinks))
+                for family, source in sources.items()):
             continue
-        if not ('managed' in plan and _lan_rule(r, plan['managed'], lan, tag, 'pass')):
-            return None
+        if 'managed' in plan and _lan_rule(r, plan['managed'], lan, tag, 'pass'):
+            continue
+        # A basic dual-stack guard marks traffic but leaves the gateway pass
+        # to the operator. Recognise only the exact corresponding policy rule.
+        if saved and 'managed' not in saved and any(
+                r.kind == 'pass' and r.covers('in', lan, family) and r.family == family
+                and r.broad and 'quick' in r.words and 'tagged' not in r.words and r.value('tag') == tag
+                and r.src == '<%s>' % (p['source_alias'] if family == 4 else p['alias6'] or p['source_alias'])
+                and r.dst == '!<%s>' % p['local_alias']
+                and r.routes(interfaces[p['interface']]['device'],
+                             _index(inv['gateways']).get(p.get('gateway%d' % family), {}).get('gateway'))
+                for family in sources if family == 4 or p['ipv6'] == 'tunnel'):
+            continue
+        return None
     return plan
 
 
@@ -251,7 +275,8 @@ def guard_loaded(profile_id, plan, inv, pf=_pf):
     if not plan:
         # A manual Pass and its WAN block can legitimately retain the same tag.
         return not any(r.kind == 'match' and r.value('tag') == tag for r in rules)
-    if not nat_ok or _retags(rules + nat, tag, plan['sources']):
+    if (not nat_ok or _retags(rules + nat, tag, plan['sources'])
+            or any('anchor' in r.kind and not r.empty_anchor for r in rules + nat)):
         return False
     interfaces = _index(inv['interfaces'], 'id')
     lan = interfaces.get(plan['lan'], {}).get('device')
@@ -354,7 +379,7 @@ def _probe_path(p, inv, source, snapshot, managed=None):
                     or (rule.device in known_devices and rule.device != dev)
                     or not _contains(rule.src, ipaddress.ip_address(source))):
                 continue
-            if rule.value('proto') == 'udp':
+            if rule.empty_anchor or rule.value('proto') == 'udp':
                 continue  # the only bound probes are ICMP echo and HTTPS/TCP
             if rule.kind == 'anchor' or set(rule.words) & {'dup-to', 'nat-to', 'af-to', 'rdr-to'}:
                 return False, False
@@ -424,7 +449,11 @@ def _review_parts(relevant, inv, server, tables, rules, nat):
         # digest used to remember leak reports over a gateway-down reload.
         dependencies = {dev: sorted(row.get('addresses', [])) for dev, row in foreign.items()
                         if dev in references}
-        return _digest([retained, dependencies])
+        # Human-readable labels (including regenerated UUIDs) do not select
+        # packets. Keep the original label-sensitive proof for audit records,
+        # job revision checks and the migration from 0.6.3. Never drop rule
+        # order, tags, routes or packet selectors from the protection proof.
+        return _digest([retained, dependencies]), _digest([[text for _, text in retained], dependencies])
 
     selected_gw = {relevant['gateway4'], relevant['gateway6']}
     gateways = {row['uuid']: {k: v for k, v in row.items() if k not in ('online', 'name')}
@@ -466,9 +495,74 @@ def _review_parts(relevant, inv, server, tables, rules, nat):
         'review_config': _digest(common),
     }
     policy_id = _digest(parts)
-    parts['review_rules'] = active(rules)
-    parts['review_nat'] = active(nat)
-    return parts, policy_id
+    parts['review_rules'], packet_rules = active(rules)
+    parts['review_nat'], translations = active(nat)
+    pinned = inv.get('guards', {}).get(relevant['id'])
+    protection_id = None
+    if pinned:
+        # A DHCP lease on an Internet uplink is not the binding. Keep its
+        # configured interface, device, enabled flag and any collisions. All
+        # client/LAN, WG and relevant foreign addresses stay in the proof.
+        bindings = dict(assignments)
+        try:
+            paths = protected + [ipaddress.ip_interface(a).network for a in server.get('tunneladdress', [])]
+            paths += [ipaddress.ip_network(row['gateway']) for key, row in gateways.items()
+                      if key in selected_gw and row.get('gateway')]
+        except ValueError:
+            return parts, policy_id, None
+
+        def collides(value):
+            if overlaps(value):
+                return True
+            prefix = ipaddress.ip_interface(value).network
+            return any(net.version == prefix.version and prefix.overlaps(net) for net in paths)
+
+        for key in relevant['uplinks']:
+            if key in bindings:
+                dev, enabled, addresses, definition = bindings[key]
+                bindings[key] = (dev, enabled, [a for a in addresses if collides(a)], definition)
+        scope = dict(parts, review_interfaces=_digest([bindings, sorted(server.get('tunneladdress', []))]),
+                     review_rules=packet_rules, review_nat=translations)
+        protection_id = _digest(['protection-v1', pinned, scope])
+    return parts, policy_id, protection_id
+
+
+def _migration_path(rules, boundary, dev, family, nets, local, wg, gateway):
+    """A policy hash predating the protection key cannot identify live overrides."""
+    for r in rules:
+        if r.family not in (0, family):
+            continue
+        if r.device in ('', dev, wg) and 'dup-to' in r.words:
+            return False
+        if r.device in ('', wg) and 'in' not in r.words:
+            if (r.kind == 'block' and (r.device or (r.broad and 'quick' in r.words and r.src == 'any'))
+                    or 'reply-to' in r.words):
+                return False
+            # CE's non-quick force-gateway rule routes the firewall's own
+            # traffic via the very same gateway.
+            if 'route-to' in r.words:
+                own = re.fullmatch(r'\(([A-Za-z0-9._-]+)\)', r.src)
+                if (not own or 'quick' in r.words or r.value('route-to') != '(' + own[1]
+                        or (r.device and r.device != own[1]) or (own[1] == wg and not r.routes(wg, gateway))):
+                    return False
+    for r in rules:
+        if r is boundary:
+            return True
+        if ('out' in r.words or r.device not in ('', dev) or r.family not in (0, family)
+                or r.kind not in ('pass', 'block') or 'quick' not in r.words):
+            continue
+        # A local exception may precede the gateway rule. Never assume a
+        # different alias excludes the client, even if its name suggests so.
+        if r.kind == 'block' and (not r.broad or (r.src == '<virusprot>' and r.dst == 'any')):
+            # Port-zero restrictions and deny tables do not grant a bypass.
+            continue
+        destination = r.dst or r.value('to')  # DHCP rules can specify a source port.
+        if (destination in (f'<{local}>', '(self)', 'self', f'({dev})', '255.255.255.255')
+                and not set(r.words) & {'route-to', 'dup-to', 'reply-to', 'rdr-to', 'af-to'}):
+            continue
+        if any(_contains(r.src, n.network_address) for n in nets):
+            return False
+    return False
 
 
 def audit(profile, inventory, pf=_pf):
@@ -482,6 +576,8 @@ def audit(profile, inventory, pf=_pf):
     snapshot = _snapshot(pf)
     enabled, rules, nat, nat_ok = snapshot
     findings, counters, sources = [], {}, []
+    migration_safe = True
+    standard_nat = True
 
     def report(status, code, detail='', rule=None):
         findings.append(dict(status=status, code=code, detail=detail, id=rule.id if rule else ''))
@@ -534,9 +630,9 @@ def audit(profile, inventory, pf=_pf):
                 addresses.append(ipaddress.ip_interface(address))
             except ValueError:
                 report('unknown', 'dynamic', i['id'])
-    if any('anchor' in r.kind for r in rules + nat):
+    if any('anchor' in r.kind and not r.empty_anchor for r in rules + nat):
         report('unknown', 'anchor')
-    if any(r.device and r.device not in {i['device'] for i in ifaces.values()}
+    if any(r.device and r.device not in ('lo0', 'enc0') and r.device not in {i['device'] for i in ifaces.values()}
            for r in rules):
         report('unknown', 'groups')
     if not inv.get('skip_rules'):
@@ -581,6 +677,8 @@ def audit(profile, inventory, pf=_pf):
             blocks = [r for r in incoming if r.kind == 'block' and not r.value('tag')]
             passed = passes[0] if passes else None
             blocked_rule = blocks[0] if blocks else None
+            migration_safe &= _migration_path(rules, passed if tunnel else blocked_rule, dev, family,
+                                              nets, local, wg, gateway.get('gateway'))
             if tunnel:
                 valid = (passed and passed.value('tag') == tag
                          and passed.routes(wg, gateway.get('gateway')))
@@ -627,8 +725,14 @@ def audit(profile, inventory, pf=_pf):
                     break
             report('plausible' if found else 'error', 'wan', path, found)
         matched, ambiguous = None, False
+        paths = {'', wg, *(ifaces.get(k, {}).get('device') for k in p['source_interfaces'])}
+        if any(r.device in paths and r.family in (0, family)
+               and r.kind in ('rdr', 'binat', 'no rdr', 'no binat') for r in nat):
+            standard_nat = False
         for r in nat:
             if r.device not in (wg, '') or r.family not in (0, family) or r.kind not in ('nat', 'no nat'):
+                continue
+            if r.text == 'no nat proto carp all':
                 continue
             if r.src not in (src, 'any'):
                 if not ambiguous:
@@ -638,8 +742,13 @@ def audit(profile, inventory, pf=_pf):
             if r.dst in ('any', dst) and r.broad:
                 matched = r
                 break
+            standard_nat = False  # an earlier narrower translation may apply first
         trans = matched.value('->') if matched else ''
         valid = matched and matched.kind == 'nat' and matched.device == wg and trans in (f'({wg})', f'({wg}:0)')
+        # 0.6.2 lacks a separate live NAT digest. Without it only accept
+        # the ordinary OPNsense source translation to the WG address.
+        standard_nat &= bool(valid and matched.src == src and 'tagged' not in matched.words
+                             and matched.text.partition(' -> ')[2] in (trans, trans + ' port 1024:65535'))
         conflict = (nat_ok and family == 4 and not ambiguous
                     and (not nat or (matched and matched.kind == 'no nat' and 'tagged' not in matched.words)))
         report('plausible' if valid and not ambiguous else ('error' if conflict else 'unknown'),
@@ -669,8 +778,9 @@ def audit(profile, inventory, pf=_pf):
                  inv.get('skip_rules'), server.get('tunneladdress'), tables]
     legacy_policy_id = _digest(signature)
     signature.append([(r.id, r.text) for r in rules + nat])
-    parts, policy_id = _review_parts(relevant, inv, server, tables, rules, nat)
-    return dict(fingerprint=_digest(parts), policy_id=policy_id, review_parts=parts,
+    parts, policy_id, protection_id = _review_parts(relevant, inv, server, tables, rules, nat)
+    return dict(fingerprint=_digest(parts), policy_id=policy_id, review_parts=parts, protection_id=protection_id,
+                migration_safe=migration_safe, standard_nat=standard_nat,
                 legacy_fingerprint=_digest(signature), legacy_policy_id=legacy_policy_id,
                 errors=any(f['status'] == 'error' for f in findings),
                 ipv4_only=ipv4_only, guard_plan=None if mixed_scope else _guard_plan(p, inv, tables, snapshot, tag),
@@ -725,21 +835,37 @@ def record(payload, audit_result, now):
              if type(before.get(key)) is int and 0 <= before[key] <= value}
     return dict(time=int(now), fingerprint=audit_result['fingerprint'], manual=True, delta=delta,
                 policy_id=audit_result.get('policy_id', audit_result['fingerprint']),
-                review_parts=audit_result.get('review_parts', {}),
+                review_parts=audit_result.get('review_parts', {}), protection_id=audit_result.get('protection_id'),
                 local=payload.get('local') is True, dns=payload.get('dns') is True,
                 **{k: payload[k] for k in permitted})
+
+
+def _exact(row, report):
+    if row.get('protection_id') and row['protection_id'] != report.get('protection_id'):
+        return False
+    return bool(row.get('fingerprint') and row['fingerprint'] in (
+        report['fingerprint'], report.get('legacy_fingerprint')))
+
+
+def _same_policy(row, report):
+    return bool((row.get('policy_id') and row['policy_id'] in (
+        report.get('policy_id'), report.get('legacy_policy_id'))) or (
+            row.get('protection_id') and row['protection_id'] == report.get('protection_id')))
 
 
 def _latest(records, audit_result, include_runtime_changes=False):
     latest = {}
     for row in records:
-        if not row.get('fingerprint') or row['fingerprint'] not in (
-                audit_result['fingerprint'], audit_result.get('legacy_fingerprint')):
-            # Never erase a reported leak just because gateway-down removed a pass
-            # and the restored firewall loaded it again.
-            if not (include_runtime_changes and row.get('policy_id')
-                    and row['policy_id'] in (audit_result.get('policy_id'), audit_result.get('legacy_policy_id'))):
+        if not _exact(row, audit_result):
+            if not include_runtime_changes or not _same_policy(row, audit_result):
                 continue
+            # A fault follows the policy through a gateway-down reload.
+            # A retest may clear it only for the path that was retested.
+            if row['result'] == 'passed' and not (row.get('protection_id')
+                                                  and row['protection_id'] == audit_result.get('protection_id')):
+                continue
+        if row.get('revoked'):
+            continue
         key = (row['scenario'], row['family'], row['device'])
         # Missing evidence cannot clear a recorded fault.
         if latest.get(key) in ('failed', 'leak') and row['result'] == 'untested':
@@ -754,20 +880,72 @@ def blocked(records, audit_result):
 
 
 def verified(records, audit_result):
-    latest = _latest(records, audit_result)
+    exact = _latest(records, audit_result)
+    latest = _latest(records, audit_result, True)
     return (not blocked(records, audit_result)
-            and all(latest.get(('review', family, 'admin')) == 'passed' for family in _families(audit_result)))
+            and all(exact.get(('review', family, 'admin')) == latest.get(('review', family, 'admin')) == 'passed'
+                    for family in _families(audit_result)))
+
+
+def _legacy_proof(records, report):
+    """Old configuration hashes exclude live PF. Require fresh positive coverage too.
+
+    This only admits a previously reviewed, active profile into the new
+    protection scheme. No rule IDs, test results or dates are manufactured.
+    """
+    if not report.get('migration_safe') or not report.get('policy') or not all(report['policy'].values()):
+        return False
+    findings = report.get('findings', [])
+    # Monitoring, privacy and the global skip option were manually reviewed.
+    # An ambiguous rule, translation, group or anchor cannot be migrated.
+    if any(f['status'] != 'plausible' and f['code'] not in
+           ('manual', 'monitor', 'privacy', 'skip', 'models') for f in findings):
+        return False
+    positive = {f['code'] for f in findings if f['status'] == 'plausible'}
+    if not {'binding', 'pass', 'block', 'wan', 'nat', 'probe'} <= positive:
+        return False
+    for family in _families(report):
+        row = next((r for r in reversed(records) if r['scenario'] == 'review' and r['device'] == 'admin'
+                    and r['family'] == family), None)
+        if (not row or row.get('revoked') or row.get('manual') is not True or row['result'] != 'passed'
+                or 'protection_id' in row or not _same_policy(row, report)
+                or not re.fullmatch('[a-f0-9]{64}', row.get('fingerprint', ''))
+                or not re.fullmatch('[a-f0-9]{64}', row.get('policy_id', ''))):
+            return False
+        old_nat = row.get('review_parts', {}).get('review_nat')
+        if old_nat and old_nat != report['review_parts']['review_nat']:
+            return False
+        if not old_nat and not report['standard_nat']:
+            return False
+    return True
+
+
+def reusable(records, report, saved):
+    """Reuse an active binding's proof. Empty string explicitly forbids legacy migration."""
+    key = report.get('protection_id')
+    if (not key or report.get('guard_loaded') is not True or not report['probe_safe']
+            or report.get('guard_error') or blocked(records, report)):
+        return False
+    last = _latest(records, report, True)
+    if any(last.get(('review', f, 'admin'), 'passed') != 'passed' for f in _families(report)):
+        return False
+    # None denotes an old installation. An explicit revocation (empty string)
+    # or a different saved key must never fall back to the old policy hash.
+    return key == saved or (saved is None and _legacy_proof(records, report))
 
 
 def review_status(records, report):
     """Explain missing manual evidence without disclosing configuration values."""
     latest = _latest(records, report)
+    policy = _latest(records, report, True)
     result = {}
     for family in _families(report):
         key = ('review', family, 'admin')
         previous = next((r for r in reversed(records)
                          if (r['scenario'], r['family'], r['device']) == key), None)
-        if key in latest:
+        if key in policy and policy[key] != 'passed':
+            reasons = [policy[key]]
+        elif key in latest:
             reasons = [latest[key]]
         elif not previous:
             reasons = ['missing']

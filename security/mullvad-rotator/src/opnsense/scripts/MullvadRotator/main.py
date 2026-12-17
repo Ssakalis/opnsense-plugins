@@ -113,8 +113,6 @@ class Service:
                 p = eng.p
                 status = pick(eng.state, 'last_run last_success error critical released blocked')
                 row['state'] = status
-                if row.get('guard'):
-                    status['guard_loaded'] = routing.guard_loaded(row['id'], row['guard'], inv)
                 status['notifications'] = notifications.status(eng)
                 status['quantum_pending'] = bool(eng.state.get('quantum_pending'))
                 change = None if status['quantum_pending'] else profiles.settings_change(row)
@@ -130,10 +128,15 @@ class Service:
                     status['next_run'] = health.next_run(p, eng.scheduled_day(), self.now(), inv['timezone'])
                 checked = self.native('check', profile=p)
                 status['issues'] = list(checked['issues'])
-                if status.get('audit'):
+                if status.get('audit') or (row.get('guard') and row['active']):
                     # Never mix stale findings or PF counters with current approvals.
                     report = eng.audit(row['draft'], inv)
-                    status['audit'] = eng.public_audit(eng.review(report))
+                    status['audit'] = eng.public_audit(eng.review(report, inv, profile=row['draft']))
+                if row.get('guard'):
+                    if row['active'] and not status['pending']:
+                        status['guard_loaded'] = status['audit']['guard_loaded']
+                    else:
+                        status['guard_loaded'] = routing.guard_loaded(row['id'], row['guard'], inv)
                 values = fields(checked, p)
                 if row['active'] and values != eng.state.get('managed'):
                     status['issues'].append('external_change')
@@ -332,20 +335,31 @@ class Service:
                 try:
                     with self.store.lock(row['id']):
                         eng = self.engine(row)
-                        # Bind existing 0.6.2 approvals only on an exact legacy match,
-                        # under the profile lock. A stale record never becomes valid.
-                        if (not eng.state.get('review_v2') and any('review_parts' not in r for r in eng.state['records'])
-                                and not self.store.path(eng.journal, False).exists()):
-                            report = eng.audit(eng.p, eng.native('check', profile=eng.p))
-                            routing.upgrade_records(eng.state['records'], report)
-                            eng.state['review_v2'] = True
+                        # Preserve exact historical records. For active guards,
+                        # capture the operational approval under the profile lock
+                        # before normal history retention discards that evidence.
+                        records = eng.state['records']
+                        upgrade = not eng.state.get('review_v2') and any('review_parts' not in r for r in records)
+                        migrate = (row['active'] and row.get('guard') and 'protection' not in eng.state
+                                   and records and (boot or not 0 < eng.live.get('review_after', 0) - self.now() <= 300))
+                        if (upgrade or migrate) and not self.store.path(eng.journal, False).exists():
+                            inv = eng.native('check', profile=eng.p)
+                            report = eng.audit(eng.p, inv)
+                            if upgrade:
+                                routing.upgrade_records(records, report)
+                                eng.state['review_v2'] = True
+                            if migrate:
+                                # PF might still be starting at boot. Never bind
+                                # stale evidence just because a profile is active.
+                                eng.live['review_after'] = self.now() + 300
+                                eng.review(report, inv, migrate=True)
                         # Purge expired entries even for paused profiles. Do not write
                         # empty snapshots or unchanged records on every cron tick.
                         stored = self.store.read(row['id'])
                         if stored and stored != eng.state:
                             eng.persist()
                         volatile = self.store.read(row['id'], True)
-                        if volatile and volatile != eng.live:
+                        if (volatile or eng.live.get('review_after')) and volatile != eng.live:
                             eng.runtime()
                     if self.store.path(eng.journal, False).exists():
                         if boot or not eng.state.get('critical'):

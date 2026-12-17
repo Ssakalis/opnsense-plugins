@@ -1,4 +1,4 @@
-# HTTP API 0.6.3
+# HTTP API 0.6.4
 
 Alle Pfade beginnen mit `/api/mullvadrotator/`. Der native OPNsense-Controller authentifiziert die Websitzung. POST erfordert im Browser das gültige Sitzungstoken im Header `X-CSRFToken`. Die native Oberfläche setzt es über den OPNsense-AJAX-Hook. Ein bereits eingerichteter externer OPNsense-API-Client kann die native Authentifizierung nutzen. Das Plugin benötigt keinen eigenen API-Schlüssel. Kein Schlüssel gehört in Anfragekörper, Browsercode, Screenshots oder URLs. TLS-Zertifikate prüfen.
 
@@ -114,6 +114,14 @@ Beim Anlegen `status/index.defaults` kopieren. Bei einer Bearbeitung das **volls
 
 ### Prüfnachweise je IP-Familie
 
+Ab 0.6.4 kann der Bericht von `POST status/audit` bei einem aktiven Profil die bestehende Konfigurationsprüfung für [unveränderten Schutz](Routing.md#wann-die-bestätigung-weiter-gilt) anerkennen. Dann enthält `review_basis` den Wert `protection` und `review` für die betroffene IP-Familie den Eintrag `protected`. Bei gespeichertem Kill Switch gibt `guard_loaded` den aktuellen Ladezustand an. Ein Sperrgrund kann in `guard_error` stehen. Diese Felder beschreiben das Ergebnis des Dienstes. Der Client kann sie nicht als Freigabe übermitteln. Die Prüfung erzeugt keinen neuen manuellen Befund und bestätigt keinen praktischen Ausfalltest.
+
+Beispielauszug für ein Profil mit reinem IPv4-Schutz
+
+```json
+{"verified":true,"guard_loaded":true,"probe_safe":true,"review_basis":"protection","review":{"4":["protected"]}}
+```
+
 Ab 0.6.3 enthält der Bericht von `POST status/audit` im Objekt `review` für jede erforderliche Familie eine Liste. Bei `ipv4_only` gibt es nur den Schlüssel `"4"`. Bei `block` und `tunnel` kommt `"6"` hinzu. Im folgenden Beispiel haben sich Regeln und Übersetzung geändert. Für IPv6 fehlt eine manuelle Prüfung.
 
 ```json
@@ -122,7 +130,7 @@ Ab 0.6.3 enthält der Bericht von `POST status/audit` im Objekt `review` für je
 
 - `passed`, `failed`, `leak` oder `untested` beschreiben den letzten passenden manuellen Befund. `missing` heißt, dass kein Nachweis vorliegt. `changed` kennzeichnet einen veralteten Stand ohne genauere Zuordnung, etwa nach einem Update.
 - `review_profile`, `review_interfaces`, `review_gateways` und `review_aliases` betreffen die Zuordnung im Profil, Interfaces und Adressen, Gateways oder Alias-Inhalte. `review_config` betrifft die native Firewall- oder Routingkonfiguration. `review_rules` und `review_nat` betreffen die geladenen PF- bzw. NAT-Regeln.
-- Auch bei `passed` die Felder `errors`, `probe_safe` und `verified` sowie die geladenen Sperren prüfen. Ein früherer Client-Befund über ein Leck kann weiterhin blockieren. Nach jeder Korrektur neu prüfen und tatsächliche Beobachtungen getrennt dokumentieren.
+- Auch bei `passed` oder `protected` die Felder `errors`, `probe_safe` und `verified` sowie die geladenen Sperren prüfen. Ein früherer Client-Befund über ein Leck kann weiterhin blockieren. Nach jeder Korrektur neu prüfen und tatsächliche Beobachtungen getrennt dokumentieren.
 
 ## Einstellungen ohne Serverwechsel übernehmen
 

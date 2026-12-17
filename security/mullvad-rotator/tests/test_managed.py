@@ -27,8 +27,11 @@ class ManagedGuard(unittest.TestCase):
         f.lines = [self.mark, fixture.WAN, self.policy, fixture.GUARD, fixture.PASS, fixture.BLOCK]
         f.nat = ['nat-anchor "miniupnpd" all', 'no nat proto carp all', fixture.NO_NAT, fixture.NAT]
         self.anchor = ''
+        self.filter_anchor = ''
 
     def pf(self, *args):
+        if args == ('-a', 'miniupnpd', '-sr'):
+            return self.filter_anchor
         if args == ('-a', 'miniupnpd', '-sn'):
             return self.anchor
         return self.f.pf(*args)
@@ -81,6 +84,20 @@ class ManagedGuard(unittest.TestCase):
         self.assertIsNone(self.audit()['guard_plan'])
         f.inv['guards'].clear()
         self.assertFalse(self.audit()['probe_safe'])
+
+    def test_upnp_child_must_be_readable_and_empty_in_both_rulesets(self):
+        self.f.lines.append('anchor "miniupnpd" all')
+        self.f.nat += ['rdr-anchor "miniupnpd" all']
+        self.assertTrue(self.loaded())
+        self.assertTrue(self.audit()['probe_safe'])
+        self.assertFalse(any(f['code'] == 'anchor' for f in self.audit()['findings']))
+        for value in (None, 'pass out quick all'):
+            self.filter_anchor = value
+            self.assertFalse(self.loaded())
+            self.assertTrue(any(f['code'] == 'anchor' for f in self.audit()['findings']))
+        self.filter_anchor = ''
+        self.anchor = 'rdr on igb1 inet all -> 192.0.2.1'
+        self.assertFalse(self.loaded())
 
     def test_no_nat_priority_and_anchor_verification(self):
         for value in [None, 'nat on igb0 inet all -> (igb0:0)']:

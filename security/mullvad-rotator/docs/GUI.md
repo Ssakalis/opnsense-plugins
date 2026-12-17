@@ -7,6 +7,14 @@ Diese Anleitung verwendet die Feldnamen der Plugin-Oberfläche. Menü und Seite 
 Mullvad-Konfiguration in einem isolierten Testnetz benötigt. Die Auswahl von Tunnel, Clients
 und Uplinks **richtet keine Routen und keine Firewall-Regeln ein**.
 
+## Bedienung am Handy
+
+Bei einem aktiven Profil ohne offenen Entwurf steht **Jetzt rotieren** im Reiter **Rotation** vor dem Zeitplan. Bei **Schutz unverändert** gilt die bisherige Prüfung weiter. Einfach **Jetzt rotieren** wählen und den Hinweis zum IP-Wechsel beachten. Eine Vorschau oder erneute Aktivierung ist dafür nicht erforderlich. Wenn ein Wechsel gesperrt ist, zeigt der Rotator den Grund bei der Schaltfläche.
+
+Auf kleinen Displays stehen die Bezeichnungen in der **Übersicht** und im Formular **Profile** über den Werten. Bei **Für weitere Spalten seitlich scrollen** innerhalb der Tabelle nach links wischen. Mit der Tastatur die Tabelle per Tabulatortaste fokussieren und die Pfeiltasten verwenden. Die Auswahl der Länder bleibt beim Blättern erhalten.
+
+Beispiele mit Testdaten bei 320 Pixeln Breite zeigen die [Übersicht](https://github.com/Ssakalis/opnsense-plugins/blob/main/security/mullvad-rotator/docs/mobile/overview.png), die [Rotation](https://github.com/Ssakalis/opnsense-plugins/blob/main/security/mullvad-rotator/docs/mobile/actions.png) und die [Watchdog-Tabelle](https://github.com/Ssakalis/opnsense-plugins/blob/main/security/mullvad-rotator/docs/mobile/watchdog.png).
+
 ## Vor dem ersten Entwurf
 
 * Unabhängigen Administrationszugang und eine verschlüsselte Sicherung bereithalten.
@@ -177,7 +185,7 @@ Auf demselben Weg lassen sich die bevorzugte Latenz, der Katalogabruf oder die W
 **Profil aktiv** zeigt die Freigabe zur Verwaltung an. Der Tunnel kann trotzdem ausgefallen sein. **Tunnel verbunden** setzt eine aktuelle, passende Prüfung und einen frischen Handshake voraus. Bei **Tunnel nicht bestätigt** unter **Watchdog → Nur prüfen · ohne Reparatur** eine neue Prüfung starten. Die Anzeige benötigt nach spätestens drei Minuten neue Messwerte. Bei funktionierendem Tunnel wechseln die üblichen Schaltflächen den Server regulär. Bei einem Ausfall prüfen sie zusätzlich, ob eine geschützte Reparatur möglich ist.
 
 1. Unabhängigen Verwaltungszugang sicherstellen. Unter **Routing und Kill Switch** die gespeicherte Sperre und die tatsächlich geladenen Regeln für alle direkten Uplinks prüfen. Den Kill Switch eingeschaltet lassen. Bei einer Abweichung zuerst die Ursache klären.
-2. Unter **A · Konfiguration prüfen → Regeln lesen und 10-Minuten-Fenster starten** die Meldungen je IP-Familie lesen. Einen fehlenden oder veralteten Nachweis erst nach tatsächlicher Prüfung der offenen Punkte erneuern. Unter **Lokale manuelle Nachweise** das Szenario **Manuelle Konfigurationsprüfung**, die betroffene IP-Familie und den zutreffenden Befund wählen, dann **Befund speichern**. Bei einer IPv6-Sperre ist auch die Sperre selbst zu prüfen. Ein vorhandener Client-Test ersetzt die Konfigurationsprüfung nicht.
+2. Wenn die Oberfläche **Schutz unverändert** meldet, gilt die bisherige Prüfung weiter. In diesem Fall direkt mit Schritt 3 fortfahren. Bei **Wechsel gesperrt** unter **Rotation → Aktive Regeln** den Grund lesen. Bei einem Regelkonflikt **Routing prüfen** wählen. Bei einem kritischen Vorgang zuerst in der **Übersicht** den [Wiederherstellungsstatus](Operations.md#diagnose-und-manuelle-klärung) prüfen. Unter **Routing und Kill Switch → A · Konfiguration prüfen → Regeln lesen und 10-Minuten-Fenster starten** die Meldungen je IP-Familie lesen. Einen fehlenden oder veralteten Nachweis erst nach tatsächlicher Prüfung der offenen Punkte erneuern. Unter **Lokale manuelle Nachweise** das Szenario **Manuelle Konfigurationsprüfung**, die betroffene IP-Familie und den zutreffenden Befund wählen, dann **Befund speichern**. Bei einer IPv6-Sperre ist auch die Sperre selbst zu prüfen. Ein vorhandener Client-Test ersetzt die Konfigurationsprüfung nicht.
 3. Ein aktives Profil ohne Pause wählen und den Entwurf mit den aktiven Regeln abgleichen. Unter **Rotation → Aktive Regeln** auf **Jetzt rotieren** klicken. Bei Multihop wechseln dann beide Server. Für ein bestimmtes Ziel bei Single-Hop einen Server auswählen und **Auf diesen Server wechseln** wählen. Bei Multihop Entry und Exit angeben und auf **Auf dieses Paar wechseln** klicken. Bei dieser Auswahl kann einer der beiden Server gleich bleiben.
 4. Die Auswahl bestätigen. Die öffentliche IP kann sich ändern. Der Rotator prüft einen Ausfall zweimal. Bei unklarem WAN-Zustand, fehlendem Schutz oder einer laufenden Reparatursperre stoppt er. Pro manueller Reparatur wird nur ein Ersatzziel versucht. Der Auftrag lässt die WAN-Sperren auch während einer Rücknahme bestehen.
 5. Unter **Verlauf und Diagnose** den Abschluss prüfen. In der **Übersicht** geladenen Endpoint, frischen Handshake und bestätigten Exit vergleichen. Bei aktiver Quantenresistenz zusätzlich die neue Sitzung unter **Laufzeit und Prüfungen** kontrollieren. Danach neue Verbindungen des geschützten Geräts und des Kontrollgeräts testen.
@@ -258,7 +266,7 @@ Verbindung im selben Modus mit passender äußerer IP-Familie.
 
 **Verlauf und Diagnose** ist nach dem oben gewählten Profil gefiltert. Der JSON-Download
 enthält nur die sichtbaren Verlaufsfelder. **Verlauf löschen** entfernt auch die manuellen
-Nachweise. Vor der nächsten Änderung erneut prüfen. Eine Löschung entfernt keine nativen
+Nachweise und die separat gespeicherte Freigabe für unveränderten Schutz. Vor der nächsten Änderung erneut prüfen. Eine Löschung entfernt keine nativen
 OPNsense-Konfigurationssicherungen.
 
 Eine aktive [Quantenresistenz](#quantenresistenz-im-labor) zuerst ausschalten und den Wechsel bestätigen.

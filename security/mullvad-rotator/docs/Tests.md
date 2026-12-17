@@ -1,5 +1,23 @@
 # Testbericht für Mullvad Rotator
 
+## Rotation, Watchdog und mobile Bedienung mit 0.6.4
+
+Am 17. Dezember 2026 bestanden unter Linux beide Läufe von `bash ci/check.sh` mit CE 26.7.11 (`92892df20aa2`) und stable/26.7 (`532c909592b6`). Pro Lauf bestanden 306 Python-Tests des Plugins, 94 JavaScript-Tests und 53 Prüfungen für CI, Paketverteilung und Dokumentation. Verwendet wurden PHP 8.4.28, Phalcon 5.24.1, Python 3.13.5 und Node 24.22.3.
+
+Mit einem simulierten Multihop-Profil mit Quantenresistenz und einer geänderten PF-Regelkennung blockierte 0.6.3 die normale Rotation, die direkte Paarwahl und die Watchdog-Reparatur mit `manual_review_required`. Im selben Aufbau funktionierten alle drei Wege mit 0.6.4. Die Tests verwenden den echten Auftragsdienst und PF-Parser, ein simuliertes WireGuard-Modell, künstliche PF-Ausgaben und kontrollierte Antworten der Proben.
+
+| Szenario | Nachweis in `tests/` |
+|---|---|
+| Aktiver Tunnel, bestätigter Ausfall, gezieltes Paar und Reparatur desselben Paars | `test_protected_operations.py` mit `test_rotate_now_after_cosmetic_reload`, `test_existing_063_review_allows_rotate_now_with_stalled_tunnel`, `test_explicit_pair_after_confirmed_outage` und `test_watchdog_recovers_prior_062_review_without_restamping_client_records` |
+| Erste Prüfung fehlt, Widerruf, Neustart, Ablauf und bewusstes Löschen | `test_previous_activation_without_review_is_insufficient`, `test_withdrawal_survives_return_to_original_labels`, `test_first_upgrade_tick_preserves_approval_before_history_expires`, `test_cleared_evidence_does_not_leave_reusable_approval` |
+| WAN-Block fällt aus, Prüfpfad ändert sich oder ein Leak blieb ungeklärt | `test_rotate_rechecks_live_guard_after_confirming_outage`, `test_watchdog_rechecks_live_guard_after_confirming_outage`, `test_passing_retest_on_changed_nat_does_not_clear_original_leak` |
+| Beide IP-Familien und zwei Uplinks | `test_protection_scope.py` prüft IPv6-Sperre und Tunnel, alle sechs Markierungen und Sperren, Adresskonflikte, Aliasänderungen, NAT und die Freigabe je Familie. |
+| Dynamische UPnP-Regeln | `test_upnp_child_must_be_readable_and_empty_in_both_rulesets` verlangt lesbare und leere Unterregeln für Filter und NAT. |
+
+Der zusätzliche [Mobiltest](Build.md#check-small-displays) lief pro Core mit Chromium 156 und Playwright 1.62.1. Die native Volt-Vorlage, Styles und Skripte wurden mit simulierten API-Antworten geladen. Deutsch im hellen und Englisch im dunklen Design, jeweils mit freigegebener und gesperrter Rotation, wurden bei 320 × 568, 375 × 667, 390 × 844, 430 × 932, 667 × 375 und 812 × 375 Pixeln geprüft. Je Core bestanden 192 Reiteransichten, 264 Tabellenprüfungen und vier Aufrufe der Tunneleinrichtung. Geprüft wurden unter anderem Wortumbrüche, die letzte Zeile und Spalte, der Scrollhinweis, die sieben Wochentage und verdeckte Bedienelemente am unteren Rand. [Ansichten mit Testdaten](GUI.md#bedienung-am-handy)
+
+Die beiden im Offline-Lauf übersprungenen HTTPS-Tests liefen separat mit `MULLVAD_ONLINE=1`. Beide bestanden. Der Katalog enthielt 563 WireGuard-Relays, davon 522 aktiv, in 50 Ländern. Der Exit-Dienst lieferte HTTP 200 und das erwartete boolesche Feld. Eine Prüfung auf einem iPhone mit Safari, ein produktiver Tunnelwechsel und ein praktischer Leak-Test stehen für diese Version aus. Den getrennten [Laborplan](Lab.md#konfigurationsprüfung-bei-unverändertem-schutz-ab-064) vor dem Einsatz abarbeiten.
+
 ## Tunnelreparatur mit 0.6.3
 
 Am 17. Dezember 2026 lief `bash ci/check.sh` unter Linux mit den unten aufgeführten Core-Quellständen 26.7.11 und stable/26.7. Beide Durchläufe bestanden mit PHP 8.4.28, Phalcon 5.24.1, Python 3.13.5 und Node 24.22.3. Pro Durchlauf bestanden 258 Offline-Tests des Plugins in Python, 90 Oberflächentests und 53 Tests für CI, Paketverteilung und Dokumentation. Hinzu kamen die Syntax- und Kompatibilitätsprüfungen.

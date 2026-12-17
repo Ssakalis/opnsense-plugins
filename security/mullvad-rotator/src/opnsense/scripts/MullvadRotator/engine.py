@@ -70,6 +70,14 @@ class Engine:
     def runtime(self):
         self.store.write(self.key, self.live, True)
 
+    def revoke_protection(self):
+        # A deliberately removed binding must not silently reacquire its old
+        # permission when the same hosts are enrolled again. Keep the log.
+        self.state['protection'] = ''
+        for row in self.state['records']:
+            if row['scenario'] == 'review' and row['result'] == 'passed':
+                row['revoked'] = True
+
     def change(self, **data):
         with self.store.lock('config', wait=True):
             self._put(**data)
@@ -141,34 +149,71 @@ class Engine:
         require(not inv['issues'], next(iter(inv['issues']), 'binding'))
         return inv
 
-    def review(self, report, *, migrate=False):
+    def review(self, report, inv, *, profile=None, migrate=False):
+        """One decision for the GUI, read-only checks and locked operations."""
+        profile = profile or self.p
         records = self.state['records']
-        if migrate and routing.upgrade_records(records, report):
+        changed = migrate and routing.upgrade_records(records, report)
+        result = dict(report, verified=routing.verified(records, report),
+                      review=routing.review_status(records, report))
+        if self.row.get('guard'):
+            try:
+                self.protection(inv, report, profile)
+                result['guard_loaded'] = True
+            except ValueError:
+                result.update(guard_loaded=False, guard_error='guard_scope')
+            if routing.blocked(records, result):
+                result.setdefault('guard_error', 'routing_conflict')
+            if result.get('probe_safe') is not True:
+                result.setdefault('guard_error', 'probe_path')
+            if result.get('guard_error'):
+                result['verified'] = False
+            managed = (self.row['active'] and self.state.get('managed')
+                       and not self.state.get('released') and not self.state.get('quantum_pending'))
+            active = managed and profile == self.row['active']
+            # A different draft must match the complete, already-approved
+            # routing scope. Only the active profile may migrate older proofs.
+            saved = self.state.get('protection', None if active else '')
+            if managed and not result['verified'] and routing.reusable(records, result, saved):
+                result.update(verified=True, review_basis='protection',
+                              review={family: ['protected'] for family in result['review']})
+            # Never persist an authorization from a GET, a draft, a mismatched
+            # peer or a transaction in progress. Activation commits its own key.
+            key = result.get('protection_id')
+            if (migrate and active and result['verified'] and key and key != self.state.get('protection')
+                    and not inv.get('issues') and not self.state.get('critical')
+                    and not self.store.path(self.journal, False).exists()
+                    and fields(inv, profile) == self.state['managed']):
+                self.state['protection'] = key
+                changed = True
+        if changed:
             self.persist()
-        return dict(report, verified=routing.verified(records, report),
-                    review=routing.review_status(records, report))
+        return result
 
     @staticmethod
     def public_audit(report):
         return {k: v for k, v in report.items()
-                if k not in ('review_parts', 'legacy_fingerprint', 'legacy_policy_id')}
+                if k not in ('review_parts', 'legacy_fingerprint', 'legacy_policy_id', 'protection_id',
+                             'migration_safe', 'standard_nat')}
 
     def audit_now(self, inv):
-        report = self.review(self.audit(self.p, inv), migrate=True)
+        report = self.review(self.audit(self.p, inv), inv, migrate=True)
         self.live['audit'] = self.public_audit(report)
         self.runtime()
         return report
 
-    def protection(self, inv, report):
+    def protection(self, inv, report, profile):
         """Only inspect the saved guard. Never add, unload or rebuild PF rules here."""
         pinned = self.row.get('guard')
         require(pinned and pinned.get('sources'), 'guard_required')
+        if 'guards' in inv:
+            require(inv['guards'].get(self.key) == pinned, 'guard_scope')
         plan = report.get('guard_plan') or {}
         sources = {str(ipaddress.ip_network(ip)) for ip in pinned['sources']}
-        if pinned.get('managed') or self.p['ipv6'] == 'ipv4_only':
-            require(plan == pinned and report['sources'] == [pinned['sources'][0] + '/32'], 'guard_scope')
+        if pinned.get('managed') or profile['ipv6'] == 'ipv4_only':
+            require(plan == pinned and report.get('sources') == [pinned['sources'][0] + '/32'], 'guard_scope')
         require(all(plan.get(k) == v for k, v in pinned.items())
-                and set(report['sources']) == sources
+                and set(report.get('sources', [])) == sources
                 and routing.guard_loaded(self.key, pinned, inv), 'guard_scope')
 
     def guard(self, inv, fingerprint=None, expected=None, *, recovering=False):
@@ -176,9 +221,8 @@ class Engine:
         require(not self.state.get('critical') or recovering, 'manual_required')
         require(not inv['issues'], next(iter(inv['issues']), 'binding'))
         report = self.audit_now(inv)
-        pinned = self.row.get('guard')
-        if pinned:
-            self.protection(inv, report)
+        if report.get('guard_error'):
+            raise ValueError(report['guard_error'])
         require(not routing.blocked(self.state['records'], report), 'routing_conflict')
         require(report['probe_safe'], 'probe_path')
         require(report['verified'], 'manual_review_required')
@@ -311,7 +355,10 @@ class Engine:
                     self.state['mtu'] = job['mtu']
                 else:
                     self.state.pop('mtu', None)
+            if trigger == 'activate':
+                self.state['protection'] = job.get('protection') or ''
             if trigger in ('baseline', 'release'):
+                self.revoke_protection()
                 self.state['released'] = True
                 for field in ('managed', 'baseline', 'good', 'previous'):
                     self.state.pop(field, None)
@@ -496,7 +543,10 @@ class Engine:
             self.check_mtu(latest, job)
             require(fields(latest, self.p) == target, 'external_change')
             require(latest['revision'] == inv['revision'], 'revision_conflict')
-            require(self.audit(self.p, latest)['fingerprint'] == fingerprint, 'routing_changed')
+            audit = self.audit(self.p, latest)
+            require(audit['fingerprint'] == fingerprint, 'routing_changed')
+            if trigger == 'activate' and self.row.get('guard') and audit.get('protection_id'):
+                job['protection'] = audit['protection_id']
             self.recheck_guard(job, target, latest['revision'])
             require(cat['version'] == self.catalog.load(self.now())['version'], 'catalog_changed')
             job['metrics'] = {k: check.get(k) for k in ('ms', 'loss', 'jitter')}
@@ -813,6 +863,8 @@ class Engine:
                 self.live.pop(key, None)
             self.runtime()
             if plan != previous:
+                self.revoke_protection()
+                self.persist()
                 save(plan)
             try:
                 self.native('reload_guard')
@@ -855,6 +907,9 @@ class Engine:
             report = self.audit_now(inv)
             if action == 'record':
                 record = routing.record(args.get('record'), report, self.now())
+                if (record['result'] in ('failed', 'leak')
+                        or (record['scenario'] == 'review' and record['result'] != 'passed')):
+                    self.state['protection'] = ''
                 self.state['records'].append(record)
                 self.persist()
                 report = self.audit_now(inv)
@@ -865,6 +920,7 @@ class Engine:
             return self.measure(inv, relays, selection.identify(relays, fields(inv, self.p)),
                                 self.preview_rotation())
         if action == 'clear':
+            self.state['protection'] = ''
             for key in ('success', 'records', 'history'):
                 self.state[key] = []
             self.persist()

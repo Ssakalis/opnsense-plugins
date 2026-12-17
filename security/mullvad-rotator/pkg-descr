@@ -11,6 +11,15 @@ quantum resistance is off by default and intended for lab use only.
 Plugin Changelog
 ================
 
+0.6.4
+
+* Reuse a previous routing review for manual switches and watchdog
+  recovery when the same protection is still in force.
+* Recheck the saved kill switch and active rules before changing peers.
+  Show why a switch is blocked next to the rotation controls.
+* Put Rotate now first on active profiles. Improve small-screen tabs,
+  controls and table scrolling.
+
 0.6.3
 
 * Use Rotate now or manual server selection to recover a failed tunnel.

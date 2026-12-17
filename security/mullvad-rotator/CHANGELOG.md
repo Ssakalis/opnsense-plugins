@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.4 · reuse routing reviews for unchanged protection
+
+- Manual rotation, explicit server selection and watchdog recovery can use an existing review when the Rotator verifies the same protection and the saved kill switch is active.
+- Recheck the active rules before changing a peer. A missing block, a changed protected source, an unresolved leak or a critical recovery state still prevents a switch.
+- Show a blocking reason beside the affected rotation controls. Keep the warning about a possible public IP change.
+- Put **Rotate now** ahead of the schedule for active profiles. Stack labels above values on narrow screens and allow wide tables to scroll inside their own section.
+
 ## 0.6.3 · repair a failed tunnel with the kill switch on
 
 - Use **Rotate now** or manual server selection for both normal switches and recovery. Confirm a tunnel outage twice before using a replacement. Keep the kill switch active during the switch and any rollback.

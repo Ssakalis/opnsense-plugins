@@ -5,37 +5,9 @@ const path = require('node:path');
 const fs = require('node:fs');
 const {JSDOM} = require('jsdom');
 const read = file => fs.readFileSync(path.join(__dirname, '../src/opnsense', file), 'utf8');
-const uuid = i => '00000000-0000-4000-8000-' + String(i).padStart(12, '0');
-const profile = {
-    notify_channels:[],notify_events:['problem','recovery'],notify_summary:'off',
-    prefer_owned:false,ram_only:false,excluded_providers:[],preferred_cities:[],preferred_hosts:[],
-    multihop:true, quantum:false, ban_minutes:60, id:uuid(1), name:'Home', server:uuid(2), peer:uuid(3), instance:7, interface:'opt7', gateway4:uuid(4),
-    gateway6:'', wan:'wan', uplinks:['wan','wan2'], source_interfaces:['lan'], source_alias:'CLIENTS', local_alias:'LOCAL',
-    alias6:'', outer:4, ipv6:'block', entry_countries:['DE'], exit_countries:['FR'], excluded_countries:[],
-    different_countries:true, different_providers:false, no_swap:true, entry_mode:'include', exit_mode:'include',
-    entry_hosts:[],exit_hosts:[],entry_providers:[],exit_providers:[],entry_cities:[],exit_cities:[],
-    entry_owned:'any',exit_owned:'any',schedule:true,days:[1,3],at:'04:00',refresh_at:'03:45',target_ms:50,
-    attempts:3,interval:5,threshold:3,watchdog:false,limit:3,retries:1,cooldown:15,grace:120,retention:30,
-    targets:['cloudflare','quad9']
-};
-const badName = '<img src=x onerror=alert(1)>';
+const {uuid,profile,badName,relay,server,inv,guardPlan,fullPlan} = require('./browser-fixture.cjs');
 const formXML = read('mvc/app/controllers/OPNsense/MullvadRotator/forms/profile.xml');
 const volt = read('mvc/app/views/OPNsense/MullvadRotator/index.volt');
-const relay = (n, country) => ({
-    hostname:'test-wg-' + String(n).padStart(3, '0'), active:true, country_code:country, city_name:'City',
-    provider:badName, entry_reasons:n % 2 ? ['country_filter'] : [], exit_reasons:n % 2 ? [] : ['country_filter']
-});
-const server = (i,id,peer) => ({uuid:uuid(id), name:'Alpha', instance:i, interface:'wg' + i,
-    enabled:true, disableroutes:true, peers:[uuid(peer)], tunneladdress:['10.0.0.1/32']});
-const inv = {servers:[server(7,2,3),server(12,8,9)], clients:[3,9].map(n => ({
-    name:'Peer ' + n,uuid:uuid(n),enabled:true,serveraddress:'8.8.8.8',serverport:51820
-})), enabled:true,supported:true,aliases:['CLIENTS','LOCAL'].map(name => ({name,type:'host'})),
-gateways:[{uuid:uuid(4),interface:'opt7',family:4,name:'VPN',gateway:'10.0.0.2'}],
-interfaces:['lan','wan','wan2','opt7','opt12'].map(id => ({id, device:id.replace('opt','wg'), name:id})),timezone:'Europe/Berlin'};
-const guardPlan = {sources:['192.0.2.10'],lan:'lan',uplinks:['wan','wan2']};
-const fullPlan = {...guardPlan,managed:{
-    alias:'CLIENTS',local:'LOCAL',probe:'10.0.0.1',gateway:'VPN_GW',device:'wg7',next_hop:'10.0.0.2'
-}};
 
 async function page(lang = 'en-US', fresh = false, draft = false, variant = 'multi', fixture = {}) {
     // Render only the native profile form's control contract (no fake backend in package).
@@ -159,6 +131,29 @@ test('Profile and catalogue multi-selects allow vertical scrolling',async () => 
         assert.equal(w.getComputedStyle(get(id)).overflowY,'auto',id);
     }
     w.close();
+});
+
+test('Overview facts pair labels with values and data tables stay locally keyboard scrollable',async t => {
+    for (const de of [true,false]) {
+        const row = quantumRow(true,true);
+        row.state.last_check = {exit_status:'unknown'};
+        const {w,get,d} = await page(de?'de':'en',false,false,'multi',{profiles:[row],quantum_available:true});
+        t.after(() => w.close());
+        const labels = [...get('overview').querySelectorAll('dl dt')];
+        const value = label => labels.find(dt=>dt.textContent===label).nextElementSibling;
+        assert.equal(value(de?'Quantenresistenz':'Quantum resistance').tagName,'DD');
+        assert.equal(value(de?'Handshake-Alter':'Handshake age').textContent,de?'Unbekannt':'Unknown');
+        assert.equal(value(de?'Letzte Exit-Prüfung':'Most recent exit check').textContent,de?'Unbekannt':'Unknown');
+        for (const panel of ['rotation','catalog','routing','watchdog','history']) {
+            const wrapper = get(panel).querySelector('.mv-data .table-responsive');
+            assert.equal(wrapper.getAttribute('role'),'region');
+            assert.match(wrapper.getAttribute('aria-label'),de?/^Tabelle · /:/^Table · /);
+            assert.match(wrapper.previousElementSibling.textContent,de?/seitlich scrollen/:/Scroll sideways/);
+            assert.equal(wrapper.tabIndex,0);
+            assert.ok(wrapper.querySelector('thead th[scope="col"]'));
+        }
+        assert.ok(!d.querySelector('#mv .mv-data .mv-data'));
+    }
 });
 
 test('Optional channels and Mullvad preferences start disabled and save only to the draft',async () => {
@@ -1031,23 +1026,132 @@ test('Ordinary rotation respects paused profiles, pending drafts and known audit
     }
 });
 
-test('Normal rotation stays available without an installed guard and explains the outage restriction',async t => {
-    for (const guard of [null,guardPlan]) {
-        const row = quantumRow(false,false);
-        row.guard = guard;
-        row.state.guard_loaded = false;
-        const {w,button,get,requests} = await page('en',false,false,'multi',{profiles:[row]});
+test('A healthy profile without a saved guard keeps normal rotation and explains outage restrictions',async t => {
+    const row = quantumRow(false,false);
+    row.guard = null;
+    delete row.state.guard_loaded;
+    const {w,button,get,requests} = await page('en',false,false,'multi',{profiles:[row]});
+    t.after(() => w.close());
+    let prompt;
+    w.confirm = value => {prompt=value;return true;};
+    assert.match(get('rotation').textContent,/A healthy tunnel can switch normally/);
+    assert.ok(!button('Rotate now').disabled);
+    assert.ok(!button('Switch to this pair').disabled);
+    button('Rotate now').click();
+    await tick();
+    assert.match(prompt,/outage requires a saved and loaded kill switch/);
+    assert.deepEqual(requests.filter(r=>r.method==='POST').map(r=>r.endpoint),['service/rotate']);
+});
+
+test('Unchanged protection permits a switch with a failed session and no repeat review in DE and EN',async t => {
+    for (const de of [true,false]) {
+        const row = quantumRow(true,true);
+        row.active.ipv6 = row.draft.ipv6 = 'ipv4_only';
+        row.state.error = 'manual_review_required';
+        row.state.watchdog = {status:'manual',reason:'manual_review_required'};
+        row.state.last_check = {verified:false,status:'failed'};
+        row.state.audit = {verified:true,review_basis:'protection',probe_safe:true,guard_loaded:true,review:{4:['protected']}};
+        const {w,button,get,requests} = await page(de?'de':'en',false,false,'multi',{profiles:[row],quantum_available:true});
         t.after(() => w.close());
-        let prompt;
-        w.confirm = value => {prompt=value;return true;};
-        assert.match(get('rotation').textContent,/A healthy tunnel can switch normally/);
-        assert.ok(!button('Rotate now').disabled);
-        assert.ok(!button('Switch to this pair').disabled);
-        button('Rotate now').click();
+        const retained = de ? /Schutz unverändert.*bisherige Prüfung gilt weiter/ : /Protection unchanged.*previous review is still valid/;
+        for (const id of ['switch_status','watchdog']) assert.match(get(id).textContent,retained);
+        assert.doesNotMatch(get('watchdog').textContent,/save the manual review|Konfigurationsprüfung speichern/);
+        for (const id of ['routing','overview']) {
+            assert.match(get(id).textContent,de?/IPv4 · Schutz unverändert/:/IPv4 · Protection unchanged/);
+            assert.doesNotMatch(get(id).textContent,/IPv6 · (Schutz unverändert|Protection unchanged)/);
+        }
+        const rotate = button(de?'Jetzt rotieren':'Rotate now');
+        assert.equal(rotate.disabled,false);
+        const selection = button(de?'Auf dieses Paar wechseln':'Switch to this pair');
+        const restore = button(de?'Letztes funktionierendes Paar wiederherstellen':'Restore last working pair');
+        assert.ok(rotate.classList.contains('btn-primary'));
+        assert.ok(!get('apply').classList.contains('btn-primary'));
+        for (const control of [rotate,restore,selection]) {
+            assert.equal(control.disabled,false);
+            assert.ok(get('switch_status').compareDocumentPosition(control) & w.Node.DOCUMENT_POSITION_FOLLOWING);
+            for (const after of [get('apply'),get('schedule')]) {
+                assert.ok(control.compareDocumentPosition(after) & w.Node.DOCUMENT_POSITION_FOLLOWING);
+            }
+        }
+        const prompts = [];
+        w.confirm = prompt => {prompts.push(prompt);return true;};
+        rotate.click();
         await tick();
-        assert.match(prompt,/outage requires a saved and loaded kill switch/);
+        assert.equal(prompts.length,1);
+        assert.match(prompts[0],de?/öffentliche IP/:/public IP/);
         assert.deepEqual(requests.filter(r=>r.method==='POST').map(r=>r.endpoint),['service/rotate']);
     }
+});
+
+test('Active actions share one nearby accessible reason when a known blocker overrides the review',async t => {
+    for (const [changes,reason,next] of [
+        [{guard_loaded:false},/saved kill switch rules/,'Check routing'],
+        [{audit:{guard_loaded:false}},/saved kill switch rules/,'Check routing'],
+        [{audit:{guard_error:'guard_scope'}},/Check the fixed host addresses/,'Check routing'],
+        [{audit:{guard_error:'routing_conflict'}},/Rule conflict/,'Check routing'],
+        [{audit:{errors:true}},/Rule conflict/,'Check routing'],
+        [{audit:{probe_safe:false}},/Missing probe path/,'Check routing'],
+        [{audit:{verified:false,review:{4:['review_aliases']}}},/IPv4 · Alias membership changed/,'Check routing'],
+        [{critical:'unfinished_transaction'},/Interrupted change/,'Overview']
+    ]) {
+        const row = quantumRow(true,true);
+        row.state = {...row.state,...changes,audit:{...row.state.audit,review_basis:'protection',...changes.audit}};
+        const {w,get,button,requests} = await page('en',false,false,'multi',{profiles:[row],quantum_available:true});
+        t.after(() => w.close());
+        const message = get('switch_status');
+        assert.equal(message.getAttribute('role'),'status');
+        assert.match(message.textContent,reason);
+        assert.equal(message.nextElementSibling.textContent,next);
+        assert.equal(message.parentElement.nextElementSibling.firstElementChild,button('Rotate now'));
+        assert.doesNotMatch(get('rotation').textContent,/two checks confirm an outage|previous review is still valid/);
+        for (const title of ['Rotate now','Restore last working pair','Switch to this pair']) {
+            const action = button(title);
+            assert.equal(action.disabled,true);
+            assert.equal(action.getAttribute('aria-describedby'),message.id);
+            action.click();
+        }
+        await tick();
+        assert.ok(!requests.some(r=>r.method==='POST'));
+    }
+});
+
+test('Read-only audit replaces stale shield status and approval without recording an observation',async t => {
+    const row = quantumRow(true,true);
+    row.state.guard_loaded = false;
+    row.state.audit = {verified:false,guard_error:'guard_scope',guard_loaded:false};
+    const {w,get,button,requests} = await page('de',false,false,'multi',{profiles:[row],quantum_available:true});
+    t.after(() => w.close());
+    assert.match(get('switch_status').textContent,/Wechsel gesperrt/);
+    assert.equal(button('Jetzt rotieren').disabled,true);
+    const audit = button('Regeln lesen und 10-Minuten-Fenster starten');
+    audit.closest('details').open = false;
+    button('Routing prüfen').click();
+    assert.equal(get('routing').hidden,false);
+    assert.ok(audit.closest('details').open);
+    assert.equal(w.document.activeElement,audit);
+    const ajax = w.$.ajax;
+    let loaded = true;
+    w.$.ajax = async req => {
+        const reply = await ajax(req);
+        if (reply.result?.fingerprint) Object.assign(reply.result,{
+            guard_loaded:loaded,verified:loaded,guard_error:loaded?null:'guard_scope',probe_safe:true,
+            review_basis:loaded?'protection':null,review:{4:[loaded?'protected':'changed']}
+        });
+        return reply;
+    };
+    audit.click();
+    await tick();
+    assert.match(get('guard').textContent,/Regeln geladen/);
+    assert.match(get('routing').textContent,/Bisherige Prüfung gilt weiter/);
+    assert.equal(button('Jetzt rotieren').disabled,false);
+    loaded = false;
+    audit.click();
+    await tick();
+    assert.match(get('guard').textContent,/Umfang und Regeln prüfen/);
+    assert.match(get('switch_status').textContent,/Feste Geräteadressen/);
+    assert.equal(button('Jetzt rotieren').disabled,true);
+    assert.doesNotMatch(get('rotation').textContent,/Schutz unverändert/);
+    assert.deepEqual(requests.filter(r=>r.method==='POST').map(r=>r.endpoint),['status/audit','status/audit']);
 });
 
 test('Quantum recovery can reapply a matched session after a failed check or operation',async t => {
