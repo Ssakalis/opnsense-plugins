@@ -18,11 +18,26 @@ DEFAULTS.update(notifications.DEFAULTS)
 OPTIONAL = selection.OPTIONAL | notifications.DEFAULTS
 
 
-def notifications_only(row):
-    """Only delivery preferences differ. Never bypass tunnel activation."""
-    active = row.get('active')
-    return bool(active and active != row['draft'] and
-                all(active[k] == row['draft'][k] for k in active if k not in notifications.DEFAULTS))
+# Only fields that cannot change the binding or exclude a running relay. New
+# fields require normal activation until explicitly classified here.
+SETTINGS = {
+    'name', 'schedule', 'days', 'at', 'refresh_at', 'attempts', 'ban_minutes', 'retention',
+    'target_ms', 'no_swap', 'prefer_owned', 'preferred_cities', 'preferred_hosts',
+    'watchdog', 'interval', 'threshold', 'grace', 'cooldown', 'limit', 'retries', 'targets',
+}
+
+
+def settings_change(row):
+    """Classify complete, validated snapshots. Notification changes need confirmation."""
+    active, draft = row['active'], row['draft']
+    if not active or active.keys() != draft.keys():
+        return None
+    fields = {k for k in active if active[k] != draft[k]}
+    if not fields or fields - SETTINGS - notifications.DEFAULTS.keys():
+        return None
+    if fields <= SETTINGS:
+        return 'settings_only'
+    return 'notifications_only' if fields <= notifications.DEFAULTS.keys() else 'settings_with_notifications'
 
 
 def validate(p):

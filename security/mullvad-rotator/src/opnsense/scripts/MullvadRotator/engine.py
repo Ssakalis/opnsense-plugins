@@ -62,10 +62,43 @@ class Engine:
 
     def change(self, **data):
         with self.store.lock('config', wait=True):
-            rev = data.pop('next_rev', secrets.token_hex(16))
-            row = self.row | data
-            self.native('put', **row, next_rev=rev)
-            self.row = row | {'rev': rev}
+            self._put(**data)
+
+    def _put(self, **data):
+        rev = data.pop('next_rev', secrets.token_hex(16))
+        row = self.row | data
+        self.native('put', **row, next_rev=rev)
+        self.row = row | {'rev': rev}
+
+    def scheduled_day(self):
+        """A past slot skipped on edit is not an actual run at a different time."""
+        day = self.state.get('day', '')
+        for slot in self.state.get('skip_slots', []):
+            if slot['at'] == self.p['at'] and slot['days'] == self.p['days']:
+                day = max(day, slot['day'])
+        return day
+
+    def apply_settings(self):
+        """Caller holds profile and config locks and has checked the entire diff."""
+        draft = self.row['draft']
+        if draft['schedule'] and any(draft[k] != self.p[k] for k in ('schedule', 'at', 'days')):
+            zone = self.native('inventory')['timezone']
+            now = self.now()
+            if health.due(draft, self.state.get('day'), now, zone):
+                # Persist before the model write so cron cannot catch up a past
+                # slot after a crash. Keep the current slot if the write fails.
+                self.state['skip_slots'] = [
+                    dict(at=self.p['at'], days=self.p['days'], day=self.scheduled_day()),
+                    dict(at=draft['at'], days=draft['days'], day=health.day(now, zone)),
+                ]
+                self.persist()
+        self._put(active=draft)
+        if any(self.p[k] != draft[k] for k in ('watchdog', 'targets', 'threshold')):
+            self.live.pop('watchdog', None)
+        self.p = draft
+        self.live.pop('plan', None)
+        self.live.pop('preview', None)
+        self.runtime()
 
     def event(self, trigger, decision, old=None, new=None, result=None, error='', rollback=''):
         result = result or {}
@@ -677,14 +710,12 @@ class Engine:
                     'quantum_required')
         if action == 'guard':
             return self.set_guard(args)
-        if action == 'activate' and not pending and profiles.notifications_only(self.row):
-            # The active policy is identical in all tunnel and routing fields.
-            # Preserve the pause flag, scheduler, baseline and selection history.
-            self.change(active=self.row['draft'])
-            self.live.pop('plan', None)
-            self.live.pop('preview', None)
-            self.runtime()
-            return {'decision': 'notifications_applied'}
+        if action == 'activate' and not pending:
+            change = profiles.settings_change(self.row)
+            if change:
+                with self.store.lock('config', wait=True):
+                    self.apply_settings()
+                return {'decision': 'notifications_applied' if change == 'notifications_only' else 'settings_applied'}
         if action in ('preview', 'activate', 'audit', 'record', 'measure'):
             self.p = self.row['draft']
         if action == 'preview':
@@ -758,7 +789,7 @@ class Engine:
         self.state['last_run'] = self.now()
         if action == 'scheduled':
             inv = self.native('inventory')
-            require(health.due(self.p, self.state.get('day'), self.now(), inv['timezone']), 'already_ran')
+            require(health.due(self.p, self.scheduled_day(), self.now(), inv['timezone']), 'already_ran')
             self.state['day'] = health.day(self.now(), inv['timezone'])
         self.persist()
         try:

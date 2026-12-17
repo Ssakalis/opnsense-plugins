@@ -91,6 +91,7 @@ async function page(lang = 'en-US', fresh = false, draft = false, variant = 'mul
         const endpoint = request.url.slice('/api/mullvadrotator/'.length);
         requests.push({endpoint,method:request.method || 'GET',body:request.data && JSON.parse(request.data)});
         if (endpoint === 'status/index') return {ok:true,inventory:inv,notify_available:['native'],profiles:fresh ? [] : [status],
+            settings_fields:['schedule','watchdog','target_ms','retention','preferred_hosts'],
             defaults:{...profile,multihop:false},catalog:{fetched:fresh ? 0 : 1000}, now:2000,...structuredClone(fixture)};
         if (endpoint.startsWith('status/catalog')) return {ok:true,fetched:fresh ? 0 : 1000,relays:fresh ? [] :
             Array.from({length:53},(_,n)=>relay(n,n%2?'FR':'DE')),summary:{
@@ -210,6 +211,102 @@ test('A pending notification change can be applied without offering a tunnel swi
     await tick();
     assert.deepEqual(requests.filter(r => r.method === 'POST').map(r => r.endpoint),['settings/activate']);
     w.close();
+});
+
+test('Disabling scheduled rotation on protected multihop saves once without a review or switch',async t => {
+    const row = quantumRow(true,true);
+    row.state.runtime = hybrid;
+    const {w,get,requests} = await page('de',false,false,'multi',{profiles:[row],quantum_available:true});
+    t.after(() => w.close());
+    const ajax = w.$.ajax;
+    w.$.ajax = async req => {
+        const reply = await ajax(req);
+        if (req.url.endsWith('/settings/save')) {
+            const {rev,...saved} = JSON.parse(req.data).profile;
+            Object.assign(row,{rev:'v2',active:saved,draft:saved});
+            reply.settings_applied = true;
+        }
+        return reply;
+    };
+    const prompts = [];
+    w.confirm = prompt => {prompts.push(prompt);return false;};
+    get('link_rotation').click();
+    const save = get('rotation').querySelector('.mv-save');
+    assert.ok(save.disabled);
+    get('schedule').click();
+    assert.equal(save.textContent,'Einstellungen speichern');
+    assert.match(save.parentElement.textContent,/Tunnel bleibt unverändert/);
+    get('schedule').click();
+    assert.ok(save.disabled);
+    get('schedule').click();
+    save.click();
+    save.click();
+    await tick();
+    assert.deepEqual(prompts,[]);
+    assert.deepEqual(requests.filter(r=>r.method==='POST'),[{endpoint:'settings/save',method:'POST',
+        body:{profile:{...profile,quantum:true,schedule:false,rev:'v1'},apply_settings:true}}]);
+    assert.match(get('msg').textContent,/ohne Serverwechsel gespeichert/);
+    assert.ok(!get('schedule').checked && get('review').hidden && !get('apply'));
+    assert.ok(get('rotation').querySelector('.mv-save').disabled);
+    assert.match(get('overview').textContent,/Sitzung zugeordnet/);
+    assert.match(get('overview').textContent,/Nächste RotationDeaktiviert/);
+});
+
+test('A saved schedule draft can be applied directly. Missing confirmation never falls back to activation',async t => {
+    const row = {id:profile.id,rev:'v1',draft:{...profile,schedule:false},active:profile,paused:true,
+        state:{pending:true,settings_only:true}};
+    const {w,get,button,requests} = await page('en',false,false,'multi',{profiles:[row]});
+    t.after(() => w.close());
+    assert.ok(get('review').hidden && !get('apply'));
+    assert.match(get('overview').textContent,/Next rotationPaused/);
+    const save = get('overview').querySelector('.mv-save');
+    assert.equal(save.textContent,'Save settings');
+    assert.ok(!save.disabled && !button('Apply and switch now'));
+    save.click();
+    await tick();
+    assert.deepEqual(requests.filter(r=>r.method==='POST').map(r=>r.endpoint),['settings/save']);
+    assert.equal(requests.find(r=>r.method==='POST').body.apply_settings,true);
+    assert.ok(get('msg').classList.contains('alert-danger'));
+    assert.doesNotMatch(get('msg').textContent,/saved without/i);
+});
+
+test('Existing filters, mixed edits and unfinished quantum activation stay on the draft path',async t => {
+    for (const reason of ['prior filter','new filter','recovery']) {
+        const row = {id:profile.id,rev:'v1',draft:{...profile},active:profile,
+            state:{pending:reason !== 'new filter',quantum_pending:reason === 'recovery'}};
+        if (reason === 'prior filter') row.draft.entry_countries = ['FR'];
+        const {w,get,button,requests} = await page('en',false,false,'multi',{profiles:[row]});
+        t.after(() => w.close());
+        get('watchdog').querySelector('label').click();
+        assert.ok(get('watchdog_field').checked);
+        if (reason === 'new filter') {
+            assert.ok(button('Save settings'));
+            get('different_countries').click();
+        }
+        assert.ok(!button('Save settings'),reason);
+        button('Save draft').click();
+        await tick();
+        const posts = requests.filter(r=>r.method==='POST');
+        assert.deepEqual(posts.map(r=>r.endpoint),['settings/save']);
+        assert.ok(!('apply_settings' in posts[0].body));
+    }
+});
+
+test('Settings mixed with notification changes still require explicit confirmation without a switch',async t => {
+    const row = {id:profile.id,rev:'v1',draft:{...profile,schedule:false,notify_channels:['native']},active:profile,
+        state:{pending:true,settings_with_notifications:true}};
+    const {w,get,button,requests} = await page('en',false,false,'multi',{profiles:[row]});
+    t.after(() => w.close());
+    assert.ok(get('review').hidden && !get('apply') && !button('Save settings'));
+    const apply = button('Apply settings and notifications without changing the tunnel');
+    w.confirm = () => false;
+    apply.click();
+    await tick();
+    assert.ok(requests.every(r=>r.method==='GET'));
+    w.confirm = () => true;
+    apply.click();
+    await tick();
+    assert.deepEqual(requests.filter(r=>r.method==='POST').map(r=>r.endpoint),['settings/activate']);
 });
 
 test('German UI, escaping, scoped peers, no substitution on instance switch',async () => {
@@ -412,7 +509,7 @@ test('Validation errors shown at field. No POST on cancelled rotation.',async ()
     assert.ok(!requests.some(r=>r.method === 'POST'));
     error({ok:false,error:'invalid',fields:{gateway4:'required'}});
     get('schedule').click();
-    button('Save draft').click();
+    button('Save settings').click();
     await tick();
     assert.equal(get('gateway4').getAttribute('aria-invalid'),'true');
     assert.equal(get('profiles').hidden,false);
@@ -1206,7 +1303,7 @@ test('Validation reveals collapsed advanced filters and focuses the invalid list
     assert.equal(hosts.closest('details').open,false);
     error({ok:false,error:'invalid',fields:{entry_hosts:'required'}});
     get('schedule').click();
-    button('Save draft').click();
+    button('Save settings').click();
     await tick();
     assert.equal(get('catalog').hidden,false);
     assert.equal(hosts.closest('details').open,true);

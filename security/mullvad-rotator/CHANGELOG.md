@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Save schedule, watchdog and other operating preferences without switching servers or resuming a paused profile. A new schedule skips times that have already passed.
+- Keep server filters, routing and tunnel changes behind a separate review and explicit switch.
+
 ## 0.6.1 · automatic tunnel MTU
 
 - Set the running tunnel's MTU to 1280 bytes for quantum-resistant multihop. Keep the saved WireGuard MTU unchanged.

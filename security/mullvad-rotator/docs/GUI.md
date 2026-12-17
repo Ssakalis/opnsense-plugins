@@ -112,11 +112,22 @@ zusammenhängende Bereiche mit Umschalt auswählen. Die Eingaben bleiben beim We
 | IPv6-Gateway | leer bei Sperre | Für Tunneln ein dediziertes WG-Gateway auswählen. |
 
 **Entwurf speichern** sichert alle Reiter gemeinsam. Ein neues Profil bleibt inaktiv.
-Bei aktiven Profilen bieten **Server und Länder** und **Rotation** stattdessen **Speichern und prüfen** an.
-Ohne Änderungen bleibt die Schaltfläche deaktiviert. Für bereits gespeicherte Filter oben **Entwurf prüfen** wählen.
-Bis zur erfolgreichen Übernahme gelten die bisherigen Einstellungen, auch beim Wechsel des Modus.
+Bei geänderten Serverfiltern eines aktiven Profils bieten **Server und Länder** und **Rotation** die Aktion **Speichern und prüfen** an.
+Für bereits gespeicherte Filter oben **Entwurf prüfen** wählen. Bis zur erfolgreichen Übernahme gelten die bisherigen Filter und der bisherige Modus.
 Nach parallelen Änderungen zuerst **Neu laden** und den aktuellen Stand prüfen.
 Gespeicherte Profile aus Version 0.1.0 ohne Schalterwert behalten Multihop.
+
+## Zeitplan ohne Serverwechsel ändern
+
+Im Entwicklungsstand nach 0.6.1 lässt sich der Zeitplan eines bereits aktivierten Profils direkt ändern.
+
+1. Unter **Rotation** den Haken bei **Rotationen planen** entfernen oder die Wochentage und Uhrzeit anpassen.
+2. **Einstellungen speichern** wählen. Die Änderung gilt sofort. Der Rotator lässt die Verbindung und eine bestehende Pause unverändert.
+3. Unter **Übersicht → Nächste Rotation** steht bei ausgeschaltetem Zeitplan **Deaktiviert** oder bei pausiertem Profil **Pausiert**. Ist die neu eingestellte Uhrzeit heute schon vorbei, wartet der Rotator bis zum nächsten geplanten Tag.
+
+Auf demselben Weg lassen sich die bevorzugte Latenz, der Katalogabruf oder die Watchdog-Einstellungen ändern. Katalogabruf und Watchdog arbeiten unabhängig vom Rotationsplan. Ein eingeschalteter Watchdog kann bei einem Ausfall weiterhin den Server wechseln.
+
+**Fehlt die Schaltfläche?** Alle Reiter und den gespeicherten Entwurf prüfen. Änderungen an Länderfiltern, Routing, Multihop oder Quantenresistenz erfordern weiterhin eine gesonderte Prüfung und Bestätigung. Solange die aktuelle Verbindung bestehen bleiben soll, **Übernehmen und wechseln** nicht bestätigen.
 
 ## Von der Serverliste zum ersten Wechsel
 

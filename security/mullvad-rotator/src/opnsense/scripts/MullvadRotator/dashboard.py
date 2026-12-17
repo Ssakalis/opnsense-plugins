@@ -70,7 +70,7 @@ def _describe(service, row, now, relays, locations, fresh):
         multihop=p['multihop'], active=active, paused=row['paused'], pending=pending,
         status='manual' if critical or inv['issues'] else 'unverifiable',
         watchdog=watch, timezone=inv['timezone'], last_success=state.get('last_success'),
-        next_run=health.next_run(p, state.get('day'), now, inv['timezone']) if running and not critical else None,
+        next_run=health.next_run(p, eng.scheduled_day(), now, inv['timezone']) if running and not critical else None,
         samples=_samples(checks, now), check_time=check.get('time'), can_rotate=False,
         can_check=not (critical or inv['issues']), stale=True
     )

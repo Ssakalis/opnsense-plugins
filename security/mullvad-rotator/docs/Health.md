@@ -77,6 +77,8 @@ Beim [Mullvad Connection Check](https://mullvad.net/en/check) prüft der Worker 
 
 Die lokale OPNsense-Zeitzone bestimmt Kalendertag und Wochentage. Eine durch Sommerzeit übersprungene Uhrzeit wird zur nächsten existierenden Minute desselben Tages fällig. In einer doppelten Stunde gilt die erste Gelegenheit. Ein gespeicherter bereits ausgeführter oder zukünftiger Kalendertag verhindert eine Wiederholung nach Neustart oder Uhrkorrektur. Ältere Tage werden ausgelassen. Bei spätem Start kann der heutige Termin noch fällig sein.
 
+Beim [Ändern des Zeitplans](GUI.md#zeitplan-ohne-serverwechsel-ändern) über **Einstellungen speichern** überspringt der Rotator einen bereits verstrichenen Termin. Wer beispielsweise am Montag um 10:00 Uhr die tägliche Rotation für 04:00 Uhr einschaltet, sieht als nächsten Termin Dienstag um 04:00 Uhr. Der Katalogabruf läuft unabhängig vom Rotationsplan.
+
 Der Watchdog ist separat aktivierbar. Standardwerte sind 5 Minuten, 3 aufeinanderfolgende eindeutig negative Zyklen, eine Wiederholung, 120 Sekunden Schonfrist, 15 Minuten Mindestabstand und 3 Reparaturvorgänge pro rollender Stunde. Bei wiederholten erfolglosen Reparaturen verdoppelt sich die Wartezeit bis höchstens 24 Stunden. Ein positiver gesunder Zyklus setzt die Serie zurück. Ein unklarer Zwischenbefund unterbricht die Fehlerfolge. Die nächste Prüfung und die Reparatursperre sind getrennte Zeitpunkte. Ein unveränderter WireGuard-Hash kann den gezielten Configure-Aufruf wirkungslos machen. Ausschlaggebend bleibt der danach erneut gemessene Datenweg.
 
 ## Reproduzieren

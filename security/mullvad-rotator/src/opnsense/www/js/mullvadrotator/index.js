@@ -53,12 +53,27 @@ window.mvStart = async function () {
     const discard = () => !dirty || window.confirm(t('Discard unsaved edits?', 'Ungespeicherte Eingaben verwerfen?'));
     const saveHint = t('Save your draft first.', 'Zuerst den Entwurf speichern.');
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const notificationDraft = () => state().notifications_only || state().settings_with_notifications;
+    const needsReview = () => status?.active && state().pending && !state().settings_only && !notificationDraft();
+    const changedFields = p => Object.keys(p).filter(k => JSON.stringify(p[k]) !== JSON.stringify(status.active[k]));
+    function canSaveSettings() {
+        if (!status?.active || state().quantum_pending) return false;
+        if (!dirty) return state().settings_only === true;
+        // A saved draft can already include unapplied tunnel changes from another tab.
+        const fields = changedFields(draft);
+        return fields.length > 0 && Array.isArray(data.settings_fields) && fields.every(k => data.settings_fields.includes(k));
+    }
+    function updateSave(b, direct) {
+        b.textContent = direct ? t('Save settings','Einstellungen speichern') : b.dataset.draftLabel;
+        b.disabled = !!status && !dirty && !direct;
+    }
     const sync = () => {
         get('dirty').textContent = dirty ? t('Unsaved edits', 'Ungespeicherte Änderungen') :
             status?.active && state().pending ? t('Draft saved · not active yet', 'Entwurf gespeichert · noch nicht aktiv') : '';
-        get('review').hidden = dirty || !status?.active || !state().pending || state().notifications_only ||
+        get('review').hidden = dirty || !needsReview() ||
             (current === 'rotation' && get('apply')?.disabled === false);
-        document.querySelectorAll('#mv .mv-save').forEach(b => b.disabled = !!status && !dirty);
+        const direct = canSaveSettings();
+        document.querySelectorAll('#mv .mv-save').forEach(b => updateSave(b,direct));
         if (get('decision')) get('decision').hidden = dirty;
     };
     function change(key, value) {
@@ -67,12 +82,13 @@ window.mvStart = async function () {
         dirty = !status || JSON.stringify(draft) !== JSON.stringify(status.draft);
         sync();
     }
+    const fieldId = key => Object.hasOwn(sections,key) ? key + '_field' : key;
     function validation(fields) {
         get('profiles').parentNode.querySelectorAll('.mv-error').forEach(e => e.remove());
         get('profiles').parentNode.querySelectorAll('[aria-invalid]').forEach(e => e.removeAttribute('aria-invalid'));
         let first = null;
         for (const [k,v] of Object.entries(fields || {})) {
-            const field = get(k);
+            const field = get(fieldId(k));
             if (!field || !field.matches('select,input')) continue;
             const error = el('div', explain(v), 'mv-error text-danger');
             error.setAttribute('role','alert');
@@ -181,7 +197,7 @@ window.mvStart = async function () {
         }
     }
     async function reviewDraft() {
-        if (dirty || busy || !status?.active || !state().pending || state().notifications_only) return;
+        if (dirty || busy || !needsReview()) return;
         const {id, rev} = status;
         // A failed retry must not leave the previous preview ready for activation.
         delete status.state.preview;
@@ -195,14 +211,20 @@ window.mvStart = async function () {
         notify('');
     }
     async function save(review) {
-        if (status && !dirty) return;
+        const direct = canSaveSettings();
+        if (status && !dirty && !direct) return;
         await exclusive(async () => {
             const payload = {...draft};
             if (status) Object.assign(payload, {id:status.id, rev:status.rev});
-            const result = await api('settings/save', {profile:payload});
+            const request = {profile:payload};
+            if (direct) request.apply_settings = true;
+            const result = await api('settings/save', request);
             await reload(result.id);
+            if (direct && result.settings_applied !== true) throw new Error(explain('settings_changed'));
         });
-        if (review && status?.active && state().pending && !state().notifications_only) {
+        if (direct) {
+            notify(explain('settings_applied'));
+        } else if (review && needsReview()) {
             await reviewDraft();
         } else {
             notify(t('Draft saved.', 'Entwurf gespeichert.'));
@@ -213,7 +235,8 @@ window.mvStart = async function () {
         const submit = button(check ? t('Save and review','Speichern und prüfen') : t('Save draft','Entwurf speichern'),
             () => save(check), 'primary');
         submit.classList.add('mv-save');
-        submit.disabled = !!status && !dirty;
+        submit.dataset.draftLabel = submit.textContent;
+        updateSave(submit,canSaveSettings());
         return tools(submit, el('span', t('Saves all tabs. The tunnel stays unchanged.',
             'Speichert alle Reiter. Der Tunnel bleibt unverändert.')));
     }
@@ -221,7 +244,7 @@ window.mvStart = async function () {
         const div = el('div', null, 'mv-control');
         const title = el('label',label);
         const input = el(Array.isArray(type) ? 'select' : 'input', null, 'form-control');
-        input.id = title.htmlFor = 'mv_' + key;
+        input.id = title.htmlFor = 'mv_' + fieldId(key);
         if (Array.isArray(type)) {
             options(input, type, draft[key], multi);
             if (!multi && input.value) input.options[0].disabled = true;
@@ -568,7 +591,8 @@ window.mvStart = async function () {
         }
         const ipv4Only = p.ipv6 === 'ipv4_only';
         if (ipv4Only) panel.append(note(explain('ipv4_only'), 'warning'));
-        if (s.notifications_only) panel.append(notificationButton());
+        if (s.settings_only) panel.append(footer());
+        else if (notificationDraft()) panel.append(notificationButton());
         else if (!status.active || s.released || (!s.pending && !audit.verified)) {
             const steps = el('ol');
             const step = (needed, key, title) => {
@@ -581,7 +605,7 @@ window.mvStart = async function () {
             step(!audit.verified, 'routing', status.draft.ipv6 === 'ipv4_only'
                 ? t('Set up protection, audit the rules and document IPv4', 'Schutz einrichten, Regeln prüfen und IPv4 dokumentieren')
                 : t('Set up protection, audit the rules and document both families', 'Schutz einrichten, Regeln prüfen und beide Familien dokumentieren'));
-            step(!s.preview?.ranked?.length,'rotation', t('Preview a rotation', 'Rotation in der Vorschau prüfen'));
+            step((!status.active || s.released) && !s.preview?.ranked?.length,'rotation', t('Preview a rotation', 'Rotation in der Vorschau prüfen'));
             step(!status.active || s.pending || s.released,'rotation',t('Apply the draft with a verified switch','Entwurf mit geprüftem Wechsel übernehmen'));
             panel.append(steps);
         }
@@ -630,7 +654,7 @@ window.mvStart = async function () {
             [t('Latency / loss','Latenz / Verlust'), number(check.ms) + ' / ' + number(check.loss,' %') +
                 (check.ms > p.target_ms ? t(' · above target',' · über Zielwert') : '')],
             [t('Last run','Letzter Lauf'),localDate(s.last_run)],
-            [t('Next rotation','Nächste Rotation'),status.paused ? explain('paused') : localDate(s.next_run)],
+            [t('Next rotation','Nächste Rotation'),status.paused ? explain('paused') : p.schedule ? localDate(s.next_run) : explain('disabled')],
             [t('Last successful rotation','Letzte erfolgreiche Rotation'),localDate(s.last_success)],
             ['Watchdog',explain(status.paused ? 'paused' : wd.status)],
             [t('Next check','Nächste Prüfung'),localDate(wd.next_check)],
@@ -649,7 +673,9 @@ window.mvStart = async function () {
         const days = (de ? ['Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag','Sonntag'] :
             ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday']).map((day,i) => [i+1, day]);
         settings.append(
-            field('schedule', t('Schedule rotations','Rotationen planen'), 'checkbox'),
+            field('schedule', t('Schedule rotations','Rotationen planen'), 'checkbox',false,
+                t('Only future times are scheduled. The watchdog operates independently.',
+                    'Es gelten nur künftige Termine. Der Watchdog arbeitet unabhängig.')),
             field('days',t('Weekdays','Wochentage'),days,true),
             field('at', 'Rotation · ' + zone, 'time'),
             field('refresh_at', t('Daily catalogue update','Tägliche Katalogaktualisierung') + ' · ' + zone,'time'),
@@ -663,7 +689,7 @@ window.mvStart = async function () {
             field('no_swap', t('Do not swap roles','Rollentausch verhindern'), 'checkbox')
         );
         const schedule = el('div');
-        schedule.append(el('h3',t('Draft schedule and preferences','Zeitplan und Präferenzen im Entwurf') + ' · ' + mode(draft)), settings,
+        schedule.append(el('h3',t('Schedule and preferences','Zeitplan und Präferenzen') + ' · ' + mode(draft)), settings,
             el('p',two ? t('Both relays change on scheduled runs. Prefer different providers and avoid relays used during the last seven days. The exit may be inferred from its multihop port.',
                 'Bei geplanten Läufen wechseln beide Relays. Verschiedene Betreiber bevorzugen und Relays der letzten sieben Tage möglichst meiden. Der Multihop-Port kann den Exit verraten.') :
                 t('A scheduled rotation changes the single server on UDP 51820. Prefer servers unused during the last seven days.',
@@ -691,7 +717,7 @@ window.mvStart = async function () {
         }
         if (s.pending && status.active) {
             const changes = el('details');
-            const fields = Object.keys(status.draft).filter(k => JSON.stringify(status.draft[k]) !== JSON.stringify(status.active[k]));
+            const fields = changedFields(status.draft);
             const value = v => Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? explain(v) : v;
             changes.append(el('summary',t('Compare draft with active settings','Entwurf mit aktiven Einstellungen vergleichen')),
                 table([t('Field','Feld'),t('Active','Aktiv'),t('Saved draft','Gespeicherter Entwurf')],
@@ -727,8 +753,8 @@ window.mvStart = async function () {
             (s.audit?.errors && 'routing_conflict') || (s.audit?.probe_safe === false && 'probe_path') ||
             (s.audit && !s.audit.verified && 'manual_review_required') || reasons[0];
         activate.disabled = !!issue || !preview.ranked?.length || !s.audit?.verified || !!outdated;
-        if (s.notifications_only) panel.append(notificationButton());
-        else if (!status.active || s.pending || reapply) {
+        if (notificationDraft()) panel.append(notificationButton());
+        else if (!status.active || needsReview() || reapply) {
             const message = issue ? explain(issue) : !activate.disabled ?
                 t('Checks passed. Confirm to switch servers.', 'Prüfungen bestanden. Zum Serverwechsel bestätigen.') :
                 reapply ? t('Check routing and run a preview before reapplying.', 'Vor erneutem Anwenden Routing prüfen und Vorschau starten.') :
@@ -750,7 +776,7 @@ window.mvStart = async function () {
         }
         if (!status.active || status.paused || s.released || s.quantum_pending) return;
         const actions = tools();
-        if (!s.pending || s.notifications_only) actions.append(button(t('Rotate now','Jetzt rotieren'),() => run('rotate',{},warnIP)));
+        if (!s.pending || notificationDraft()) actions.append(button(t('Rotate now','Jetzt rotieren'),() => run('rotate',{},warnIP)));
         actions.append(button(multi(status.active) ? t('Restore last working pair','Letztes funktionierendes Paar wiederherstellen') :
             t('Restore last working server','Letzten funktionierenden Server wiederherstellen'),() => run('restore',{},warnIP)));
         panel.append(el('h3',t('Active rules','Aktive Regeln') + ' · ' + mode(status.active)), actions);
@@ -781,7 +807,7 @@ window.mvStart = async function () {
             field('grace', t('Grace period · 30–3600 s','Schonfrist · 30–3600 s'),'number'),
             field('cooldown',t('Minimum cooldown · 1–120 min','Mindestabstand · 1–120 min'),'number'),
             field('limit', t('Repairs per hour · 1–6','Reparaturen pro Stunde · 1–6'),'number'));
-        panel.replaceChildren(el('h3', t('Watchdog draft', 'Watchdog-Entwurf')), settings, footer(),
+        panel.replaceChildren(el('h3', 'Watchdog'), settings, footer(),
             note(t('ICMP and TCP 443 probes use the tunnel. WAN checks can ping the endpoint. External exit verification uses HTTPS to am.i.mullvad.net and the system DNS resolver. If the probe path is missing, see Routing for the source policy and WAN block.',
                 'ICMP- und TCP-443-Proben nutzen den Tunnel. WAN-Gegenproben können den Endpoint anpingen. Externe Exit-Prüfung per HTTPS an am.i.mullvad.net mit System-DNS. Bei fehlendem Prüfpfad unter Routing die Quellregel und WAN-Sperre prüfen.')),
             table(probeColumns([t('Probe target', 'Prüfziel'),'IPv4','IPv6']),[
@@ -798,6 +824,12 @@ window.mvStart = async function () {
                     number(c.ms),number(c.loss, ' %'),explain(c.exit_status)]), true));
     }
     function notificationButton() {
+        if (state().settings_with_notifications) {
+            return button(t('Apply settings and notifications without changing the tunnel',
+                'Einstellungen und Benachrichtigungen ohne Tunnelwechsel übernehmen'),
+                () => run('activate',{},t('Apply the saved settings and notifications?',
+                    'Gespeicherte Einstellungen und Benachrichtigungen übernehmen?')), 'primary');
+        }
         return button(t('Apply notifications without changing the tunnel','Benachrichtigungen ohne Tunnelwechsel übernehmen'),
             () => run('activate',{},t('Apply the saved notification settings?','Gespeicherte Meldungseinstellungen übernehmen?')), 'primary');
     }
@@ -843,7 +875,7 @@ window.mvStart = async function () {
             note(t('External channels send operational data to administrator-configured HTTPS services. Keep destinations and tokens only in the root-owned file /conf/mullvadrotator/notifications.json (0600).',
                 'Externe Kanäle senden Betriebsdaten an eingerichtete HTTPS-Dienste. Ziele und Tokens nur in /conf/mullvadrotator/notifications.json hinterlegen (Eigentümer root, Modus 0600).')));
         if (!status?.active) return;
-        if (state().notifications_only) panel.append(notificationButton());
+        if (notificationDraft()) panel.append(notificationButton());
         panel.append(el('h4',t('Active channels','Aktive Kanäle') + ' · ' + labels(activeChannels)));
         if (activeChannels.length) {
             panel.append(tools(button(t('Send test notification','Testbenachrichtigung senden'), () =>

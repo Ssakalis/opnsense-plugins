@@ -144,6 +144,138 @@ class Transaction(unittest.TestCase):
         row = self.eng().row
         return self.service.save(dict(row['draft'], rev=row['rev'], **args))
 
+    def save_settings(self, **changes):
+        row = self.eng().row
+        profile = dict(row['draft'], rev=row['rev'], **changes)
+        return self.service.request('save', dict(profile=profile, apply_settings=True))
+
+    def test_disable_schedule_cancels_queued_run_and_preserves_audit_and_history(self):
+        self.activate()
+        self.lab.now += 86400
+        self.service.tick()
+        job = self.jobs[-1]
+        self.assertEqual(self.service.job(job)['action'], 'scheduled')
+        self.act('preview')
+        before, actions = self.eng(), self.lab.actions.copy()
+        self.assertEqual(self.save_settings(schedule=False), dict(ok=True, id=self.key, settings_applied=True))
+        after = self.eng()
+        self.assertEqual(after.p, dict(before.p, schedule=False))
+        self.assertEqual(after.row['draft'], after.p)
+        self.assertNotEqual(before.row['rev'], after.row['rev'])
+        self.assertEqual(after.state, before.state)
+        self.assertEqual(after.live['audit'], before.live['audit'])
+        self.assertNotIn('preview', after.live)
+        self.assertNotIn('plan', after.live)
+        self.service.worker(job)
+        self.assertEqual(self.service.job(job)['error'], 'revision_changed')
+        self.restart()
+        self.service.tick()
+        self.assertEqual(len(self.jobs), 2)
+        status = self.service.index()['profiles'][0]['state']
+        self.assertFalse(status['pending'])
+        self.assertIsNone(status['next_run'])
+        self.assertEqual(self.lab.actions, actions)
+
+    def test_schedule_starts_at_next_future_slot_and_keeps_real_run_day(self):
+        self.activate()
+        self.save_settings(schedule=False)
+        self.lab.now += 86400  # 20:00 local, no run today
+        self.save_settings(schedule=True, at='15:00')
+        self.restart()
+        self.service.tick()
+        self.assertEqual([self.service.job(j)['action'] for j in self.jobs], ['refresh'])
+        self.assertGreater(self.service.index()['profiles'][0]['state']['next_run'], self.lab.now)
+        self.save_settings(at='21:00')
+        self.assertEqual(self.service.index()['profiles'][0]['state']['next_run'], self.lab.now + 3600)
+        self.lab.now += 3600
+        self.service.tick()
+        job = self.jobs[-1]
+        self.assertEqual(self.service.job(job)['action'], 'scheduled')
+        self.service.worker(job)
+        self.assertEqual(self.service.job(job)['status'], 'done')
+        self.save_settings(at='22:00')
+        self.lab.now += 3600
+        self.service.tick()
+        self.assertEqual(len(self.jobs), 2)
+
+    def test_one_click_save_requires_only_safe_changes_on_current_active_revision(self):
+        with self.assertRaisesRegex(ValueError, 'settings_changed'):
+            self.save_settings(schedule=False)
+        self.activate()
+        old = self.eng().row
+        for edit in ({}, dict(quantum=True), dict(multihop=False), dict(entry_countries=['AT']),
+                     dict(source_alias='OTHER'), dict(wan='wan2'), dict(notify_channels=['native']),
+                     dict(schedule=False, different_providers=True), dict(schedule=False, ram_only=True)):
+            with self.subTest(edit=edit), self.assertRaisesRegex(ValueError, 'settings_changed'):
+                self.save_settings(**edit)
+        self.assertIn('at', self.save_settings(at='25:00')['fields'])
+        with self.assertRaisesRegex(ValueError, 'invalid_request'):
+            self.service.request('save', dict(profile=old['draft'], apply_settings=1))
+        self.assertEqual(old, self.eng().row)
+        self.edit(exit_countries=['CH'])
+        with self.assertRaisesRegex(ValueError, 'settings_changed'):
+            self.save_settings(schedule=False)
+        with self.assertRaisesRegex(ValueError, 'revision_changed'):
+            self.service.request('save', dict(profile=dict(old['draft'], rev=old['rev'], schedule=False),
+                                               apply_settings=True))
+        self.assertEqual(self.eng().p, old['active'])
+        self.assertEqual(self.eng().row['draft']['exit_countries'], ['CH'])
+
+    def test_failed_or_interrupted_schedule_edit_never_rearms_a_skipped_slot(self):
+        self.activate()
+        self.lab.now += 86400
+        self.save_settings(at='13:00')
+        row = self.eng().row
+
+        def reject(op, **args):
+            if op == 'put':
+                raise ValueError('revision_changed')
+            return self.lab.native(op, **args)
+
+        with patch.object(self.service, 'native', reject), self.assertRaisesRegex(ValueError, 'revision_changed'):
+            self.save_settings(at='14:00')
+        self.restart()
+        self.assertEqual(self.eng().row, row)
+        self.assertGreater(self.service.index()['profiles'][0]['state']['next_run'], self.lab.now)
+        self.lab.crash = 'put'  # the new model is durable, the worker did not return
+        with self.assertRaises(Crash):
+            self.save_settings(at='15:00')
+        self.restart()
+        self.assertEqual(self.eng().p['at'], '15:00')
+        self.service.tick()
+        self.assertEqual([self.service.job(j)['action'] for j in self.jobs], ['refresh'])
+
+    def test_partial_settings_save_cannot_reenable_rotation_through_defaults(self):
+        self.edit(schedule=False, watchdog=True, retention=60, target_ms=90)
+        self.activate()
+        row = self.eng().row
+        payload = dict(row['draft'], rev=row['rev'], target_ms=75)
+        for field in ('schedule', 'watchdog', 'retention', 'quantum'):
+            partial = {k: v for k, v in payload.items() if k != field}
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'settings_changed'):
+                self.service.request('save', dict(profile=partial, apply_settings=True))
+        self.assertEqual(self.eng().row, row)
+
+    def test_saved_settings_draft_and_notification_mix_preserve_pause_without_switch(self):
+        self.activate()
+        self.act('pause')
+        before = self.lab.actions.copy()
+        for changes, flag in [(dict(schedule=False, watchdog=True, interval=9, attempts=1, retention=12,
+                                    target_ms=90, prefer_owned=True, name='New'), 'settings_only'),
+                              (dict(at='06:00', notify_channels=['native']), 'settings_with_notifications')]:
+            active = self.eng().p
+            self.edit(**changes)
+            self.assertEqual(self.eng().p, active)
+            status = self.service.index()['profiles'][0]['state']
+            self.assertTrue(status['pending'] and status[flag])
+            self.assertFalse(status['notifications_only'])
+            eng = self.eng()
+            self.assertEqual(self.service.run_profile(eng, 'activate', dict(rev=eng.row['rev'])),
+                             dict(decision='settings_applied'))
+            self.assertTrue(self.eng().row['paused'])
+            self.assertEqual(self.eng().p, active | changes)
+            self.assertEqual(before, self.lab.actions)
+
     def test_default_single_and_lazy_upgrade_of_both_legacy_snapshots(self):
         created, errors = profiles.draft(PROFILE, {})
         self.assertFalse(errors)
@@ -313,7 +445,7 @@ class Transaction(unittest.TestCase):
         self.assertEqual(self.eng().row['active']['notify_channels'], ['native'])
         self.assertEqual(notifications.status(self.eng()), {})
         self.edit(multihop=False, notify_channels=[])
-        self.assertFalse(profiles.notifications_only(self.eng().row))
+        self.assertIsNone(profiles.settings_change(self.eng().row))
         with self.assertRaisesRegex(ValueError, 'preview_required'):
             self.act('activate')
         self.assertEqual(before, self.lab.actions)

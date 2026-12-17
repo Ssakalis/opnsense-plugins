@@ -15,6 +15,8 @@ Der Multihop-Port kann den Exit erkennen lassen. Ein Profil wechselt bei einem F
 
 **Das Speichern eines Entwurfs ändert keine Client-Routen.** Freigaben, NAT, Aliase, DNS, Gateways und Systemrouten bleiben in OPNsense. Die [Ersteinrichtung](docs/GUI.md) kann einen erkannten Tunnel samt Modus und Ländern übernehmen. Neue Entwürfe in der Weboberfläche starten ohne Zeitplan. Bestehende Profile behalten ihre Einstellungen.
 
+Im Entwicklungsstand nach 0.6.1 lässt sich die [Rotation ohne Serverwechsel ausschalten](docs/GUI.md#zeitplan-ohne-serverwechsel-ändern). Unter **Rotation** den Haken bei **Rotationen planen** entfernen und **Einstellungen speichern** wählen. Katalogabruf und Watchdog behalten ihre eigenen Einstellungen.
+
 Für den [Wechsel von Europa auf weltweite Server](docs/GUI.md#von-europa-auf-weltweite-server-umstellen) unter **Server und Länder** die Auswahl ändern und **Speichern und prüfen** wählen. Bei bereits gespeichertem Entwurf oben **Entwurf prüfen** wählen.
 
 **Fehlt ein IPv4-Gateway?** Der Assistent schlägt beim Anlegen eine Adresse vor. Nach der Interface-Zuweisung kann der Rotator das [System-Gateway anlegen](docs/Gateway.md). Vorhandene Gateways bleiben bestehen.

@@ -20,7 +20,7 @@ POST nutzt `Content-Type: application/json` und echte JSON-Zahlen und boolesche 
 
 | Verb und Pfad | Recht | Eingabe | Ausgabe bzw. Job |
 |---|---|---|---|
-| GET status/index | R | – | now, inventory, defaults, catalog, quantum_available, quantum_installable, profiles mit id, rev, draft, active, paused, state |
+| GET status/index | R | – | now, inventory, defaults, catalog, quantum_available, quantum_installable, profiles mit id, rev, draft, active, paused, state. Im Entwicklungsstand zusätzlich settings_fields. |
 | GET status/dashboard | R | – | now, catalog_ok, can_operate, profiles mit aktivem Modus, Standort, Messreihe und Prüfstand |
 | GET status/catalog | R | – | Katalog und Ländergruppen nach Vorgaben |
 | GET status/catalog/{id} | R | Profil-UUID | relays, summary (countries, pairs, reason, eu, europe, orphans), Rollenfehler im jeweiligen Relay nach Entwurf |
@@ -29,11 +29,11 @@ POST nutzt `Content-Type: application/json` und echte JSON-Zahlen und boolesche 
 | POST status/audit | R | P | Job mit PF-Befunden zum Entwurf, fingerprint, counters, sources, probe_safe, verified und ggf. guard_plan |
 | POST settings/guard | K, Firewall Rules und Source NAT | P, enabled, plan | Job für WAN-Sperre, ggf. LAN-Regeln und Routerprobe mit Neuladen des Filters. |
 | POST status/preview | R | P | Job mit ranked, issues, reason, current_allowed, time, rev, version. Kein Peer-Wechsel und keine aktiven Messungen. |
-| POST settings/save | K | profile | Synchron. id oder feldbezogene Fehler. Ändert nur den Entwurf. |
+| POST settings/save | K | profile, optional apply_settings | Synchron. Standardmäßig nur Entwurf, Antwort mit id oder feldbezogenen Fehlern. [Einstellungen direkt übernehmen](#einstellungen-ohne-serverwechsel-übernehmen) |
 | POST settings/installhelper | K und System: Firmware | `{"confirm":true}` | Job für die Installation von `mullvad-rotator-pq`. Unabhängig vom Profil. |
 | POST settings/notifytest | K | P | Job für einen expliziten Test an die aktiven Kanäle, auch bei Pause. Pro Profil höchstens einmal pro Minute. |
 | POST settings/record | K | P und record | Job mit neu geprüftem Audit einschließlich manueller Verifikation |
-| POST settings/activate | K | P | Job zur Übernahme mit Auswahl und Pfadprüfung. Bei einem bereits aktivierten Profil und ausschließlich geänderten Benachrichtigungen übernimmt er nur diese Einstellungen. |
+| POST settings/activate | K | P | Job zur Übernahme mit Auswahl und Pfadprüfung. Ausnahmen für Benachrichtigungen und einfache Einstellungen siehe unten. |
 | POST settings/pause | K | P | Job pausiert die Automatik. Die vorhandene Verbindung bleibt erhalten. |
 | POST settings/resume | K | P | Job prüft Schutz, Bindung und bestehende aktive Regeln vor Freigabe |
 | POST settings/release | K | P | Job prüft die aktuelle Verbindung und gibt sie an die native Verwaltung zurück |
@@ -87,8 +87,6 @@ Für einen erneuten Ladeversuch den gespeicherten Bereich verwenden. Ausschalten
 Nach einer Änderung die neue Profilrevision abrufen.
 Die [Grenzen der Sperre](Routing.md) vor dem Einsatz prüfen.
 
-`status/index` kennzeichnet reine Benachrichtigungsänderungen mit `state.notifications_only=true`. Der Server prüft die Revision und vergleicht beide vollständigen Richtlinien erneut. Nur wenn ausschließlich die drei Meldungsfelder abweichen, bleiben Peer, Aktivitätszustand und Zeitplan bei der Übernahme unverändert. Ein neues Profil durchläuft immer die vollständige Aktivierung.
-
 Die Profile enthalten `id`, `rev`, `status`, `watchdog`, `samples` sowie bei verfügbarem Befund `evidence`. Jede Probe liefert `time`, `ms`, `loss`, `jitter` und `passed` (1, 0 oder null). Bedienelemente werten `can_operate`, `can_rotate` und `can_check` aus. Die Rechte der normalen POST-Endpunkte gelten unabhängig davon. Der [lokale Import](Mullvad.md) benötigt keinen Upload. Bei eindeutig zuordenbaren Clients gibt `status/index` in `inventory.clients[].mullvad` Entry, Exit, die Transportfamilie `outer` (4 oder 6) und den SHA-256-Abgleichswert der öffentlichen Relay-Daten aus.
 
 Beim Anlegen `status/index.defaults` kopieren. Bei einer Bearbeitung das **vollständige** Objekt `draft` zurücksenden und `id` sowie `rev` im Objekt `profile` setzen. Fehlende Felder werden durch Vorgaben ersetzt. Fehlt bei der Bearbeitung nur der Modus, bleibt der Wert aus dem gespeicherten Entwurf erhalten. Ein Minimalbeispiel mit fiktiven Referenzen für ein neues Profil folgt.
@@ -114,6 +112,18 @@ Beim Anlegen `status/index.defaults` kopieren. Bei einer Bearbeitung das **volls
 - `record` enthält `fingerprint` aus dem Audit, `scenario` (normal/silent/down/restored/review), `family` (4/6), `device` (A/B/C oder bei review admin), `result` (untested/passed/failed/leak), `local` und `dns` (bool), `counters` (Zählerstand vor dem Test). Ausschließlich tatsächliche eigene Befunde protokollieren. Die GUI hält ein zehnminütiges Beobachtungsfenster. Der Server prüft den aktuellen Fingerabdruck erneut.
 - `verified` beim Audit bezeichnet die **manuelle Konfigurationsprüfung**. Bei `ipv4_only=true` akzeptiert das Audit nur Nachweise mit `family=4`. Dann genügt für die manuelle Prüfung ein bestandener IPv4-Nachweis mit `scenario=review` und `device=admin`. Praktische Nachweise stehen einzeln in `records`. `verified` beim Tunnelcheck bezeichnet den geprüften Routerpfad.
 
+## Einstellungen ohne Serverwechsel übernehmen
+
+Im Entwicklungsstand nach 0.6.1 liefert `GET status/index` die Liste `settings_fields`. Sie enthält unter anderem Zeitplan, Watchdog und bevorzugte Latenz. Fehlt die Liste, unterstützt diese Version die direkte Übernahme nicht.
+
+1. Bei einem bereits aktivierten Profil den vollständigen Entwurf mit `active` vergleichen. Zum Abschalten der geplanten Rotation nur `schedule` auf `false` setzen.
+2. An `POST settings/save` das vollständige `profile` einschließlich `id` und `rev` senden. Auf derselben Ebene wie `profile` zusätzlich `"apply_settings":true` setzen.
+3. Die Antwort muss `ok=true` und `settings_applied=true` enthalten. Die Änderung gilt sofort für Entwurf und aktive Einstellungen. Peer und Pausenstatus bleiben erhalten. Die neue Revision mit `GET status/index` abrufen. Keinen weiteren Aktivierungsauftrag senden.
+
+Der Server prüft Revision, Vollständigkeit und Unterschiede erneut. Bei einem neuen Profil, fehlenden Einstellungen, fehlender Änderung oder Abweichungen außerhalb von `settings_fields` lehnt er die direkte Übernahme mit `settings_changed` ab. Bei `state.quantum_pending=true` meldet er `quantum_required`. Den aktuellen Stand prüfen, bevor eine andere Aktion ausgelöst wird.
+
+Ohne `apply_settings` ändert `settings/save` nur den Entwurf. Bei `state.settings_only`, `state.notifications_only` oder `state.settings_with_notifications` übernimmt `settings/activate` die gespeicherten Änderungen ohne Serverwechsel. Meldungseinstellungen erfordern immer diese ausdrückliche Bestätigung. Neue Profile und Änderungen an Länderfiltern, Routing oder Tunnelmodus erfordern die vollständige Aktivierung mit Vorschau.
+
 ## Quantenresistenz
 
 Bei `quantum=true` und `multihop=true` setzt der Rotator ab 0.6.1 die MTU des laufenden Tunnels beim Anwenden auf 1280 Byte. Beim Verlassen dieser Kombination stellt er die ursprüngliche MTU wieder her. Dafür gibt es kein zusätzliches Profilfeld. Speichern und Vorschau ändern die MTU nicht.
@@ -135,7 +145,7 @@ Nach [Einrichtung](GUI.md#quantenresistenz-im-labor) die Änderung mit `settings
 | `quantum_conflict` | Bei der Installation vorhandene Datei prüfen. Beim Tunnel Zuordnung, Allowed IPs und fremden PSK prüfen. |
 | `quantum_mtu` | Sichere Anpassung der Tunnel-MTU nicht möglich. Aktuellen Wert und offene Änderungen in WireGuard prüfen. |
 | `quantum_failed`, `quantum_runtime` | Schlüsselaustausch oder Sitzungszuordnung unbestätigt. Tunnel und Verlauf prüfen. |
-| `quantum_required` | Erst die Quantenresistenz ausschalten und den Entwurf übernehmen. |
+| `quantum_required` | Bei `state.quantum_pending` den fehlgeschlagenen Wechsel klären und erneut aktivieren. Vor Rückgabe des Tunnels oder Abschalten des Kill Switch die Quantenresistenz ausschalten und den Entwurf übernehmen. |
 
 ## Manuelle Wahl und Ergebnisformat
 

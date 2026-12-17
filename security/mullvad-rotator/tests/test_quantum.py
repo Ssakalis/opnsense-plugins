@@ -217,6 +217,33 @@ class ProtectedRotation(unittest.TestCase):
             self.assertEqual(self.lab.runtime_mtu, 1350)
         self.assertEqual(self.lab.actions.count('mtu'), 1)
 
+    def test_schedule_edit_preserves_both_hops_session_and_tunnel_mtu(self):
+        self.lab.mtu = self.lab.runtime_mtu = 1420
+        self.review()
+        self.act('activate')
+        before = self.engine()
+        actions, exchanges = self.lab.actions.copy(), self.lab.exchanges.copy()
+        profile = dict(before.p, rev=before.row['rev'], schedule=False)
+        self.assertTrue(self.service.request('save', dict(profile=profile, apply_settings=True))['settings_applied'])
+        self.assertFalse(self.engine().p['schedule'])
+        self.service.tick()
+        self.assertFalse(any(self.service.job(job)['action'] != 'refresh' for job in self.jobs))
+        self.edit(at='07:15')
+        self.assertEqual(self.act('activate'), dict(decision='settings_applied'))
+        self.assertEqual(self.lab.exchanges, exchanges)
+        self.assertEqual(self.lab.actions, actions)
+        self.assertEqual(self.lab.runtime_mtu, 1280)
+        self.assertEqual(self.engine().state, before.state)
+        self.assertEqual(self.engine().row['guard'], GUARD)
+        self.clear.assert_not_called()
+        self.store.write(self.key, dict(before.state, quantum_pending=True))
+        self.edit(schedule=True)
+        self.assertFalse(self.service.index()['profiles'][0]['state']['settings_only'])
+        with self.assertRaisesRegex(ValueError, 'quantum_required'):
+            self.service.request('save', dict(profile=dict(self.engine().row['draft'], rev=self.engine().row['rev']),
+                                              apply_settings=True))
+        self.assertFalse(self.engine().p['schedule'])
+
     def test_rotation_and_failed_replacement_rekey_only_protected_pairs(self):
         self.review()
         self.act('activate')
@@ -227,7 +254,7 @@ class ProtectedRotation(unittest.TestCase):
         self.act('rotate')
         previous = self.lab.values
         self.lab.fail = ['exit_mismatch']
-        self.edit(attempts=1)
+        self.edit(attempts=1, entry_countries=['AT', 'CH', 'DE'])
         self.review()
         with self.assertRaisesRegex(ValueError, 'exit_mismatch'):
             self.act('activate')

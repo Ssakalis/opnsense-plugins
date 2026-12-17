@@ -66,6 +66,18 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(result['ok'])
         return result['profiles'][0]
 
+    def test_settings_save_keeps_dashboard_and_scheduler_in_sync(self):
+        for schedule in (False, True):
+            row = self.service.row(self.key)
+            self.service.save(dict(row['draft'], rev=row['rev'], schedule=schedule), apply_settings=True)
+            card = self.card()
+            self.assertFalse(card['pending'])
+            self.assertEqual(card['next_run'], self.service.index()['profiles'][0]['state']['next_run'])
+            if schedule:
+                self.assertGreater(card['next_run'], self.lab.now)
+            else:
+                self.assertIsNone(card['next_run'])
+
     def test_native_widget_metadata_only_needs_status_permission(self):
         root = Path(__file__).resolve().parents[1] / 'src/opnsense/www/js/widgets'
         module = ElementTree.parse(root / 'Metadata/MullvadRotator.xml').find('mullvadrotator')

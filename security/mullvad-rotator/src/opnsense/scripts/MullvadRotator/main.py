@@ -117,7 +117,9 @@ class Service:
                     status['guard_loaded'] = routing.guard_loaded(row['id'], row['guard'], inv)
                 status['notifications'] = notifications.status(eng)
                 status['quantum_pending'] = bool(eng.state.get('quantum_pending'))
-                status['notifications_only'] = not status['quantum_pending'] and profiles.notifications_only(row)
+                change = None if status['quantum_pending'] else profiles.settings_change(row)
+                for flag in ('settings_only', 'notifications_only', 'settings_with_notifications'):
+                    status[flag] = change == flag
                 status.update(pick(eng.live, 'last_check confirmed_exit watchdog preview audit'))
                 status.update(managed=bool(eng.state.get('managed')), pending=status['quantum_pending'] or row['active'] != row['draft'])
                 if self.store.path(eng.journal, False).exists():
@@ -125,7 +127,7 @@ class Service:
                 if row['paused'] or not p['watchdog']:
                     status['watchdog'] = {'status': 'paused'}
                 if row['active'] and not row['paused'] and not status.get('critical') and not status['quantum_pending']:
-                    status['next_run'] = health.next_run(p, eng.state.get('day'), self.now(), inv['timezone'])
+                    status['next_run'] = health.next_run(p, eng.scheduled_day(), self.now(), inv['timezone'])
                 checked = self.native('check', profile=p)
                 status['issues'] = list(checked['issues'])
                 if status.get('audit'):
@@ -147,10 +149,10 @@ class Service:
         return dict(ok=True, profiles=rows, inventory=public_inventory(inv, relays),
                     notify_available=notifications.available(), quantum_available=quantum.available(),
                     quantum_installable=bool(inv.get('supported') and companion.installable()),
-                    defaults=profiles.DEFAULTS, catalog=meta, now=self.now())
+                    defaults=profiles.DEFAULTS, settings_fields=sorted(profiles.SETTINGS), catalog=meta, now=self.now())
 
-    def save(self, data):
-        require(isinstance(data, dict), 'invalid_request')
+    def save(self, data, apply_settings=False):
+        require(isinstance(data, dict) and type(apply_settings) is bool, 'invalid_request')
         key = identifier(data['id']) if data.get('id') else 'new'
         with self.store.lock(key):
             if key != 'new':
@@ -159,6 +161,15 @@ class Service:
                 row, errors = profiles.draft(data, self.rows())
                 if errors:
                     return dict(ok=False, error='validation', fields=errors)
+                if apply_settings:
+                    # The draft API fills omitted fields with defaults. Never
+                    # let a partial save silently turn the schedule back on.
+                    require(row['draft'].keys() <= data.keys(), 'settings_changed')
+                    require(profiles.settings_change(row) == 'settings_only', 'settings_changed')
+                    eng = self.engine(row)
+                    require(not eng.state.get('quantum_pending'), 'quantum_required')
+                    eng.apply_settings()
+                    return dict(ok=True, id=row['id'], settings_applied=True)
                 self.native('put', **row, next_rev=secrets.token_hex(16))
             live = self.store.read(row['id'], True)
             for name in ('plan', 'preview', 'audit'):
@@ -175,7 +186,7 @@ class Service:
         if action == 'dashboard':
             return dashboard.dashboard(self)
         if action == 'save':
-            return self.save(args.get('profile'))
+            return self.save(args.get('profile'), args.get('apply_settings', False))
         if action == 'catalog':
             p = self.row(args['id'])['draft'] if args.get('id') else profiles.DEFAULTS
             meta, relays = self.catalog()
@@ -249,7 +260,7 @@ class Service:
                 notifications.dispatch(eng, 'summary', zone=zone)
             return {}
         failure = ''
-        alerts_only = action == 'activate' and not eng.state.get('quantum_pending') and profiles.notifications_only(eng.row)
+        settings = action == 'activate' and not eng.state.get('quantum_pending') and profiles.settings_change(eng.row)
         try:
             if action == 'recover':
                 eng.recover()
@@ -264,7 +275,7 @@ class Service:
             # a verified peer or turn its job into a failure.
             if action not in ('preview', 'measure', 'record', 'audit', 'guard'):
                 try:
-                    notifications.dispatch(eng, 'notifyapply' if alerts_only else action, error=failure)
+                    notifications.dispatch(eng, 'notifyapply' if settings else action, error=failure)
                 except Exception:
                     notify(eng.key, 'notification_failed')
 
@@ -351,7 +362,7 @@ class Service:
                             self.enqueue('refresh', {})
                         meta[row['id']] = today
                         self.store.write('calendar', meta)
-                    if health.due(p, eng.state.get('day'), self.now(), zone):
+                    if health.due(p, eng.scheduled_day(), self.now(), zone):
                         self.enqueue('scheduled', args)
                     elif notifications.due(eng, zone):
                         self.enqueue('summary', args)
