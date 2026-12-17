@@ -12,7 +12,7 @@ window.mvClientCommands = (windows, ipv4Only = false) => {
     ].filter(Boolean).join('\n');
 };
 window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api, job, notify, setGuard}) {
-    const {el, table, selector, note, tools, button} = window.mvUI;
+    const {el, table, selector, note, tools, button, reviewDetail} = window.mvUI;
     const tag = 'MV_NO_WAN_' + p.id.replaceAll('-', '').slice(0, 12).toUpperCase();
     const gateway = f => inv.gateways.find(g => g.uuid === p['gateway' + f]);
     const server = inv.servers.find(s => s.uuid === p.server);
@@ -257,10 +257,13 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
         ['failed', t('Fault', 'Fehler')], ['leak', t('Leak confirmed', 'Leak nachgewiesen')]
     ];
     const nameOf = (arr, value) => arr.find(row => row[0] === value)?.[1] || value;
-    const reviewStatus = verified => t('Manual configuration review · ', 'Manuelle Konfigurationsprüfung · ') +
-        (!verified ? t('Pending or blocked', 'Ausstehend oder gesperrt') : ipv4Only
+    const reviewStatus = report => t('Manual configuration review · ', 'Manuelle Konfigurationsprüfung · ') +
+        (!report.verified ? t('Pending or blocked', 'Ausstehend oder gesperrt') : ipv4Only
             ? t('Recorded for IPv4', 'Für IPv4 dokumentiert')
-            : t('Recorded for both families', 'Für beide Familien dokumentiert'));
+            : t('Recorded for both families', 'Für beide Familien dokumentiert')) +
+        (reviewDetail(report) ? ' · ' + reviewDetail(report) : '');
+    const reviewLine = para(status.state?.audit ? reviewStatus(status.state.audit) : '');
+    reviewLine.setAttribute('aria-live', 'polite');
     const formatDelta = delta => Object.entries(delta || {}).map(([id, n]) => id + ' +' + n).join(', ') || '—';
     async function readLog() {
         const data = await api('status/history/' + p.id);
@@ -277,9 +280,9 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
         renderGuard(result);
         audit = result;
         start = Date.now();
+        reviewLine.textContent = reviewStatus(audit);
         const states = {error: t('Error', 'Fehler'), unknown: t('Cannot verify', 'Nicht prüfbar'), plausible: t('Plausible', 'Plausibel')};
         output.replaceChildren(note(t('Resolved sources · ', 'Aufgelöste Quellen · ') + (audit.sources.join(', ') || '—')),
-            para(reviewStatus(audit.verified)),
             table([t('Status', 'Status'), 'PF ID', t('Scope', 'Bereich'), t('What to check', 'Was prüfen'), t('Packets', 'Pakete')],
                 audit.findings.map(r => [states[r.status], r.id || '—', r.detail || '—', texts[r.code] || r.code, audit.counters[r.id] ?? '—'])));
         clock.textContent = t('Observe until ', 'Beobachten bis ') + new Date(start + 600000).toLocaleTimeString();
@@ -289,7 +292,7 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
         link('States', '/ui/diagnostics/firewall/states'),
         para(t('Inspect existing states by source and destination. If necessary end only affected flows. A static result never proves protection during an outage.',
             'Bestehende States nach Quelle und Ziel prüfen. Bei Bedarf ausschließlich betroffene Verbindungen beenden. Eine statische Prüfung belegt nie den Schutz beim Ausfall.')),
-        button(t('Read rules and start 10-minute window', 'Regeln lesen und 10-Minuten-Fenster starten'), inspect, 'primary'), output).open = true;
+        reviewLine, button(t('Read rules and start 10-minute window', 'Regeln lesen und 10-Minuten-Fenster starten'), inspect, 'primary'), output).open = true;
     step(t('B · Fresh connections on A, B and C', 'B · Neue Verbindungen auf A, B und C'),
         note(t('Test targets see the outgoing IP. A broken policy may expose your WAN IP. Use harmless lab data only. Do not send access credentials.',
             'Testziele sehen die Ausgangs-IP. Ein Fehler kann die WAN-IP offenlegen. Nur harmlose Labordaten verwenden. Keine Zugangsdaten senden.'), 'warning'),
@@ -313,7 +316,7 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
         const report = await job('record', {record: {fingerprint:audit.fingerprint, counters:audit.counters, scenario:scenario.value,
             family:Number(family.value), device:manual ? 'admin' : device.value, result:result.value, dns:dns.box.checked, local:local.box.checked}});
         if (typeof report?.verified === 'boolean') {
-            output.querySelector('p').textContent = reviewStatus(report.verified);
+            reviewLine.textContent = reviewStatus(report);
         }
         result.value = 'untested';
         local.box.checked = dns.box.checked = false;

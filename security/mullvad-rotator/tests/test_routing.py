@@ -1,6 +1,7 @@
 """Synthetic pfctl -vv output following FreeBSD 15 print_rule/print_fromto.
 No privileged commands or external network access. The TLS harness uses loopback.
 """
+import json
 import os
 from pathlib import Path
 import shlex
@@ -293,6 +294,115 @@ class StaticChecks(unittest.TestCase):
             routing.record(raw, c, 10)
         with self.assertRaisesRegex(ValueError, 'invalid_observation'):
             routing.record(dict(raw, device='XXX'), b, 10)
+
+    def test_exact_062_upgrade_and_leak_veto_after_renumbering(self):
+        # Captured from 08207b3 with this class's unchanged fixture.
+        prior = dict(fingerprint='8be5024f2a116004fb9d2054ae07f15cfe27b24832ccf10be0b5ecfa2a063b39',
+                     policy_id='c0ed89306367530f5fba51cb6b16282abefe36651f8868d152bbcbeb311b7253',
+                     scenario='review', device='admin', result='passed', time=10, manual=True)
+        report = self.check()
+        records = [dict(prior, family=f) for f in (4, 6)]
+        self.assertTrue(routing.verified(records, report))
+        stale = [dict(prior, fingerprint='different', family=4)]
+        self.assertEqual(routing.review_status(stale, report), {'4': ['changed'], '6': ['missing']})
+        routing.upgrade_records(stale, report)
+        self.assertEqual(stale[0]['fingerprint'], 'different')
+        self.assertFalse(routing.verified(stale + records[1:], report))
+        records.append(dict(prior, family=4, scenario='down', device='A', result='leak'))
+        self.assertTrue(routing.upgrade_records(records, report))
+        self.assertFalse(routing.upgrade_records(records, report))
+        self.assertTrue(all(r['time'] == 10 and r['fingerprint'] == report['fingerprint'] for r in records))
+        self.inv['interfaces'].append(dict(id='backup', device='igb9', enabled=True, addresses=['2001:db8:9::2/64']))
+        self.lines.insert(0, 'block in quick on igb9 inet all')
+        self.nat.insert(0, 'nat on igb9 inet all -> (igb9:0)')
+        new = self.check()
+        self.assertNotEqual(report['legacy_fingerprint'], new['legacy_fingerprint'])
+        self.assertTrue(routing.verified(records[:2], new))
+        self.assertTrue(routing.blocked(records, new))
+        self.assertFalse(routing.verified(records, new))
+        self.assertFalse(routing.verified([dict(prior, family=f) for f in (4, 6)], new))
+        stale[0].update(scenario='silent', device='B', result='failed')
+        self.assertTrue(routing.blocked(stale, new))
+
+    def test_review_details_by_family_and_scoped_changes(self):
+        report = self.check()
+        review = dict(fingerprint=report['fingerprint'], family=4, device='admin', scenario='review')
+        records = []
+        for result in ('untested', 'failed', 'leak', 'passed'):
+            records.append(routing.record(dict(review, result=result), report, 10))
+            self.assertEqual(routing.review_status(records, report), {'4': [result], '6': ['missing']})
+        self.assertTrue(all(len(v) == 64 for v in records[-1]['review_parts'].values()))
+        self.tables['MULLVAD_CLIENTS'] += '192.0.2.12\n'
+        self.assertEqual(routing.review_status(records, self.check())['4'], ['review_aliases'])
+        self.inv['interfaces'][1]['addresses'] = ['198.51.100.1/24']
+        self.inv['gateways'][0]['monitor'] = '8.8.8.8'
+        self.inv['routing_hash'] = 'new'
+        self.p['wan'] = 'wan2'
+        self.lines.append('block drop in quick on igb1 inet all')
+        self.nat.append('nat on igb2 inet from any to any -> (igb2:0)')
+        self.assertEqual(set(routing.review_status(records, self.check())['4']), set(records[-1]['review_parts']))
+
+    def test_unknown_global_and_order_sensitive_rules_invalidate_review(self):
+        self.inv['interfaces'].append(dict(id='opt9', device='igb9', enabled=True, addresses=[]))
+        baseline = self.check()['fingerprint']
+        for target, rule in [
+                (self.lines, 'pass quick inet all'),
+                (self.lines, 'pass in quick on uplink_group inet all'),
+                (self.lines, 'pass in quick on ! igb9 inet all'),
+                (self.lines, 'pass in quick on igb9 inet all tag OTHER'),
+                (self.lines, 'pass in quick on igb9 route-to (wg7 10.64.0.1) inet all'),
+                (self.lines, 'anchor "unknown" on igb9 all'),
+                (self.nat, 'nat on igb2 inet all -> (igb2:0)'),
+                (self.nat, 'nat-anchor "unknown" all')]:
+            target.insert(0, rule)
+            self.assertNotEqual(baseline, self.check()['fingerprint'], rule)
+            target.pop(0)
+        self.lines[0], self.lines[1] = self.lines[1], self.lines[0]
+        self.assertNotEqual(baseline, self.check()['fingerprint'])
+        self.lines[0], self.lines[1] = self.lines[1], self.lines[0]
+        self.inv['interfaces'][-1]['addresses'] = ['192.0.2.10/24']
+        self.assertNotEqual(baseline, self.check()['fingerprint'])
+        self.inv['interfaces'][-1]['addresses'] = []
+        self.lines.append('block drop in quick on igb1 inet from (igb9:network) to any')
+        referenced = self.check()
+        self.inv['interfaces'][-1]['addresses'] = ['203.0.113.1/24']
+        self.assertNotEqual(referenced['fingerprint'], self.check()['fingerprint'])
+        self.assertEqual(referenced['policy_id'], self.check()['policy_id'])
+        self.inv['interfaces'].append(dict(id='opt10', device='igb9', enabled=True, addresses=[]))
+        duplicate = self.check()
+        self.lines.insert(0, 'block in quick on igb9 inet all')
+        self.assertNotEqual(duplicate['fingerprint'], self.check()['fingerprint'])
+
+    @unittest.skipUnless(shutil.which('php'), 'requires PHP with SimpleXML and DOM')
+    def test_native_scope_legacy_mvc_nat_and_assignments(self):
+        call = r"""require 'native.php';
+        $root = simplexml_load_string(stream_get_contents(STDIN));
+        echo json_encode([MullvadRotator\routingHash($root), MullvadRotator\reviewConfig($root)]);"""
+        self.inv['interfaces'].append(dict(id='opt9', device='igb9', enabled=True, addresses=[]))
+
+        def hashes(scope='opt9', value='initial', extra='', address='other', lan='local'):
+            rule = f'<rule><interface>{scope}</interface><type>{value}</type>{extra}</rule>'
+            xml = f"""<opnsense><interfaces><lan><if>igb1</if><ipaddr>{lan}</ipaddr></lan>
+                <opt9><if>igb9</if><ipaddr>{address}</ipaddr></opt9></interfaces>
+                <filter>{rule}</filter><nat><outbound><mode>hybrid</mode>{rule}</outbound></nat>
+                <OPNsense><Firewall><Filter persisted_at="{value}">
+                <rules>{rule}</rules><snatrules>{rule}</snatrules></Filter></Firewall></OPNsense></opnsense>"""
+            raw = subprocess.check_output(['php', '-r', call], cwd=BASE / 'src/opnsense/scripts/MullvadRotator',
+                                          input=xml, text=True, timeout=5)
+            self.inv['routing_hash'], self.inv['review_config'] = json.loads(raw)
+            report = self.check()
+            return report['legacy_fingerprint'], report['fingerprint']
+
+        legacy, scoped = hashes()
+        changed, same = hashes(value='new', address='changed')
+        self.assertNotEqual(legacy, changed)
+        self.assertEqual(scoped, same)
+        self.assertEqual(len(self.inv['review_config']['rules']), 2)
+        self.assertEqual(len(self.inv['review_config']['nat']), 2)
+        for options in [dict(lan='changed'), dict(scope='lan'), dict(scope=''), dict(scope='group'),
+                        dict(scope='opt9,lan'), dict(extra='<tag>other</tag>'),
+                        dict(extra='<interfacenot>1</interfacenot>')]:
+            self.assertNotEqual(scoped, hashes(**options)[1], options)
 
 
 class TestHTTP(BaseHTTPRequestHandler):

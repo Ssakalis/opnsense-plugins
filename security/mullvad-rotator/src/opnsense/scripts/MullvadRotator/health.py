@@ -76,7 +76,7 @@ def next_run(profile, last_day, now, tzname):
     return None
 
 
-def _window(state, now):
+def repair_window(state, now):
     # Future timestamps are retained on clock corrections (fail closed).
     return [t for t in state.get("repairs", []) if now - t < 3600]
 
@@ -84,7 +84,7 @@ def _window(state, now):
 def decide(profile, state, result, now):
     """Update once per completed cycle, never for individual packet retries."""
     p = {**DEFAULTS, **profile}
-    repairs = _window(state, now)
+    repairs = repair_window(state, now)
     status = result["status"]
     output = dict(state, status=status, reason=result["reason"], repair=False,
                   failures=0, repairs=repairs, next_check=int(now + p["interval"] * 60))
@@ -110,5 +110,5 @@ def attempted(profile, state, now):
     """Persist before initiating a confirmed repair, including failed attempts."""
     streak = min(7, state.get("streak", 0) + 1)
     seconds = min(86400, profile.get("cooldown", 15) * 60 * (2 ** (streak - 1)))
-    return dict(state, repair=False, status="repairing", repairs=_window(state, now) + [now],
+    return dict(state, repair=False, status="repairing", repairs=repair_window(state, now) + [now],
                 resume=now + seconds, failures=0, streak=streak)

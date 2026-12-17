@@ -27,8 +27,10 @@ TITLES = {
 }
 # Restrict outgoing data to this fixed vocabulary even on unexpected worker errors.
 REASONS = {
+    'guard_required', 'guard_scope', 'rescue_limit', 'rescue_cooldown', 'outage_unconfirmed',
+    'manual_review_required', 'recovery_target',
     'manual', 'failed', 'degraded', 'unverifiable', 'cooldown', 'repair_limit', 'repair_cooldown',
-    'tunnel_unresponsive', 'interface_down', 'probe_path', 'entry_route', 'wan_unknown',
+    'tunnel_unresponsive', 'interface_down', 'inert_peer', 'probe_path', 'entry_route', 'wan_unknown',
     'handshake_stale', 'targets_unreachable', 'family_unreachable', 'runtime_peer',
     'wan_down', 'counter_reset', 'probe_error', 'partial_loss', 'slow', 'icmp_filtered', 'runtime_changed',
     'counter_deltas', 'admin_disabled', 'routing_conflict', 'routing_changed', 'catalog_stale',
@@ -226,7 +228,7 @@ def _summary(eng, zone, state, p):
     for row in eng.state.get('history', []):
         if start <= row['time'] < end:
             if row['decision'] == 'confirmed':
-                if row['trigger'] in ('repair', 'replace'):
+                if row['trigger'] in ('repair', 'replace', 'rescue'):
                     counts['repairs'] += 1
                 elif row['old'] != row['new']:
                     counts['changes'] += 1
@@ -267,7 +269,7 @@ def _transition(eng, action, error, state):
     if new:
         state['commit'] = commit
     verified = watch.get('status') == 'healthy' or (new and action != 'watchdog')
-    repaired = new and latest.get('trigger') in ('repair', 'replace')
+    repaired = new and latest.get('trigger') in ('repair', 'replace', 'rescue')
     if verified and (state.pop('problem', None) or repaired):
         event = dict(event='recovery')
         since = state.pop('since', None)

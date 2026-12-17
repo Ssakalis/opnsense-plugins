@@ -148,7 +148,15 @@ In **Routing und Kill Switch → A** die Prüfung starten. Sie liest das native 
 
 Unter **Firewall → Diagnostics → States** nach Quelle, Ziel und Port der Laborverbindung suchen. Bei Bedarf ausschließlich betroffene Verbindungen kontrolliert beenden. Kein globaler State-Flush. Für jedes neue Szenario mit frischen Verbindungen prüfen.
 
-Vor Aktivierung die [Laborprüfungen B und C](Lab.md) vornehmen. Im lokalen Protokoll IPv4 und bei IPv6-Sperre oder IPv6-Tunnel auch IPv6 jeweils separat manuell bestätigen. Eine manuelle Bestätigung ist kein bestandener Praxistest. Für den gewählten Entwurf danach Vorschau prüfen und erst bei ausreichendem Nachweis explizit aktivieren. Vor jedem kontrollierten Eingriff werden die Regeln neu gelesen. Bei geänderten Aliasen, Uplinks, Zuweisungen oder Regeln sind die Nachweise erneut zu erbringen. Die Belege unterliegen der lokalen Aufbewahrungsfrist und der Grenze von 200 Einträgen. Auch nach Ablauf oder Löschung ist vor weiteren Änderungen eine neue Prüfung nötig.
+Vor Aktivierung die [Laborprüfungen B und C](Lab.md) vornehmen. Im lokalen Protokoll IPv4 und bei IPv6-Sperre oder IPv6-Tunnel auch IPv6 jeweils separat manuell bestätigen. Eine manuelle Bestätigung ist kein bestandener Praxistest. Für den gewählten Entwurf danach Vorschau prüfen und erst bei ausreichendem Nachweis explizit aktivieren. Vor jedem kontrollierten Eingriff werden die Regeln neu gelesen. Bei Änderungen an den für den Schutz relevanten Aliasen, Uplinks, Zuweisungen oder Regeln sind die Nachweise erneut zu erbringen. Die Belege unterliegen der lokalen Aufbewahrungsfrist und der Grenze von 200 Einträgen. Auch nach Ablauf oder Löschung ist vor weiteren Änderungen eine neue Prüfung nötig.
+
+### Warum eine erneute Prüfung nötig sein kann
+
+Ab 0.6.3 zeigt die Konfigurationsprüfung für jede erforderliche IP-Familie, ob der Nachweis fehlt, gescheitert oder veraltet ist. Der Rotator vergleicht die Zuordnung des Profils, betroffene Interfaces und Adressen, Gateways, Alias-Inhalte, Firewall-Konfiguration sowie die Reihenfolge der relevanten PF- und NAT-Regeln. Eine bloße neue Regelnummer oder eine fremde Interface-Adresse ohne Bezug zu den geschützten Quellen oder Wegen macht nach der Umstellung keinen neuen Befund nötig. Globale Regeln und nicht eindeutig abgrenzbare Einflüsse bleiben Bestandteil der Prüfung. Die laufende Schutzprüfung liest weiterhin den gesamten aktiven Regelsatz.
+
+Eine Bestätigung aus 0.6.2 wird nur bei exakter Übereinstimmung mit dem früheren Fingerabdruck übernommen. Ein eingetragenes Leck kann bei unveränderter Richtlinie auch dann sperren, wenn sich die geladenen Regeln zwischenzeitlich geändert haben. Bei Abweichungen kann der Rotator den Grund für alte Nachweise nicht genauer eingrenzen. Die zehn Minuten begrenzen die Eingabe im Beobachtungsfenster. Eine bereits gespeicherte Bestätigung gilt darüber hinaus, solange ihr Prüfstand passt und der Nachweis aufbewahrt wird.
+
+Für [Reparatur mit Serverwechsel](GUI.md#ausgefallenen-tunnel-reparieren) muss der gespeicherte Kill Switch tatsächlich geladen sein. Ein administrativ deaktivierter Tunnel oder fehlender Schutz blockiert den Eingriff. Keine Sperre zum Erzwingen einer Reparatur aufheben.
 
 ## Geprüfte Primärquellen
 

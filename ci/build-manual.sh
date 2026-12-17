@@ -66,6 +66,12 @@ done
 mkdir "$stage/unpacked"
 tar -xpf "$file" -C "$stage/unpacked"
 prefix=$stage/unpacked/usr/local
+# Firmware reads the installed version file. Check it independently of pkg's
+# annotations so an upgrade cannot advertise a different release or commit.
+manifest="$prefix/opnsense/version/mullvad-rotator"
+grep -F "\"product_version\": \"$version\"" "$manifest"
+grep -F "\"product_fingerprint\": \"$commit:$tree\"" "$manifest"
+test "$("$pkg" version -t "$version" 0.6.2)" = ">"
 test -x "$prefix/etc/rc.syshook.d/start/70-mullvadrotator"
 test -z "$(find "$prefix" \( ! -user root -o ! -group wheel -o -perm -0020 -o -perm -0002 \) -print)"
 (cd "$plugin/src" && find . -type f) > "$stage/sources"

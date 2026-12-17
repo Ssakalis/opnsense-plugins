@@ -140,6 +140,12 @@ class Transaction(unittest.TestCase):
         self.setup_review()
         self.act('activate')
 
+    def install_guard(self):
+        guard = dict(sources=['10.0.0.2', 'fe80::2'], lan='lan', uplinks=['wan', 'wan2'])
+        self.lab.rows[self.key]['guard'] = guard
+        self.service.kwargs['audit'] = lambda p, inv: dict(self.lab.audit(p, inv), guard_plan=guard)
+        self.enterContext(patch('routing.guard_loaded', return_value=True))
+
     def edit(self, **args):
         row = self.eng().row
         return self.service.save(dict(row['draft'], rev=row['rev'], **args))
@@ -530,6 +536,7 @@ class Transaction(unittest.TestCase):
         self.edit(multihop=False, watchdog=True, threshold=1, exit_countries=[])
         self.activate()
         self.edit(multihop=True, exit_countries=['CH'])
+        self.install_guard()
         first = self.lab.values
         self.lab.now += 600
         self.lab.fail = ['tunnel_unresponsive'] * 3
@@ -842,6 +849,7 @@ class Transaction(unittest.TestCase):
     def test_same_pair_repair_and_manual_check(self):
         self.edit(watchdog=True, threshold=1)
         self.activate()
+        self.install_guard()
         self.lab.now += 600
         self.lab.fail = ['tunnel_unresponsive'] * 3
         self.act('check')
@@ -855,6 +863,7 @@ class Transaction(unittest.TestCase):
     def test_repair_replacement_and_no_repair_if_ambiguous(self):
         self.edit(watchdog=True, threshold=1)
         self.activate()
+        self.install_guard()
         self.lab.now += 600
         self.lab.fail = ['tunnel_unresponsive', None]
         self.act('watchdog')

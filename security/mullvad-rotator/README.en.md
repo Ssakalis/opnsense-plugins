@@ -2,7 +2,7 @@
 
 [Deutsch](README.md) · [Signed installation](../../distribution/README.md#stable-channel-installation) · [Build and install](docs/Build.md) · [Test report](docs/Tests.md)
 
-Independent BSD-2-Clause community plugin for OPNsense CE 26.7 amd64. No official affiliation with Mullvad or OPNsense. This guide covers **version 0.6.2**. See the [test report](docs/Tests.md) for live results and limitations.
+Independent BSD-2-Clause community plugin for OPNsense CE 26.7 amd64. No official affiliation with Mullvad or OPNsense. This guide covers **version 0.6.3**. See the [test report](docs/Tests.md) for live results and limitations.
 
 Select an existing tunnel or choose **Create tunnel** in the toolbar to add a disabled WireGuard peer and instance. Load a Mullvad `.conf` or enter the device private key and the Mullvad server public key manually. The wizard requires HTTPS and Web Crypto with X25519. It derives the instance public key locally before sending the private key directly to OPNsense. If derivation fails, the wizard stops before the first POST. Protect the native configuration and its backups. Verify both entries in **VPN → WireGuard** before enabling them. Rotation requires a dedicated instance with one enabled, exclusive peer and an assigned interface.
 
@@ -28,6 +28,16 @@ Basic protection marks packets from those addresses as they enter the LAN interf
 For a single IPv4 address, the plugin can restrict an existing LAN pass to nonlocal destinations, add an adjacent block and protect the router probe path. To extend basic protection, select **Check full protection**. Review the proposed changes before choosing **Complete protection**. **The LAN rules remain in place after disabling the kill switch.**
 
 **Test on the client.** Existing connection states can remain valid. Try fresh connections with a silent tunnel and after recalculating rules without the gateway. Other addresses, including temporary IPv6 addresses, need separate protection. Before uninstalling, set up and verify independent protection. The next filter reload cannot regenerate the blocks without the plugin.
+
+## Repair an unresponsive tunnel
+
+An active profile can have a failed or unverified connection. Use **Watchdog → Check only · no repair** to inspect the path. To change servers on an active, unpaused profile, open **Rotation → Active rules**. Choose **Rotate now** for automatic selection, which changes both servers in multihop mode. For a specific server, choose **Switch to this server**. In multihop mode, select both entry and exit, then choose **Switch to this pair**. You can keep one hop when selecting the pair manually. Review the confirmation before proceeding. The public IP can change.
+
+With a healthy tunnel, these controls perform a normal rotation. If the tunnel fails, they check the outage twice before attempting one replacement. Recovery requires a saved and loaded kill switch. The rules remain in place throughout the switch and any rollback. With quantum resistance enabled, the helper negotiates a new session. Check the replacement exit, tunnel and protected clients before relying on connectivity. A WAN outage or an uncertain route requires separate diagnosis.
+
+The optional watchdog tries to restore the current connection first. If that fails, it can select an eligible alternative. Manual and watchdog recovery share the cooldown and hourly limit. Scheduled rotations still require a working tunnel.
+
+When upgrading from 0.6.2, pause automation, keep the kill switch on and [update the installed packages together](../../distribution/README.md#5-register-install-and-update-in-opnsense). Reload the UI and check **Routing and kill switch → A** before resuming. Old reviews carry over only for an exact match. For each missing or outdated family, inspect the findings and record the actual **Manual configuration review** under **Local manual evidence**. Blocking external IPv6 still requires an IPv6 review. The IPv4-only policy covers no IPv6 traffic.
 
 ## Experimental quantum resistance
 
@@ -56,7 +66,7 @@ Start with [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releas
 
 ## Safe lab setup
 
-1. Use independent management access, a snapshot, two WireGuard instances and a control client. Follow the signed installation above. For separate build tests of `os-mullvad-rotator-0.6.2.pkg` only, [download and verify the unsigned lab package](../../ci/README.md#manual-download) within seven days of a successful run. Follow the [installation and registration steps](docs/Build.md#exercise-the-lifecycle-in-an-isolated-vm) on the isolated test firewall.
+1. Use independent management access, a snapshot, two WireGuard instances and a control client. Follow the signed installation above. For separate build tests of `os-mullvad-rotator-0.6.3.pkg` only, [download and verify the unsigned lab package](../../ci/README.md#manual-download) within seven days of a successful run. Follow the [installation and registration steps](docs/Build.md#exercise-the-lifecycle-in-an-isolated-vm) on the isolated test firewall.
 2. Open **VPN → Mullvad Rotator → Profiles**. Use a detected tunnel or select the instance, peer and assigned interface manually. Leave **Multihop** off for one server or select it for two hops. Check Disable Routes, inner Allowed IPs, dedicated gateways per family, entry uplink, all possible WANs, source interfaces, protected alias, applicable IPv6 settings and local destinations. Keep schedule and watchdog disabled during commissioning. Save the draft.
 3. In **Servers and countries**, fetch the catalog. Review the countries for a single server or separate entry and exit lists. Expand **Advanced server filters** to scroll, search or clear long lists. Global exclusions apply in both modes. Empty include lists allow nothing. Scheduled rotation changes the single server or both multihop relays. Germany has no special treatment.
 4. For the manual multi-client lab, set up static leases for A and B in MULLVAD_CLIENTS. Keep C outside. For the optional single-client switch, use a separate host alias with just the intended IP. Preserve local restrictions. On each source network, place specific VPN DNS handling and narrow local exceptions before the tagged nonlocal WG gateway pass, followed immediately by the corresponding unconditional nonlocal block. Use quick inbound rules before broad passes. Block that tag outbound on every direct uplink, source and destination any. Check WG source NAT and test both gateway failure modes. For clients with IPv6, either tunnel it fully or block it externally. An IPv4 list cannot cover temporary IPv6 addresses. Consider a separate VLAN.
@@ -65,7 +75,7 @@ Start with [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releas
 
 ## Change the schedule without switching servers
 
-In 0.6.2, open **Rotation**, clear **Schedule rotations** and click **Save settings**. The change takes effect immediately. Paused profiles stay paused. You can also save changes to the watchdog or preferred latency this way. Catalog updates run independently. An enabled watchdog can still switch servers after a failure.
+Since 0.6.2, you can open **Rotation**, clear **Schedule rotations** and click **Save settings**. The change takes effect immediately. Paused profiles stay paused. You can also save changes to the watchdog or preferred latency this way. Catalog updates run independently. An enabled watchdog can still switch servers after a failure.
 
 If you enable or change the schedule after today's selected time, the Rotator waits for the next scheduled date. Check **Overview → Next rotation**.
 

@@ -74,6 +74,10 @@ Unter **Lokale manuelle Nachweise** die Ergebnisse einzeln mit **Befund speicher
 
 In 0.6.1 erfordert die Übernahme des Zeitplans noch **Speichern und prüfen**, die Kontrolle von Routing und Vorschau und einen bestätigten Serverwechsel.
 
+## Wenn der Tunnel ausfällt
+
+Unter **Watchdog → Nur prüfen · ohne Reparatur** das aktuelle Ergebnis lesen. Unter **Routing und Kill Switch → A** die geladenen Sperren und die Nachweise prüfen. Den Kill Switch eingeschaltet lassen. Bei aktivem Profil unter **Rotation → Aktive Regeln** auf [Jetzt rotieren](GUI.md#ausgefallenen-tunnel-reparieren) klicken und den Wechsel bestätigen. Der Rotator prüft den Ausfall zweimal und wählt ein zulässiges Ziel. Die manuelle Serverwahl nutzt dieselben Sicherheitsprüfungen. Für automatische Reparaturen den Watchdog separat aktivieren. Danach den bestätigten Exit und neue Verbindungen von A und C prüfen.
+
 ## Optionaler Test der Quantenresistenz
 
 Für den ersten Durchlauf **Quantenresistenz** ausgeschaltet lassen. Mit einem separaten Testtunnel anschließend das [FreeBSD-Hilfsprogramm installieren und das Profil umstellen](GUI.md#quantenresistenz-im-labor). Vor der Rückgabe an WireGuard die Option wieder ausschalten und den Wechsel bestätigen.

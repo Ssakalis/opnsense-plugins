@@ -61,7 +61,31 @@ window.mvUI = (() => {
         stale_audit: ['Evidence expired. Repeat step A.', 'Nachweis veraltet. Schritt A wiederholen.'],
         audit_required: ['Complete the rule audit first', 'Zuerst Regelprüfung abschließen'],
         manual_required: ['Stopped. Review native peer and recovery status manually.', 'Gestoppt. Nativen Peer und Wiederherstellung manuell prüfen.'],
-        manual_review_required: ['Record manual review for each configured IP family', 'Manuelle Prüfung für jede konfigurierte IP-Familie dokumentieren'],
+        manual_review_required: ['Check Routing and kill switch → A, then save the manual review under Local manual evidence.',
+            'Unter Routing und Kill Switch → A die Regeln prüfen. Unter Lokale manuelle Nachweise die manuelle Konfigurationsprüfung speichern.'],
+        review_profile: ['Profile binding or sources changed', 'Profilzuordnung oder Quellen geändert'],
+        review_interfaces: ['Interfaces or addresses changed', 'Interfaces oder Adressen geändert'],
+        review_gateways: ['Gateways changed', 'Gateways geändert'],
+        review_aliases: ['Alias membership changed', 'Alias-Inhalt geändert'],
+        review_config: ['Firewall or routing configuration changed', 'Firewall- oder Routingkonfiguration geändert'],
+        review_rules: ['Loaded PF rules changed', 'Geladene PF-Regeln geändert'],
+        review_nat: ['Loaded NAT rules changed', 'Geladene NAT-Regeln geändert'],
+        review_missing: ['Manual review missing', 'Manuelle Prüfung fehlt'],
+        review_changed: ['Earlier review no longer matches', 'Frühere Prüfung ist veraltet'],
+        review_passed: ['Manual review recorded', 'Manuelle Prüfung dokumentiert'],
+        review_failed: ['Review failed', 'Prüfung fehlgeschlagen'],
+        review_untested: ['Not reviewed', 'Nicht geprüft'],
+        review_leak: ['Leak reported', 'Leak gemeldet'],
+        rescue: ['Repair and switch', 'Reparatur und Serverwechsel'],
+        rescued: ['Tunnel verified after server change', 'Tunnel nach Serverwechsel geprüft'],
+        outage_unconfirmed: ['Outage not confirmed. Use Check only under Watchdog to inspect the path.',
+            'Ausfall nicht bestätigt. Unter Watchdog mit „Nur prüfen“ den Pfad prüfen.'],
+        guard_required: ['Check the saved kill switch and loaded rules under Routing and kill switch.',
+            'Unter Routing und Kill Switch die gespeicherte Sperre und die geladenen Regeln prüfen.'],
+        recovery_target: ['Choose another eligible destination or use “Rotate now” for automatic selection.',
+            'Anderes zulässiges Ziel wählen oder „Jetzt rotieren“ für die automatische Auswahl nutzen.'],
+        rescue_cooldown: ['Repair cooldown active. Wait before retrying.', 'Abkühlzeit nach Reparatur läuft. Vor erneutem Versuch warten.'],
+        rescue_limit: ['Hourly repair limit reached. Check the tunnel and wait.', 'Stündliches Reparaturlimit erreicht. Tunnel prüfen und warten.'],
         ipv4_only: ['Use only for IPv4-only clients. IPv6 is neither filtered nor checked here and may bypass the VPN.',
             'Nur für reine IPv4-Geräte. IPv6 wird hier weder gefiltert noch geprüft und kann das VPN umgehen.'],
         preview_required: ['Run preview again', 'Vorschau erneut ausführen'],
@@ -86,6 +110,8 @@ window.mvUI = (() => {
         unchanged: ['Unchanged', 'Unverändert'],
         entry_route: ['Check route to entry over the chosen uplink', 'Route zum Entry über gewählten Uplink prüfen'],
         wan_unknown: ['WAN availability unclear', 'WAN-Verfügbarkeit unklar'],
+        inert_peer: ['Inactive placeholder loaded. A new secure session is needed.',
+            'Inaktiver Platzhalter geladen. Eine neue geschützte Sitzung ist erforderlich.'],
         runtime_peer: ['Loaded peer differs. Check WireGuard status.', 'Geladener Peer weicht ab. WireGuard-Status prüfen.'],
         quantum_unavailable: ['Install or update the FreeBSD helper for quantum resistance.',
             'Für Quantenresistenz das FreeBSD-Hilfsprogramm installieren oder aktualisieren.'],
@@ -194,6 +220,14 @@ window.mvUI = (() => {
         return ('' + value).replace(/^invalid_/, t('Invalid ', 'Ungültig · '))
             .replace(/^duplicate_/, t('Duplicate ', 'Doppelt · ')).replaceAll('_', ' ');
     }
+    function reviewDetail(audit) {
+        return ['4','6'].flatMap(family => {
+            const reasons = audit?.review?.[family];
+            if (!Array.isArray(reasons) || !reasons.length) return [];
+            return ['IPv' + family + ' · ' + reasons.map(reason =>
+                explain(reason.startsWith('review_') ? reason : 'review_' + reason)).join(', ')];
+        }).join(' / ');
+    }
     const get = id => document.getElementById('mv_' + id);
     function el(tag, text, css) {
         const node = document.createElement(tag);
@@ -216,6 +250,9 @@ window.mvUI = (() => {
     function button(label, fn, css = 'default') {
         const b = el('button', label, 'btn btn-' + css);
         b.type = 'button';
+        // Bootstrap's nowrap would push long translated actions off a phone screen.
+        b.style.whiteSpace = 'normal';
+        b.style.maxWidth = '100%';
         b.addEventListener('click', async () => {
             if (b.disabled) return;
             b.disabled = true;
@@ -276,5 +313,5 @@ window.mvUI = (() => {
         wrapper.append(tbl);
         return wrapper;
     }
-    return {get, t, de, unknown, explain, el, tools, note, notify, button, options, selector, selected, table};
+    return {get, t, de, unknown, explain, reviewDetail, el, tools, note, notify, button, options, selector, selected, table};
 })();

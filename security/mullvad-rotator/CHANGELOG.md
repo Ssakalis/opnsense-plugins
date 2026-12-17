@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.3 · repair a failed tunnel with the kill switch on
+
+- Use **Rotate now** or manual server selection for both normal switches and recovery. Confirm a tunnel outage twice before using a replacement. Keep the kill switch active during the switch and any rollback.
+- Share repair limits with the optional watchdog, which first retries the existing connection before choosing an eligible alternative. Scheduled rotation still requires a working path.
+- Negotiate a fresh session on every protected hop when quantum resistance is enabled. Verify the replacement path and expected exit before accepting it.
+- Show profile and tunnel state separately. Explain missing or outdated manual checks per IP family. Preserve matching reviews across unrelated interface and rule changes. Require an exact match before carrying forward a 0.6.2 review.
+
 ## 0.6.2 · save settings without switching servers
 
 - Save schedule, watchdog and other operating preferences without switching servers or resuming a paused profile. A new schedule skips times that have already passed.

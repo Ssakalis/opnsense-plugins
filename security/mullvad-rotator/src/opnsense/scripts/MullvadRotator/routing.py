@@ -390,6 +390,87 @@ def probe_policy(profile, inventory, source, pf=_pf):
     return _probe_path(profile, inventory, source, _snapshot(pf))[1]
 
 
+def _digest(value):
+    return hashlib.sha256(json.dumps(value, default=str, sort_keys=True).encode()).hexdigest()
+
+
+def _review_parts(relevant, inv, server, tables, rules, nat):
+    """Scope human review only. Never filter the input to the live safety checks."""
+    scoped = {relevant['interface'], relevant['wan'], *relevant['uplinks'], *relevant['source_interfaces']}
+    owners = {}
+    for row in inv['interfaces']:
+        owners.setdefault(row['device'], []).append(row)
+    # Only unique, nonempty device assignments can establish a foreign scope.
+    foreign = {dev: rows[0] for dev, rows in owners.items()
+               if dev and len(rows) == 1 and rows[0]['id'] not in scoped}
+    unrelated = {row['id'] for row in foreign.values()}
+    tag = 'MV_NO_WAN_' + relevant['id'].replace('-', '')[:12].upper()
+
+    def active(rows):
+        # A foreign rule may change all following @numbers. Retain the order
+        # and labels of relevant rules, not transient PF numbering or counters.
+        retained, references = [], set()
+        for r in rows:
+            devices = set(re.findall(r'\(([A-Za-z0-9._-]+)(?=[: )])', r.text))
+            if (r.device in foreign and r.words.count('on') == 1
+                    and r.kind in ('pass', 'block', 'nat', 'no nat')
+                    and not set(r.words) & {'!', 'tag', 'tagged', 'route-to', 'reply-to', 'dup-to', 'received-on'}
+                    and tag not in r.text and devices <= {r.device}):
+                continue
+            retained.append((r.id.partition(':')[2], r.text))
+            references.update(devices)
+        # A global rule may refer to a foreign dynamic address, e.g. (igb9).
+        # Keep these dependencies in the live part, separate from the policy
+        # digest used to remember leak reports over a gateway-down reload.
+        dependencies = {dev: sorted(row.get('addresses', [])) for dev, row in foreign.items()
+                        if dev in references}
+        return _digest([retained, dependencies])
+
+    selected_gw = {relevant['gateway4'], relevant['gateway6']}
+    gateways = {row['uuid']: {k: v for k, v in row.items() if k not in ('online', 'name')}
+                for row in inv['gateways'] if row['uuid'] in selected_gw
+                or row.get('interface') in scoped or row.get('default')}
+    # Unrelated assignments can still collide with a protected source, tunnel
+    # address or gateway. Retain collisions, even on an otherwise foreign NIC.
+    protected = [n for name, nets in tables.items() if name != relevant['local_alias'] for n in nets]
+    bound = {addr.split('/')[0] for addr in server.get('tunneladdress', [])}
+    bound.update(g.get('gateway') for g in gateways.values())
+
+    def overlaps(value):
+        try:
+            address = ipaddress.ip_interface(value).ip
+            return str(address) in bound or any(address in net for net in protected)
+        except ValueError:
+            return True
+
+    config = inv.get('review_config') or {}
+    configured = config.get('interfaces') or {}
+    assignments = {}
+    for row in inv['interfaces']:
+        name = row['id']
+        addresses = sorted(a for a in row.get('addresses', []) if name not in unrelated or overlaps(a))
+        if name not in unrelated or addresses:
+            assignments[name] = (row['device'], row.get('enabled'), addresses, configured.get(name))
+    # Without the partitioned native view retain the full conservative digest.
+    common = [config.get('common', inv.get('routing_hash')), inv.get('skip_rules'), inv.get('nat_mode')]
+    for group in ('rules', 'nat'):
+        common.append([(name, digest) for name, digest in config.get(group, ())
+                       if name not in unrelated])
+    aliases = {a['name']: [a.get('uuid'), a.get('type'), a.get('enabled')]
+               for a in inv['aliases'] if a['name'] in tables}
+    parts = {
+        'review_profile': _digest(relevant),
+        'review_interfaces': _digest([assignments, sorted(server.get('tunneladdress', []))]),
+        'review_gateways': _digest(gateways),
+        'review_aliases': _digest([tables, aliases]),
+        'review_config': _digest(common),
+    }
+    policy_id = _digest(parts)
+    parts['review_rules'] = active(rules)
+    parts['review_nat'] = active(nat)
+    return parts, policy_id
+
+
 def audit(profile, inventory, pf=_pf):
     """Plausibility checks on the active packet path, independent of rule editor."""
     p, inv = profile, inventory
@@ -586,10 +667,12 @@ def audit(profile, inventory, pf=_pf):
                for row in inv['gateways']]
     signature = [relevant, inv.get('routing_hash'), assignment, binding,
                  inv.get('skip_rules'), server.get('tunneladdress'), tables]
-    policy_id = hashlib.sha256(json.dumps(signature, default=str, sort_keys=True).encode()).hexdigest()
+    legacy_policy_id = _digest(signature)
     signature.append([(r.id, r.text) for r in rules + nat])
-    fingerprint = hashlib.sha256(json.dumps(signature, default=str, sort_keys=True).encode()).hexdigest()
-    return dict(fingerprint=fingerprint, policy_id=policy_id, errors=any(f['status'] == 'error' for f in findings),
+    parts, policy_id = _review_parts(relevant, inv, server, tables, rules, nat)
+    return dict(fingerprint=_digest(parts), policy_id=policy_id, review_parts=parts,
+                legacy_fingerprint=_digest(signature), legacy_policy_id=legacy_policy_id,
+                errors=any(f['status'] == 'error' for f in findings),
                 ipv4_only=ipv4_only, guard_plan=None if mixed_scope else _guard_plan(p, inv, tables, snapshot, tag),
                 unknown=True, findings=findings, counters=counters, tag=tag, sources=sources,
                 probe_safe=bool(proof) and all(proof.values()), policy=policies)
@@ -598,6 +681,27 @@ def audit(profile, inventory, pf=_pf):
 def _families(audit_result):
     # Older reports have no opt-in. Only an explicit current audit can narrow review.
     return (4,) if audit_result.get('ipv4_only') is True else (4, 6)
+
+
+def upgrade_records(records, report):
+    """Migrate exact pre-0.6.3 proofs in memory under the caller's profile lock.
+
+    A policy match alone preserves the leak veto over live ruleset changes.
+    It must never turn a stale approval into evidence for a new ruleset.
+    """
+    changed = False
+    legacy = report.get('legacy_fingerprint')
+    if not legacy:
+        return False
+    for row in records:
+        if row.get('fingerprint') == legacy:
+            row.update(fingerprint=report['fingerprint'], policy_id=report['policy_id'],
+                       review_parts=report['review_parts'])
+            changed = True
+        elif row.get('policy_id') and row['policy_id'] == report.get('legacy_policy_id'):
+            row['policy_id'] = report['policy_id']
+            changed = True
+    return changed
 
 
 def record(payload, audit_result, now):
@@ -621,6 +725,7 @@ def record(payload, audit_result, now):
              if type(before.get(key)) is int and 0 <= before[key] <= value}
     return dict(time=int(now), fingerprint=audit_result['fingerprint'], manual=True, delta=delta,
                 policy_id=audit_result.get('policy_id', audit_result['fingerprint']),
+                review_parts=audit_result.get('review_parts', {}),
                 local=payload.get('local') is True, dns=payload.get('dns') is True,
                 **{k: payload[k] for k in permitted})
 
@@ -628,11 +733,12 @@ def record(payload, audit_result, now):
 def _latest(records, audit_result, include_runtime_changes=False):
     latest = {}
     for row in records:
-        if row.get('fingerprint') != audit_result['fingerprint']:
+        if not row.get('fingerprint') or row['fingerprint'] not in (
+                audit_result['fingerprint'], audit_result.get('legacy_fingerprint')):
             # Never erase a reported leak just because gateway-down removed a pass
             # and the restored firewall loaded it again.
             if not (include_runtime_changes and row.get('policy_id')
-                    and row['policy_id'] == audit_result.get('policy_id')):
+                    and row['policy_id'] in (audit_result.get('policy_id'), audit_result.get('legacy_policy_id'))):
                 continue
         key = (row['scenario'], row['family'], row['device'])
         # Missing evidence cannot clear a recorded fault.
@@ -651,3 +757,23 @@ def verified(records, audit_result):
     latest = _latest(records, audit_result)
     return (not blocked(records, audit_result)
             and all(latest.get(('review', family, 'admin')) == 'passed' for family in _families(audit_result)))
+
+
+def review_status(records, report):
+    """Explain missing manual evidence without disclosing configuration values."""
+    latest = _latest(records, report)
+    result = {}
+    for family in _families(report):
+        key = ('review', family, 'admin')
+        previous = next((r for r in reversed(records)
+                         if (r['scenario'], r['family'], r['device']) == key), None)
+        if key in latest:
+            reasons = [latest[key]]
+        elif not previous:
+            reasons = ['missing']
+        else:
+            before = previous.get('review_parts') or {}
+            reasons = [k for k, value in report.get('review_parts', {}).items()
+                       if k in before and before[k] != value] or ['changed']
+        result[str(family)] = reasons
+    return result

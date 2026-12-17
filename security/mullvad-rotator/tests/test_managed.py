@@ -97,3 +97,24 @@ class ManagedGuard(unittest.TestCase):
         self.assertFalse(self.loaded())
         f.nat[0] = 'no nat proto tcp all'
         self.assertFalse(self.audit()['probe_safe'])
+
+    def test_ipv4_review_survives_foreign_ipv6_and_reordering_but_never_skips_probe_guard(self):
+        f = self.f
+        f.inv['interfaces'][0]['addresses'] = ['198.51.100.1/24', '2001:db8:1::1/64']
+        original = self.audit()
+        evidence = [routing.record(dict(fingerprint=original['fingerprint'], family=4, device='admin',
+                                        scenario='review', result='passed'), original, 20)]
+        f.inv['interfaces'][0]['addresses'].reverse()
+        f.inv['interfaces'][1]['addresses'] = ['2001:db8:9::2/64']  # unused second WAN
+        f.inv['interfaces'].reverse()
+        f.lines.insert(0, 'block in quick on igb2 inet from any to any')
+        f.packets += 1
+        current = self.audit()
+        self.assertTrue(self.loaded())
+        self.assertTrue(routing.verified(evidence, current))
+        self.assertEqual(routing.review_status(evidence, current), {'4': ['passed']})
+        f.lines.remove(fixture.GUARD)
+        self.assertFalse(self.loaded())
+        self.assertFalse(self.audit()['probe_safe'])
+        self.assertFalse(routing.verified(evidence, self.audit()))
+        self.assertEqual(routing.review_status(evidence, self.audit()), {'4': ['review_rules']})

@@ -1,5 +1,20 @@
 # Testbericht für Mullvad Rotator
 
+## Tunnelreparatur mit 0.6.3
+
+Am 17. Dezember 2026 lief `bash ci/check.sh` unter Linux mit den unten aufgeführten Core-Quellständen 26.7.11 und stable/26.7. Beide Durchläufe bestanden mit PHP 8.4.28, Phalcon 5.24.1, Python 3.13.5 und Node 24.22.3. Pro Durchlauf bestanden 258 Offline-Tests des Plugins in Python, 90 Oberflächentests und 53 Tests für CI, Paketverteilung und Dokumentation. Hinzu kamen die Syntax- und Kompatibilitätsprüfungen.
+
+| Geprüfter Fall | Reproduzierbarer Nachweis |
+|---|---|
+| „Jetzt rotieren“ und explizite Serverwahl mit Single-Hop, Multihop und optionalem Schlüsselaustausch | [test_rescue.py](https://github.com/Ssakalis/opnsense-plugins/blob/main/security/mullvad-rotator/tests/test_rescue.py) prüft beide Wege einschließlich des doppelten Klicks, der neuen Sitzung und der Exit-Bestätigung. |
+| Kill Switch fällt zwischen zwei Arbeitsschritten aus | `test_guard_loss_during_switch_blocks_commit_and_rollback_until_reloaded` unterbricht mehrere Phasen. Der Auftrag bleibt bis zur Klärung im Journal. |
+| Platzhalter nach einem Neustart, fremder Peer und konkurrierender Watchdog | [test_recovery_binding.py](https://github.com/Ssakalis/opnsense-plugins/blob/main/security/mullvad-rotator/tests/test_recovery_binding.py) prüft WAN-Nachweis, genaue Zuordnung und gemeinsamen Reparaturzähler. |
+| Übernahme alter Prüfungen und Gründe für eine erneute Prüfung | `test_boot_migrates_exact_records_once_and_keeps_component_digests_private` und [test_routing.py](https://github.com/Ssakalis/opnsense-plugins/blob/main/security/mullvad-rotator/tests/test_routing.py) prüfen die Zuordnung je IP-Familie und Änderungen an Regeln, Aliasen und Interfaces. |
+
+Die zwei im Offline-Lauf ausgesparten öffentlichen Vertragsprüfungen liefen separat mit `MULLVAD_ONLINE=1`. Beide bestanden. Der Katalog enthielt 563 WireGuard-Relays, davon 522 aktiv, in 50 Ländern. Der Exit-Dienst lieferte HTTP 200 und das erwartete boolesche Feld. Damit wurde kein Mullvad-Tunnel bestätigt.
+
+Der zusätzliche [FreeBSD-Test](https://github.com/Ssakalis/opnsense-plugins/blob/main/ci/mtu-freebsd.py) verwendet eine lokale WireGuard-Schnittstelle im isolierten VNET und simuliert das OPNsense-Modell, die PF-Regeln und die Gegenstelle. Für 0.6.3 stehen das Upgrade auf einer OPNsense-Firewall und der [praktische Client-Ausfalltest](Lab.md) aus. Ältere Live-Ergebnisse gelten jeweils nur für die angegebene Version.
+
 ## Einstellungen speichern mit 0.6.2
 
 Im [Oberflächentest](https://github.com/Ssakalis/opnsense-plugins/blob/44618d9303c7ccd4299f8889994a441730779e30/security/mullvad-rotator/tests/ui.test.cjs) haben wir bei einem simulierten Multihop-Profil mit Quantenresistenz die geplante Rotation ausgeschaltet. **Einstellungen speichern** schickte genau einen Schreibauftrag. Es gab keine Vorschau, Aktivierung oder Rotation.

@@ -131,12 +131,9 @@ class Service:
                 checked = self.native('check', profile=p)
                 status['issues'] = list(checked['issues'])
                 if status.get('audit'):
+                    # Never mix stale findings or PF counters with current approvals.
                     report = eng.audit(row['draft'], inv)
-                    if report['fingerprint'] != status['audit']['fingerprint']:
-                        status.pop('audit')
-                        status['issues'].append('routing_changed')
-                    else:
-                        status['audit']['verified'] = routing.verified(eng.state['records'], report)
+                    status['audit'] = eng.public_audit(eng.review(report))
                 values = fields(checked, p)
                 if row['active'] and values != eng.state.get('managed'):
                     status['issues'].append('external_change')
@@ -196,7 +193,9 @@ class Service:
             return dict(ok=True, summary=summary, relays=relays, **meta)
         if action == 'history':
             eng = self.engine(self.row(args.get('id')))
-            return dict(ok=True, checks=eng.live['checks'], history=eng.state['history'], records=eng.state['records'])
+            records = [pick(row, 'time fingerprint manual delta local dns scenario family device result')
+                       for row in eng.state['records']]
+            return dict(ok=True, checks=eng.live['checks'], history=eng.state['history'], records=records)
         if action == 'job':
             info = self.job(identifier(args.get('job')))
             return dict(ok=True, **pick(info, 'status progress result error'))
@@ -333,6 +332,13 @@ class Service:
                 try:
                     with self.store.lock(row['id']):
                         eng = self.engine(row)
+                        # Bind existing 0.6.2 approvals only on an exact legacy match,
+                        # under the profile lock. A stale record never becomes valid.
+                        if (not eng.state.get('review_v2') and any('review_parts' not in r for r in eng.state['records'])
+                                and not self.store.path(eng.journal, False).exists()):
+                            report = eng.audit(eng.p, eng.native('check', profile=eng.p))
+                            routing.upgrade_records(eng.state['records'], report)
+                            eng.state['review_v2'] = True
                         # Purge expired entries even for paused profiles. Do not write
                         # empty snapshots or unchanged records on every cron tick.
                         stored = self.store.read(row['id'])
@@ -348,7 +354,11 @@ class Service:
                     if not row['active'] or row['paused'] or eng.state.get('critical') or eng.state.get('quantum_pending'):
                         continue
                     p = row['active']
-                    if p['quantum'] and not 0 < eng.live.get('rekey_after', 0) - self.now() <= 300:
+                    # Bootstrap the volatile session once on boot. In normal
+                    # operation a configured watchdog owns confirmation, grace
+                    # and the persistent repair budget, including inert markers.
+                    if (p['quantum'] and (boot or not p['watchdog'])
+                            and not 0 < eng.live.get('rekey_after', 0) - self.now() <= 300):
                         inv = eng.inspect()
                         if not self.probes.snapshot(p, inv, fields(inv, p)).get('quantum'):
                             self.enqueue('rekey', args)

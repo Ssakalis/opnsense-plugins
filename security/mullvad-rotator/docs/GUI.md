@@ -172,6 +172,20 @@ Auf demselben Weg lassen sich die bevorzugte Latenz, der Katalogabruf oder die W
    **Neu laden** aktualisiert den Stand. **Watchdog → Nur prüfen** erzeugt Testverkehr ohne
    Reparatur. Die Client-Prüfungen nach dem ersten Wechsel wiederholen.
 
+## Ausgefallenen Tunnel reparieren
+
+**Profil aktiv** zeigt die Freigabe zur Verwaltung an. Der Tunnel kann trotzdem ausgefallen sein. **Tunnel verbunden** setzt eine aktuelle, passende Prüfung und einen frischen Handshake voraus. Bei **Tunnel nicht bestätigt** unter **Watchdog → Nur prüfen · ohne Reparatur** eine neue Prüfung starten. Die Anzeige benötigt nach spätestens drei Minuten neue Messwerte. Bei funktionierendem Tunnel wechseln die üblichen Schaltflächen den Server regulär. Bei einem Ausfall prüfen sie zusätzlich, ob eine geschützte Reparatur möglich ist.
+
+1. Unabhängigen Verwaltungszugang sicherstellen. Unter **Routing und Kill Switch** die gespeicherte Sperre und die tatsächlich geladenen Regeln für alle direkten Uplinks prüfen. Den Kill Switch eingeschaltet lassen. Bei einer Abweichung zuerst die Ursache klären.
+2. Unter **A · Konfiguration prüfen → Regeln lesen und 10-Minuten-Fenster starten** die Meldungen je IP-Familie lesen. Einen fehlenden oder veralteten Nachweis erst nach tatsächlicher Prüfung der offenen Punkte erneuern. Unter **Lokale manuelle Nachweise** das Szenario **Manuelle Konfigurationsprüfung**, die betroffene IP-Familie und den zutreffenden Befund wählen, dann **Befund speichern**. Bei einer IPv6-Sperre ist auch die Sperre selbst zu prüfen. Ein vorhandener Client-Test ersetzt die Konfigurationsprüfung nicht.
+3. Ein aktives Profil ohne Pause wählen und den Entwurf mit den aktiven Regeln abgleichen. Unter **Rotation → Aktive Regeln** auf **Jetzt rotieren** klicken. Bei Multihop wechseln dann beide Server. Für ein bestimmtes Ziel bei Single-Hop einen Server auswählen und **Auf diesen Server wechseln** wählen. Bei Multihop Entry und Exit angeben und auf **Auf dieses Paar wechseln** klicken. Bei dieser Auswahl kann einer der beiden Server gleich bleiben.
+4. Die Auswahl bestätigen. Die öffentliche IP kann sich ändern. Der Rotator prüft einen Ausfall zweimal. Bei unklarem WAN-Zustand, fehlendem Schutz oder einer laufenden Reparatursperre stoppt er. Pro manueller Reparatur wird nur ein Ersatzziel versucht. Der Auftrag lässt die WAN-Sperren auch während einer Rücknahme bestehen.
+5. Unter **Verlauf und Diagnose** den Abschluss prüfen. In der **Übersicht** geladenen Endpoint, frischen Handshake und bestätigten Exit vergleichen. Bei aktiver Quantenresistenz zusätzlich die neue Sitzung unter **Laufzeit und Prüfungen** kontrollieren. Danach neue Verbindungen des geschützten Geräts und des Kontrollgeräts testen.
+
+Für automatische Reparaturen **Watchdog → Watchdog unabhängig aktivieren** einschalten und die Einstellungen speichern. Nach bestätigter Störung versucht der Watchdog zuerst, den bisherigen Tunnel wiederherzustellen. Bleibt dieser Versuch erfolglos, kann er ein anderes zulässiges Ziel wählen. Das [Reparaturlimit](Health.md#manuelle-reparatur-bei-ausfall) gilt auch für manuelle Eingriffe. Allein eine geplante Rotation repariert keinen ausgefallenen Tunnel.
+
+Wenn die Sperre fehlt, die Konfiguration bewusst deaktiviert ist oder der Zustand unklar bleibt, keinen Wechsel erzwingen. Den [Prüfpfad](Health.md) und die [Wiederherstellung](Operations.md) kontrollieren. Für den [Praxistest](Lab.md#reparatur-bei-aktivem-kill-switch) einen isolierten Tunnel verwenden.
+
 ## Von Europa auf weltweite Server umstellen
 
 1. Im aktiven Multihop-Profil **Server und Länder** öffnen. Bei **Entry und Exit** einmal **Weltweit** wählen und die Auswahl bestätigen.

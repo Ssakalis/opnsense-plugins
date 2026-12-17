@@ -1,4 +1,4 @@
-# HTTP API 0.6.2
+# HTTP API 0.6.3
 
 Alle Pfade beginnen mit `/api/mullvadrotator/`. Der native OPNsense-Controller authentifiziert die Websitzung. POST erfordert im Browser das gültige Sitzungstoken im Header `X-CSRFToken`. Die native Oberfläche setzt es über den OPNsense-AJAX-Hook. Ein bereits eingerichteter externer OPNsense-API-Client kann die native Authentifizierung nutzen. Das Plugin benötigt keinen eigenen API-Schlüssel. Kein Schlüssel gehört in Anfragekörper, Browsercode, Screenshots oder URLs. TLS-Zertifikate prüfen.
 
@@ -26,7 +26,7 @@ POST nutzt `Content-Type: application/json` und echte JSON-Zahlen und boolesche 
 | GET status/catalog/{id} | R | Profil-UUID | relays, summary (countries, pairs, reason, eu, europe, orphans), Rollenfehler im jeweiligen Relay nach Entwurf |
 | GET status/history/{id} | R | Profil-UUID | history, checks, records chronologisch. Die UI exportiert nur die Spalten der Historie lokal als JSON. |
 | GET status/job/{job} | R | Job-UUID | status, progress, ggf. result oder error |
-| POST status/audit | R | P | Job mit PF-Befunden zum Entwurf, fingerprint, counters, sources, probe_safe, verified und ggf. guard_plan |
+| POST status/audit | R | P | Job mit PF-Befunden zum Entwurf, fingerprint, counters, sources, probe_safe, verified, review und ggf. guard_plan |
 | POST settings/guard | K, Firewall Rules und Source NAT | P, enabled, plan | Job für WAN-Sperre, ggf. LAN-Regeln und Routerprobe mit Neuladen des Filters. |
 | POST status/preview | R | P | Job mit ranked, issues, reason, current_allowed, time, rev, version. Kein Peer-Wechsel und keine aktiven Messungen. |
 | POST settings/save | K | profile, optional apply_settings | Synchron. Standardmäßig nur Entwurf, Antwort mit id oder feldbezogenen Fehlern. [Einstellungen direkt übernehmen](#einstellungen-ohne-serverwechsel-übernehmen) |
@@ -43,8 +43,8 @@ POST nutzt `Content-Type: application/json` und echte JSON-Zahlen und boolesche 
 | POST service/refresh | B | `{}` | Job für gemeinsamen öffentlichen Katalog. Ergebnis fetched, version und rejected |
 | POST service/measure | B | P | Job mit WAN-Entry-Proben nach Entwurf, Ergebnis nach Host gruppiert |
 | POST service/check | B | P | Job prüft die Verbindung einschließlich Ausgangsserver. Keine Reparatur. |
-| POST service/rotate | B | P | Job wechselt nach aktiven Regeln einen Server oder beide Hops |
-| POST service/manual | B | P und `entry`, bei Multihop zusätzlich `exit` (Katalog-Hostnamen) | Job prüft die aktive Richtlinie und übernimmt ausschließlich das angeforderte Ziel |
+| POST service/rotate | B | P | Job wechselt nach aktiven Regeln einen Server oder beide Hops, bei bestätigtem Ausfall mit [Reparatur](#reparatur-mit-serverwechsel) |
+| POST service/manual | B | P und `entry`, bei Multihop zusätzlich `exit` (Katalog-Hostnamen) | Job prüft die aktive Richtlinie und übernimmt auch bei [Reparatur](#reparatur-mit-serverwechsel) ausschließlich das angeforderte Ziel |
 | POST service/restore | B | P | Job für die letzte andere bestätigte, weiterhin zulässige Kombination |
 
 ## Profil
@@ -112,6 +112,18 @@ Beim Anlegen `status/index.defaults` kopieren. Bei einer Bearbeitung das **volls
 - `record` enthält `fingerprint` aus dem Audit, `scenario` (normal/silent/down/restored/review), `family` (4/6), `device` (A/B/C oder bei review admin), `result` (untested/passed/failed/leak), `local` und `dns` (bool), `counters` (Zählerstand vor dem Test). Ausschließlich tatsächliche eigene Befunde protokollieren. Die GUI hält ein zehnminütiges Beobachtungsfenster. Der Server prüft den aktuellen Fingerabdruck erneut.
 - `verified` beim Audit bezeichnet die **manuelle Konfigurationsprüfung**. Bei `ipv4_only=true` akzeptiert das Audit nur Nachweise mit `family=4`. Dann genügt für die manuelle Prüfung ein bestandener IPv4-Nachweis mit `scenario=review` und `device=admin`. Praktische Nachweise stehen einzeln in `records`. `verified` beim Tunnelcheck bezeichnet den geprüften Routerpfad.
 
+### Prüfnachweise je IP-Familie
+
+Ab 0.6.3 enthält der Bericht von `POST status/audit` im Objekt `review` für jede erforderliche Familie eine Liste. Bei `ipv4_only` gibt es nur den Schlüssel `"4"`. Bei `block` und `tunnel` kommt `"6"` hinzu. Im folgenden Beispiel haben sich Regeln und Übersetzung geändert. Für IPv6 fehlt eine manuelle Prüfung.
+
+```json
+{"verified":false,"review":{"4":["review_rules","review_nat"],"6":["missing"]}}
+```
+
+- `passed`, `failed`, `leak` oder `untested` beschreiben den letzten passenden manuellen Befund. `missing` heißt, dass kein Nachweis vorliegt. `changed` kennzeichnet einen veralteten Stand ohne genauere Zuordnung, etwa nach einem Update.
+- `review_profile`, `review_interfaces`, `review_gateways` und `review_aliases` betreffen die Zuordnung im Profil, Interfaces und Adressen, Gateways oder Alias-Inhalte. `review_config` betrifft die native Firewall- oder Routingkonfiguration. `review_rules` und `review_nat` betreffen die geladenen PF- bzw. NAT-Regeln.
+- Auch bei `passed` die Felder `errors`, `probe_safe` und `verified` sowie die geladenen Sperren prüfen. Ein früherer Client-Befund über ein Leck kann weiterhin blockieren. Nach jeder Korrektur neu prüfen und tatsächliche Beobachtungen getrennt dokumentieren.
+
 ## Einstellungen ohne Serverwechsel übernehmen
 
 Ab 0.6.2 liefert `GET status/index` die Liste `settings_fields`. Sie enthält unter anderem Zeitplan, Watchdog und bevorzugte Latenz. Fehlt die Liste, unterstützt diese Version die direkte Übernahme nicht.
@@ -166,6 +178,22 @@ Vorschau, aktueller Pfad und Verlauf behalten das Format für zwei Rollen.
 Bei Single-Hop enthalten `entry` und `exit` denselben Hostnamen. In Listen
 steht dieser Name an beiden Positionen. `summary.pairs` zählt dann einzelne Server.
 
+## Reparatur mit Serverwechsel
+
+Ab 0.6.3 führen `POST service/rotate` und `POST service/manual` bei intaktem Tunnel den regulären Wechsel durch. Bei einem bestätigten Ausfall führen dieselben Aufträge die Reparatur aus. Das Profil muss aktiv sein und darf nicht pausieren. Die Aktion erfordert zwei eindeutige Ausfallbefunde, den gespeicherten und geladenen Kill Switch, einen abgesicherten Prüfpfad und gültige manuelle Nachweise. Sie belässt die Schutzregeln während des gesamten Vorgangs. Weder administrative Abschaltung noch Sperrfristen lassen sich damit übergehen.
+
+An `POST service/rotate` nur Profil und Revision senden. Bei Multihop wechseln dann beide Server nach den Regeln der geplanten Rotation.
+
+```json
+{"id":"10000000-0000-4000-8000-000000000004","rev":"11111111111111111111111111111111"}
+```
+
+Für ein festes Ziel `POST service/manual` wie bei [manueller Wahl](#manuelle-wahl-und-ergebnisformat) verwenden. Ausschließlich Katalog-Hostnamen angeben. Bei Multihop beide Felder übermitteln. Ein Hop darf gleich bleiben. Das unveränderte Paar ist als Ziel ausgeschlossen.
+
+Manuelle Reparatur und Watchdog teilen sich die Abkühlzeit und das Stundenlimit. Pro manuellem Reparaturauftrag wird nur ein Ersatzziel versucht. Bei aktivierter Quantenresistenz handelt der Helfer die neue Sitzung automatisch aus. Mit `GET status/job/{job}` den Abschluss abwarten. Bei erfolgreicher Reparatur liefert der Job `result.decision="rescued"`. Anschließend aktuellen Tunnel, Exit und Clientzugriff prüfen.
+
+Der aktivierte Watchdog prüft die Störung unabhängig vom Rotationsplan. Er versucht zuerst die bestehende Verbindung wiederherzustellen und kann danach zu einer zulässigen Alternative wechseln. Die planmäßige Rotation setzt weiterhin einen funktionierenden bisherigen Tunnel voraus.
+
 ## Antworten, Wartezeiten und Fehler
 
 Beispielantworten mit synthetischen Bezeichnern für Speichern, Auftragsannahme, Zwischenstand und einen fehlgeschlagenen Wechsel.
@@ -198,5 +226,9 @@ Die native Authentifizierung kann HTTP 401 oder 403 zurückgeben. Fachliche Able
 | unknown_peer, unsupported_core, peer_detached, admin_disabled | [Native Bindung](Adapter.md) klären |
 | blocked, no_entry, no_exit, restore_forbidden | Historie, Sperrzeit, Filter und Kandidaten prüfen |
 | server_must_change, single_server_required, distinct_relays | Im Single-Hop einen anderen zulässigen Server wählen. Bei Multihop müssen Entry und Exit verschieden sein. |
+| guard_required, guard_scope | Gespeicherten Kill Switch und tatsächlich geladene Regeln für die ausgewählten Quellen und alle Uplinks abgleichen |
+| outage_unconfirmed | Kein zweifach bestätigter Ausfall. Mit `service/check` WAN, Tunnel und Prüfpfad untersuchen |
+| recovery_target, draft_pending | Ein anderes zulässiges Ziel wählen und den Entwurf mit der aktiven Richtlinie abgleichen |
+| rescue_cooldown, rescue_limit | Abkühlzeit oder stündliches Reparaturlimit abwarten. Keine wiederholten Aufträge starten |
 | preflight_failed, runtime_peer, exit_mismatch, exit_unavailable | Handshake, Datenpfad und unabhängige Exit-Prüfung prüfen |
 | recovery_required, external_change, rollback_unverified, invalid_journal | [Manuelle Klärung](Operations.md) vor jedem weiteren Eingriff |

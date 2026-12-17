@@ -202,6 +202,12 @@ class Probes:
         except (ValueError, KeyError, TypeError):
             return False
 
+    def entry_online(self, profile, inventory, fields):
+        """Positive WAN evidence before recovering a known inert peer."""
+        entry = fields["serveraddress"]
+        source, online = self._wan(profile, inventory, entry)
+        return online or bool(self._ping(source, entry, 2, 4))
+
     def _ping(self, source, dest, count, timeout):
         family = ip_address(source).version
         dest = public_ip(dest, family)

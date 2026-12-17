@@ -66,6 +66,54 @@ function routingHash(\SimpleXMLElement $root): string
     ]));
 }
 
+/**
+ * Internal only. Keep the complete routingHash for revision checks and the
+ * 0.6.2 migration. For manual evidence, separate assignments and rules that
+ * are explicitly bound to a single interface. Preserve rule order. Unknown,
+ * inverted or multiple selectors and rules affecting tags stay global.
+ */
+function reviewConfig(\SimpleXMLElement $root): array
+{
+    // Canonicalising a single node in the original document walks that
+    // entire document for every rule. Isolate each subtree before C14N.
+    $itemHash = static function (\SimpleXMLElement $node): string {
+        $doc = new \DOMDocument();
+        $doc->appendChild($doc->importNode(dom_import_simplexml($node), true));
+        return hash('sha256', $doc->C14N());
+    };
+    $result = [
+        'common' => digest($root, implode('|', [
+            'ifgroups', 'virtualip', 'vlans', 'gateways', 'staticroutes', 'system/skip_rules_gw_down',
+            'OPNsense/Gateways', 'bridges', 'laggs', 'gifs', 'gres', 'wireless', 'OPNsense/Interfaces',
+            'filter/*[not(self::rule)]', 'nat/*[not(self::outbound)]', 'nat/outbound/*[not(self::rule)]',
+            'OPNsense/Firewall/*[not(self::Filter)]',
+            'OPNsense/Firewall/Filter/*[not(self::rules or self::snatrules)]',
+        ])),
+        'interfaces' => [], 'rules' => [], 'nat' => [],
+    ];
+    foreach ($root->xpath('interfaces/*') as $node) {
+        $result['interfaces'][$node->getName()] = $itemHash($node);
+    }
+    foreach ([
+        'rules' => 'filter/rule|OPNsense/Firewall/Filter/rules/rule',
+        'nat' => 'nat/outbound/rule|OPNsense/Firewall/Filter/snatrules/rule',
+    ] as $key => $path) {
+        foreach ($root->xpath($path) as $node) {
+            $scope = (string)$node->interface;
+            if (
+                count($node->interface) !== 1 || !isset($result['interfaces'][$scope]) ||
+                (isset($node->interfacenot) && (string)$node->interfacenot !== '0') ||
+                (string)$node->tag !== '' || (string)$node->tagged !== '' ||
+                (string)$node->gateway !== '' || (string)$node->replyto !== ''
+            ) {
+                $scope = '';
+            }
+            $result[$key][] = [$scope, $itemHash($node)];
+        }
+    }
+    return $result;
+}
+
 function revision(\SimpleXMLElement $root, string $routingHash, ?string $peer): string
 {
     // Concurrent rotations on separate instances change the client container's
@@ -200,6 +248,7 @@ function inventory(
         || count(array_filter($live, static fn($d) => !empty($d['carp']))) > 0;
     return [
         'ok' => true, 'revision' => revision($root, $hash, $peer), 'routing_hash' => $hash,
+        'review_config' => reviewConfig($root),
         'version' => $version, 'supported' => $supported,
         'timezone' => (string)$root->system->timezone ?: 'UTC',
         'enabled' => (string)(new General())->enabled === '1', 'ha' => $ha,

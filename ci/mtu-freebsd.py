@@ -27,6 +27,10 @@ class KernelMTU(ProtectedRotation):
         if op in ('inventory', 'check', 'mtu'):
             self.lab.runtime_mtu = mtu()
         result = self.lab.native(op, **args)
+        if op == 'repair':
+            # Simulate the targeted wg_start action on this jail's wg7 only.
+            self.assertEqual(args['profile']['instance'], 7)
+            ifconfig('wg7', 'up')
         if op == 'mtu':
             self.assertEqual(args['profile']['instance'], 7)
             self.assertEqual(mtu(), args['before'])
@@ -47,6 +51,28 @@ class KernelMTU(ProtectedRotation):
         self.assertEqual(mtu(), 1280)
         self.act('rotate')
         self.assertEqual(mtu(), 1280)
+
+        # Observe a real down/up transition. The PF plan and peer are fixtures.
+        original = self.lab.check
+        failures = []
+
+        def detect_down(*args, **kwargs):
+            if 'wg7' not in ifconfig('-l', '-u').split():
+                failures.append(True)
+                return dict(verified=False, time=self.lab.now, status='failed',
+                            reason='interface_down', exit_status='unchecked')
+            return original(*args, **kwargs)
+
+        self.lab.now += 600
+        self.lab.check = detect_down
+        before = self.engine().row['guard']
+        ifconfig('wg7', 'down')
+        self.assertEqual(self.act('rotate')['decision'], 'rescued')
+        self.assertEqual(len(failures), 2)
+        self.assertIn('wg7', ifconfig('-l', '-u').split())
+        self.assertEqual(self.engine().row['guard'], before)
+        self.assertEqual(mtu(), 1280)
+        self.lab.check = original
 
         # A fresh native start reapplies the configured MTU and loses the session.
         ifconfig('wg7', 'mtu', '1420')

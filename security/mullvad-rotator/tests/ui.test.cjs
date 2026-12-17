@@ -121,6 +121,10 @@ async function page(lang = 'en-US', fresh = false, draft = false, variant = 'mul
             result = {delivered:[], failed:['native']};
             return {ok:true,job:uuid(16)};
         }
+        if (endpoint === 'service/rotate') {
+            result = {decision:'rescued'};
+            return {ok:true,job:uuid(17)};
+        }
         if (endpoint === 'service/manual' || endpoint === 'settings/activate') return {ok:true,job:uuid(15)};
         if (endpoint === 'status/preview') return {ok:true,job:uuid(12)};
         throw new Error('Unexpected request');
@@ -884,6 +888,165 @@ test('Reapply a paused quantum profile only with a fresh preview and explicit re
         if (fresh) assert.match(prompt,/Profil wird fortgesetzt/);
         else assert.equal(prompt,undefined);
         assert.ok(!requests.some(r=>r.method==='POST'));
+    }
+});
+
+test('Profile activation is separate from fresh, matching tunnel evidence',async t => {
+    const row = quantumRow(true,true);
+    const runtime = {...hybrid,interface_up:true,handshake:1950,rx:440,tx:320,matches:true};
+    const check = {status:'healthy',verified:true,runtime,time:1980};
+    row.state.runtime = runtime;
+    row.state.last_check = check;
+    const {w,get,button} = await page('de',false,false,'multi',{profiles:[row],quantum_available:true});
+    t.after(() => w.close());
+    assert.match(get('toolbar').textContent,/Profil aktiv/);
+    assert.equal(get('tunnel_state').textContent,'Tunnel verbunden');
+    for (const mismatch of [{time:1500},{time:2001},{verified:false},{exit_status:'mismatch'},
+        {runtime:{...runtime,loaded_endpoint:'8.8.8.8:51820'}},{runtime:{...runtime,rx:500}},
+        {runtime:{...runtime,quantum_suite:'other'}}]) {
+        row.state.last_check = {...check,...mismatch};
+        button('Neu laden').click();
+        await tick();
+        assert.equal(get('tunnel_state').textContent,'Tunnel nicht bestätigt',JSON.stringify(mismatch));
+    }
+    row.state.runtime = {...runtime,handshake:1000};
+    row.state.last_check = {time:1980,status:'failed',verified:false,reason:'tunnel_unresponsive',runtime:row.state.runtime};
+    button('Neu laden').click();
+    await tick();
+    assert.equal(get('tunnel_state').textContent,'Tunnel ausgefallen');
+    assert.match(get('toolbar').textContent,/Profil aktiv/);
+    row.state.runtime = {...runtime,rx:600};
+    button('Neu laden').click();
+    await tick();
+    assert.equal(get('tunnel_state').textContent,'Tunnel nicht bestätigt');
+});
+
+test('Manual review errors name missing families, refresh on evidence and do not imply a failed session',async t => {
+    const row = quantumRow(true,true);
+    row.state.runtime = hybrid;
+    const {w,get,button,error,requests} = await page('de',false,false,'multi',{profiles:[row],quantum_available:true});
+    t.after(() => w.close());
+    row.state.error = 'manual_review_required';
+    row.state.audit = {verified:false,probe_safe:true,review:{4:['review_rules','review_aliases'],6:['missing']}};
+    error({error:'manual_review_required'});
+    button('Jetzt rotieren').click();
+    await tick();
+    for (const section of ['msg','rotation','overview','routing']) {
+        assert.match(get(section).textContent,/IPv4 · Geladene PF-Regeln geändert, Alias-Inhalt geändert/);
+        assert.match(get(section).textContent,/IPv6 · Manuelle Prüfung fehlt/);
+    }
+    assert.ok(button('Jetzt rotieren').disabled);
+    assert.ok(button('Auf dieses Paar wechseln').disabled);
+    assert.equal(get('apply'),null);
+    button('Routing prüfen').click();
+    assert.ok(!get('routing').hidden);
+    button('Neu laden').click();
+    await tick();
+    assert.equal(get('msg').textContent,'');
+    const ajax = w.$.ajax;
+    w.$.ajax = async req => {
+        const reply = await ajax(req);
+        if (reply.result?.fingerprint) reply.result.review = reply.result.verified ?
+            {4:['passed'],6:['passed']} : row.state.audit.review;
+        return reply;
+    };
+    button('Regeln lesen und 10-Minuten-Fenster starten').click();
+    await tick();
+    get('routing').querySelector('[aria-label="Szenario"]').value = 'review';
+    get('routing').querySelector('[aria-label="Befund"]').value = 'passed';
+    button('Befund speichern').click();
+    await tick();
+    assert.ok(!button('Jetzt rotieren').disabled);
+    for (const section of ['msg','rotation','overview','routing']) {
+        assert.doesNotMatch(get(section).textContent,/Alias-Inhalt geändert|Manuelle Prüfung fehlt/);
+    }
+    assert.match(get('routing').textContent,/IPv6 · Manuelle Prüfung dokumentiert/);
+    assert.deepEqual(requests.filter(r=>r.method==='POST').map(r=>r.endpoint),
+        ['service/rotate','status/audit','settings/record']);
+});
+
+test('Rotate now explains integrated recovery, requires confirmation and ignores a double click',async t => {
+    const row = quantumRow(true,true);
+    row.state.runtime = hybrid;
+    delete row.state.audit;
+    const {w,get,button,requests} = await page('de',false,false,'multi',{profiles:[row],quantum_available:true});
+    t.after(() => w.close());
+    const prompts = [];
+    w.confirm = prompt => {prompts.push(prompt);return prompts.length > 1;};
+    assert.equal(get('rescue'),null);
+    assert.match(get('rotation').textContent,/gespeicherten und geladenen Kill Switch/);
+    assert.match(get('watchdog').textContent,/bestätigten Ausfall/);
+    button('Jetzt rotieren').click();
+    await tick();
+    assert.ok(!requests.some(r=>r.method==='POST'));
+    assert.match(prompts[0],/zwei Prüfungen.*Ausfall.*Kill Switch.*\nDie neue öffentliche IP/);
+    button('Jetzt rotieren').click();
+    button('Jetzt rotieren').click();
+    await tick();
+    assert.deepEqual(requests.filter(r=>r.method==='POST'),[
+        {endpoint:'service/rotate',method:'POST',body:{id:row.id,rev:row.rev}}]);
+    assert.match(get('msg').textContent,/Tunnel nach Serverwechsel geprüft/);
+});
+
+test('Manual switch explains protected recovery, rejects partial pairs and keeps the selected target',async t => {
+    for (const multihop of [true,false]) {
+        const row = quantumRow(false,false);
+        row.active.multihop = row.draft.multihop = multihop;
+        const {w,get,requests,button} = await page('en',false,false,'multi',{profiles:[row]});
+        t.after(() => w.close());
+        const change = button(multihop ? 'Switch to this pair' : 'Switch to this server');
+        const [entry,exit] = [...get('rotation').querySelectorAll('select[aria-label]')];
+        entry.value = 'test-wg-002';
+        const selected = {entry:entry.value};
+        if (multihop) {
+            change.click();
+            await tick();
+            assert.match(get('msg').textContent,/Select both/);
+            assert.ok(!requests.some(r=>r.method==='POST'));
+            exit.value = selected.exit = 'test-wg-003';
+        }
+        let prompt;
+        w.confirm = text => {prompt=text;return true;};
+        change.click();
+        await tick();
+        assert.match(prompt,multihop ? /test-wg-002 → test-wg-003/ : /test-wg-002 · UDP 51820/);
+        assert.match(prompt,/two checks confirm an outage.*saved and loaded kill switch/);
+        assert.deepEqual(requests.filter(r=>r.method==='POST'),[
+            {method:'POST',endpoint:'service/manual',body:{id:row.id,rev:row.rev,...selected}}]);
+    }
+});
+
+test('Ordinary rotation respects paused profiles, pending drafts and known audit restrictions',async t => {
+    for (const patch of [{paused:true},{active:null},{state:{pending:true}},
+        {state:{critical:'recovery_required'}},{state:{audit:{probe_safe:false,verified:true}}}]) {
+        const row = quantumRow(false,false);
+        Object.assign(row,patch,{state:{...row.state,...patch.state}});
+        const {w,button,requests} = await page('en',false,false,'multi',{profiles:[row]});
+        t.after(() => w.close());
+        const rotate = button('Rotate now');
+        assert.ok(!rotate || rotate.disabled);
+        rotate?.click();
+        await tick();
+        assert.ok(!requests.some(r=>r.method==='POST'));
+    }
+});
+
+test('Normal rotation stays available without an installed guard and explains the outage restriction',async t => {
+    for (const guard of [null,guardPlan]) {
+        const row = quantumRow(false,false);
+        row.guard = guard;
+        row.state.guard_loaded = false;
+        const {w,button,get,requests} = await page('en',false,false,'multi',{profiles:[row]});
+        t.after(() => w.close());
+        let prompt;
+        w.confirm = value => {prompt=value;return true;};
+        assert.match(get('rotation').textContent,/A healthy tunnel can switch normally/);
+        assert.ok(!button('Rotate now').disabled);
+        assert.ok(!button('Switch to this pair').disabled);
+        button('Rotate now').click();
+        await tick();
+        assert.match(prompt,/outage requires a saved and loaded kill switch/);
+        assert.deepEqual(requests.filter(r=>r.method==='POST').map(r=>r.endpoint),['service/rotate']);
     }
 });
 

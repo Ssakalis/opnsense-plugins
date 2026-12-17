@@ -1,6 +1,6 @@
 window.mvStart = async function () {
     'use strict';
-    const {get, t, de, unknown, explain, el, tools, note, notify, button, options, selector, selected, table} = window.mvUI;
+    const {get, t, de, unknown, explain, reviewDetail, el, tools, note, notify, button, options, selector, selected, table} = window.mvUI;
     const sections = {
         overview: t('Overview', 'Übersicht'),
         profiles: t('Profiles', 'Profile'),
@@ -34,6 +34,38 @@ window.mvStart = async function () {
     const quantumSession = s => s.managed && !s.critical && !s.quantum_pending && !s.released &&
         !s.issues?.includes('external_change') && s.runtime?.quantum === true &&
         s.runtime.matches === true && s.runtime.loaded_endpoint && s.runtime.quantum_suite === quantumSuite;
+    let expiry;
+    function tunnelState() {
+        clearTimeout(expiry);
+        const label = el('span');
+        label.id = 'mv_tunnel_state';
+        if (!status?.active) return label;
+        const expire = () => {label.textContent = t('Tunnel unverified','Tunnel nicht bestätigt');};
+        expire();
+        const s = state(), check = s.last_check, live = s.runtime, before = check?.runtime;
+        const now = data.now + (performance.now() - opened) / 1000;
+        if (!s.managed || s.critical || s.quantum_pending || s.released || s.issues?.some(code => code !== 'routing_changed') ||
+            !live || !before || !Number.isFinite(check.time) || check.time > data.now || now - check.time >= 180) return label;
+        const matched = live.interface_up && before.interface_up && live.matches && before.matches && live.loaded_endpoint &&
+            [live.rx, live.tx, live.handshake, before.rx, before.tx, before.handshake].every(Number.isFinite) &&
+            live.loaded_endpoint === before.loaded_endpoint && live.quantum_suite === before.quantum_suite &&
+            (!status.active.quantum || quantumSession(s));
+        let until = check.time + 180;
+        if (matched && check.verified && ['healthy','degraded'].includes(check.status) &&
+            check.exit_status !== 'mismatch' && live.handshake > 0 && live.handshake >= before.handshake &&
+            live.handshake <= data.now && now - live.handshake < 180 && live.rx >= before.rx && live.tx >= before.tx) {
+            label.textContent = t('Tunnel connected','Tunnel verbunden') +
+                (check.status === 'degraded' ? ' · ' + explain('degraded') : '');
+            until = Math.min(until, live.handshake + 180);
+        } else if (check.status === 'failed' && (
+            (check.reason === 'interface_down' && live.interface_up === false && before.interface_up === false) ||
+            (check.reason === 'tunnel_unresponsive' && matched && live.rx === before.rx && live.handshake === before.handshake))) {
+            label.textContent = t('Tunnel down','Tunnel ausgefallen');
+        } else return label;
+        // A tab may stay open long after a check. Expire the label without network traffic.
+        expiry = setTimeout(expire, (until - now) * 1000);
+        return label;
+    }
     const mode = p => (multi(p) ? 'Multihop' : 'Single-Hop · UDP 51820') +
         (p.quantum ? t(' · Quantum resistance required',' · Quantenresistenz erforderlich') : '');
     const quantumProtected = () => status?.active?.quantum || state().quantum_pending;
@@ -177,7 +209,8 @@ window.mvStart = async function () {
                 }
                 if (info.status === 'error') {
                     validation(info.result?.fields);
-                    throw new Error(id + ' · ' + explainError(path, info.error || info.result?.error));
+                    const code = info.error || info.result?.error;
+                    throw Object.assign(new Error(id + ' · ' + explainError(path, code)), {code});
                 }
                 await wait(1250);
             } while (Date.now() < stop);
@@ -193,6 +226,9 @@ window.mvStart = async function () {
             return result;
         } catch (err) {
             if (!busy && !dirty) await reload(status?.id || '');
+            if (err.code === 'manual_review_required' && reviewDetail(state().audit)) {
+                err.message += '\n' + reviewDetail(state().audit);
+            }
             throw err;
         }
     }
@@ -310,12 +346,15 @@ window.mvStart = async function () {
                 setup.scrollIntoView({block:'center'});
                 setup.querySelector('input')?.focus({preventScroll:true});
             }), button(t('Reload','Neu laden'), async () => {
-                if (discard()) await reload(status?.id || '');
+                if (discard()) {
+                    notify('');
+                    await reload(status?.id || '');
+                }
             }),
             el('span', !status ? '' : state().quantum_pending ? t('Activation incomplete','Aktivierung unvollständig') :
                 !status.active ? t('Inactive draft','Inaktiver Entwurf') :
-                status.paused ? explain('paused') : t('Active','Aktiv')),
-            dirtyLabel, review
+                status.paused ? t('Profile paused','Profil pausiert') : t('Profile active','Profil aktiv')),
+            tunnelState(), dirtyLabel, review
         );
         sync();
         get('nav').replaceChildren(...Object.entries(sections).map(([id,title]) => {
@@ -577,8 +616,11 @@ window.mvStart = async function () {
                 data.catalog.error && explain(data.catalog.error)].filter(Boolean).join(' · '),'warning'));
         }
         const audit = s.audit || {};
-        const problems = [...new Set([s.critical,s.error,quantumIssue(status?.active),...(s.issues || [])].filter(Boolean))];
+        const problems = [...new Set([s.critical,quantumIssue(status?.active),...(s.issues || [])].filter(Boolean))];
         if (problems.length) panel.append(note(explain(problems), 'danger'));
+        if (s.error && s.error !== 'manual_review_required' && !problems.includes(s.error)) {
+            panel.append(note(t('Last failed operation','Letzter fehlgeschlagener Vorgang') + ' · ' + explain(s.error), 'warning'));
+        }
         if (s.quantum_pending) panel.append(note(explain('quantum_pending'), 'warning'));
         if (status?.active && s.current_allowed === false) panel.append(note(explain('excluded_current'), 'danger'));
         if (s.critical) panel.append(note(t('Automation stopped. Compare the native peer, loaded endpoint, baseline and history. Resolve conflicts before recovery.',
@@ -660,7 +702,8 @@ window.mvStart = async function () {
             [t('Next check','Nächste Prüfung'),localDate(wd.next_check)],
             [t('Last rule audit','Letzte Regelprüfung'),audit.errors ? t('Contradiction', 'Widerspruch') :
                 audit.fingerprint ? t('See findings', 'Siehe Befunde') : explain('unchecked')],
-            [t('Manual review','Manuelle Prüfung'),audit.verified ? t('Documented','Dokumentiert') : explain('unchecked')],
+            [t('Manual review','Manuelle Prüfung'),reviewDetail(audit) ||
+                (audit.verified ? t('Documented','Dokumentiert') : explain('unchecked'))],
             [t('Practical kill switch test','Praktischer Kill-Switch-Test'),button(t('See evidence per device','Nachweise pro Gerät ansehen'),() => show('routing'),'link')]
         ]));
         panel.append(columns);
@@ -737,7 +780,7 @@ window.mvStart = async function () {
                 number(r.entry_ms),number(r.e2e_ms),number(r.estimate_ms),number(r.loss,' %'),number(r.jitter),age(r.time),
                 r.history_days,...(two ? [number(r.provider_penalty)] : []),number(r.preference_penalty)])));
         const reapply = status.active?.quantum && !s.pending &&
-            (!quantumSession(s) || s.last_check?.verified === false || s.error);
+            (!quantumSession(s) || s.last_check?.verified === false || s.error === 'quantum_failed');
         const warning = status.draft.quantum ? quantumWarning : quantumProtected() &&
             t('Disable quantum resistance and return to standard WireGuard?', 'Quantenresistenz ausschalten und zu normalem WireGuard zurückkehren?');
         const activate = button(reapply ? t('Reapply and switch now','Erneut anwenden und wechseln') :
@@ -749,13 +792,17 @@ window.mvStart = async function () {
         activate.id = 'mv_apply';
         const outdated = (preview.version && preview.version !== data.catalog.version) || (preview.rev && preview.rev !== status.rev);
         if (outdated) panel.append(note(explain('preview_required'),'warning'));
+        const auditIssue = (s.audit?.errors && 'routing_conflict') || (s.audit?.probe_safe === false && 'probe_path') ||
+            (s.audit && !s.audit.verified && 'manual_review_required');
         const issue = s.critical || quantumIssue(status.draft) || (data.catalog.error === 'catalog_stale' && 'catalog_stale') ||
-            (s.audit?.errors && 'routing_conflict') || (s.audit?.probe_safe === false && 'probe_path') ||
-            (s.audit && !s.audit.verified && 'manual_review_required') || reasons[0];
+            auditIssue || reasons[0];
+        const issueText = code => code === 'manual_review_required' ?
+            [reviewDetail(s.audit),explain(code)].filter(Boolean).join(' · ') : explain(code);
+        const inspectRules = () => button(t('Check routing','Routing prüfen'),() => show('routing'));
         activate.disabled = !!issue || !preview.ranked?.length || !s.audit?.verified || !!outdated;
         if (notificationDraft()) panel.append(notificationButton());
         else if (!status.active || needsReview() || reapply) {
-            const message = issue ? explain(issue) : !activate.disabled ?
+            const message = issue ? issueText(issue) : !activate.disabled ?
                 t('Checks passed. Confirm to switch servers.', 'Prüfungen bestanden. Zum Serverwechsel bestätigen.') :
                 reapply ? t('Check routing and run a preview before reapplying.', 'Vor erneutem Anwenden Routing prüfen und Vorschau starten.') :
                 status.active ? t('Select “Review draft” to check routing and preview the change.',
@@ -766,32 +813,47 @@ window.mvStart = async function () {
             decision.id = 'mv_decision';
             decision.hidden = dirty;
             if (!status.active || issue === 'quantum_guard' || (s.audit && (s.audit.errors || !s.audit.verified || s.audit.probe_safe === false))) {
-                decision.append(button(t('Check routing','Routing prüfen'),() => show('routing')));
+                decision.append(inspectRules());
             }
             if (status.active) {
                 panel.prepend(decision);
                 panel.append(schedule);
             } else panel.append(decision);
             sync();
-        }
+        } else if (auditIssue) panel.prepend(tools(note(issueText(auditIssue),'warning'),inspectRules()));
         if (!status.active || status.paused || s.released || s.quantum_pending) return;
         const actions = tools();
-        if (!s.pending || notificationDraft()) actions.append(button(t('Rotate now','Jetzt rotieren'),() => run('rotate',{},warnIP)));
-        actions.append(button(multi(status.active) ? t('Restore last working pair','Letztes funktionierendes Paar wiederherstellen') :
+        const switchAction = (title, task) => {
+            const action = button(title,task);
+            // A pending draft's audit might concern another scope. The server always rechecks the active binding.
+            action.disabled = !!(s.critical || (!s.pending && auditIssue));
+            return action;
+        };
+        const recovery = status.guard && s.guard_loaded ?
+            t('If two checks confirm an outage, the switch also repairs the tunnel under the saved and loaded kill switch.',
+                'Bestätigen zwei Prüfungen einen Ausfall, wird der Tunnel beim Wechsel unter dem gespeicherten und geladenen Kill Switch repariert.') :
+            t('A healthy tunnel can switch normally. Automatic repair during an outage requires a saved and loaded kill switch.',
+                'Ein intakter Tunnel kann normal wechseln. Für die automatische Reparatur bei Ausfall muss der Kill Switch gespeichert und geladen sein.');
+        const switchPrompt = recovery + '\n' + warnIP;
+        const canRotate = !s.pending || notificationDraft();
+        if (canRotate) actions.append(switchAction(t('Rotate now','Jetzt rotieren'),() => run('rotate',{},switchPrompt)));
+        actions.append(switchAction(multi(status.active) ? t('Restore last working pair','Letztes funktionierendes Paar wiederherstellen') :
             t('Restore last working server','Letzten funktionierenden Server wiederherstellen'),() => run('restore',{},warnIP)));
-        panel.append(el('h3',t('Active rules','Aktive Regeln') + ' · ' + mode(status.active)), actions);
+        panel.append(el('h3',t('Active rules','Aktive Regeln') + ' · ' + mode(status.active)));
+        if (canRotate) panel.append(el('p',recovery));
+        panel.append(actions);
         if (s.pending || two !== multi(status.active)) return;
         const choices = role => [['',two ? (role === 'entry' ? 'Entry' : 'Exit') : relay], ...catalog.relays.filter(r => r[role + '_reasons']?.length === 0)
             .map(r => [r.hostname, r.hostname + ' · ' + (r.provider || unknown)])];
         const entry = selector(two ? 'Entry' : relay,choices('entry'),'',()=>{});
         const exit = two ? selector('Exit',choices('exit'),'',()=>{}) : null;
         const label = two ? t('Switch to this pair','Auf dieses Paar wechseln') : t('Switch to this server','Auf diesen Server wechseln');
-        panel.append(tools(entry,...(two ? [exit] : []),button(label, () => {
+        panel.append(tools(entry,...(two ? [exit] : []),switchAction(label, () => {
             if (!entry.value || (two && !exit.value)) throw new Error(two ?
                 t('Select both relays.', 'Beide Relays auswählen.') : t('Select a server.','Server auswählen.'));
             const selection = two ? {entry:entry.value,exit:exit.value} : {entry:entry.value};
             const destination = two ? entry.value + ' → ' + exit.value : entry.value + ' · UDP 51820';
-            return run('manual',selection, destination + '\n' + warnIP);
+            return run('manual',selection, destination + '\n' + switchPrompt);
         })));
     }
     function renderWatchdog() {
@@ -808,6 +870,8 @@ window.mvStart = async function () {
             field('cooldown',t('Minimum cooldown · 1–120 min','Mindestabstand · 1–120 min'),'number'),
             field('limit', t('Repairs per hour · 1–6','Reparaturen pro Stunde · 1–6'),'number'));
         panel.replaceChildren(el('h3', 'Watchdog'), settings, footer(),
+            el('p',t('Automatic recovery after a confirmed outage requires a saved and loaded kill switch.',
+                'Die automatische Reparatur nach einem bestätigten Ausfall erfordert einen gespeicherten und geladenen Kill Switch.')),
             note(t('ICMP and TCP 443 probes use the tunnel. WAN checks can ping the endpoint. External exit verification uses HTTPS to am.i.mullvad.net and the system DNS resolver. If the probe path is missing, see Routing for the source policy and WAN block.',
                 'ICMP- und TCP-443-Proben nutzen den Tunnel. WAN-Gegenproben können den Endpoint anpingen. Externe Exit-Prüfung per HTTPS an am.i.mullvad.net mit System-DNS. Bei fehlendem Prüfpfad unter Routing die Quellregel und WAN-Sperre prüfen.')),
             table(probeColumns([t('Probe target', 'Prüfziel'),'IPv4','IPv6']),[
@@ -916,6 +980,7 @@ window.mvStart = async function () {
         const row = id === undefined ? next.profiles[0] : next.profiles.find(p => p.id === id);
         // Never bind a stale profile picker to an unrelated remaining profile.
         if (id && !row) notify(t('The selected profile no longer exists.', 'Das gewählte Profil existiert nicht mehr.'), true);
+        else if (row?.id !== status?.id && get('msg').classList.contains('alert-danger')) notify('');
         const [relays, events] = await Promise.all([
             api('status/catalog' + (row ? '/' + row.id : '')),
             row ? api('status/history/' + row.id) : {history:[],checks:[],records:[]}
