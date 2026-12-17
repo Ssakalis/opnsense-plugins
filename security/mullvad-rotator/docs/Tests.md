@@ -1,5 +1,13 @@
 # Testbericht für Mullvad Rotator
 
+## Einstellungen speichern mit 0.6.2
+
+Im [Oberflächentest](https://github.com/Ssakalis/opnsense-plugins/blob/44618d9303c7ccd4299f8889994a441730779e30/security/mullvad-rotator/tests/ui.test.cjs) haben wir bei einem simulierten Multihop-Profil mit Quantenresistenz die geplante Rotation ausgeschaltet. **Einstellungen speichern** schickte genau einen Schreibauftrag. Es gab keine Vorschau, Aktivierung oder Rotation.
+
+Im [Test des Dienstes](https://github.com/Ssakalis/opnsense-plugins/blob/44618d9303c7ccd4299f8889994a441730779e30/security/mullvad-rotator/tests/test_quantum.py) blieben das Serverpaar, die Schlüssel und die MTU unverändert. Ein weiterer Test prüfte, dass ein bereits eingereihter Rotationsauftrag nach dem Abschalten nicht mehr ausgeführt wird. Bei einem neuen Zeitplan werden bereits verstrichene Termine übersprungen.
+
+Der [FreeBSD-Build](https://github.com/Ssakalis/opnsense-plugins/actions/runs/50058367801) prüfte beide Pakete, die Installation aus einer signierten Testquelle und die MTU an einer isolierten WireGuard-Schnittstelle. Die Server waren simuliert.
+
 ## Live-Test mit 0.6.1
 
 **Der Rotator passte die MTU bei jedem Wechsel automatisch an.** Am 16. Dezember 2026 haben wir Plugin und Hilfsprogramm über die signierte Paketquelle von 0.6.0 auf 0.6.1 aktualisiert. Der Test lief auf OPNsense CE 26.7.11p1 mit einem IPv4-Client. Das MTU-Feld in WireGuard war leer. Die laufende Schnittstelle hatte vor dem Test eine MTU von 1420 Byte.
