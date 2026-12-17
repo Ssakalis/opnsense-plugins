@@ -234,3 +234,50 @@ Bei jedem Fall den Kontrolltunnel, die Standardroute und das Kontrollgerät verg
 3. [Statusglocke](Notifications.md) auswählen und nach der Freigabe eine Testmeldung senden. Testsperre und Sichtbarkeit mit Leserechten prüfen. Für externe Tests ausschließlich dedizierte, kontrollierte Empfänger mit neuen Sendetokens verwenden. Pro Kanal Zustellung, Zertifikatsfehler, Störung, Erholung, Wiederholungsunterdrückung und lokale Zusammenfassung prüfen. Eine Zustellstörung darf keinen Tunnelwechsel auslösen.
 4. Eine auf den Peer-Abschnitt reduzierte Testdatei abgleichen. Im Netzwerkprotokoll des Browsers darf keine Datei versendet werden. Vor dem Speichern die Zuordnung zur vorhandenen Instanz prüfen. Einstellungsänderungen abbrechen und kontrollieren, dass die Firewall unverändert bleibt. [DNS-Filter](Mullvad.md) mit harmlosen Testdomains in beiden IP-Familien prüfen.
 5. [Signierte Entwicklungspakete](../../../distribution/README.md) an einer isolierten Quelle aktivieren. Vor und nach Neustart mit der Firmwareverwaltung aktualisieren. Signaturfehler, Wechsel auf einen neueren stabilen Stand und Entfernen der Quelle prüfen. Andere Quellen und der Kontrolltunnel müssen unverändert bleiben.
+
+## Wiederholbare Abnahme für 0.6.5
+
+**Ausstehende Betriebsprüfung.** Nur im Netz aus „Aufbau und Voraussetzungen“ durchführen. Vor jeder Variante Snapshot inklusive geschütztem `/conf` zurückspielen. Managementkonsole, zweite Instanz und beide Uplinks vor dem ersten Eingriff kontrollieren. Für die beobachteten Störungen Automatik vorher pausieren. Während manueller Eingriffe keine Tests an produktiven Geräten. Die folgenden Bezeichner durch die eigenen Laborwerte ersetzen.
+
+### Paket und Wiederanlauf
+
+Für jeden Ausgangsstand 0.6.3 und 0.6.4 eine VM mit Plugin allein und eine mit exakt zugehörigem Helfer vorbereiten. Jeweils ein aktives und ein pausiertes Profil mit unveränderten Freigaben, gespeichertem Entwurf und künftigem Termin prüfen. Vorher und nachher in der lokalen Konsole ausführen.
+
+```sh
+opnsense-version -a
+freebsd-version -ku
+php -v
+php --ri phalcon
+python3 -V
+pkg query '%n %v %q' os-mullvad-rotator
+pkg info -e mullvad-rotator-pq && pkg query '%n %v %q' mullvad-rotator-pq
+ifconfig wg7 | head -n 1
+ifconfig wg3 | head -n 1
+pfctl -si
+pfctl -vvsr | grep -E -A 1 'MV_NO_WAN_|route-to \(wg7 '
+```
+
+In einer VM mit **separater, bereits vertrauenswürdig eingerichteter Testquelle** das [geprüfte Paketpaar](../../../distribution/README.md) verwenden. Prüfwerte, Commit und Quellbaum für beide Pakete vergleichen. Zuerst den Solverplan prüfen. Nur bei ausschließlich erwarteten Aktualisierungen auf 0.6.5 fortfahren.
+
+```sh
+set -- os-mullvad-rotator
+if pkg info -e mullvad-rotator-pq; then set -- "$@" mullvad-rotator-pq; fi
+pkg upgrade -n -r SsakalisPlugins "$@"
+pkg upgrade -U -r SsakalisPlugins "$@"
+pkg check -s "$@"
+```
+
+Alternativ das [manuelle Paket](Build.md) ausschließlich in einer Wegwerf-VM mit verifizierter Herkunft testen. Sollzustand nach der Installation sind dieselben UUIDs, dieselbe Pause, Freigabe, alte MTU-Bindung, Sperrzeiten, Zeitplan, Tagesbuchung, Kill-Switch-Regeln und derselbe Peer. Der Helfer bleibt bei der Einzelinstallation abwesend. Ohne bestätigte Prüfung des verwalteten Pakets ist PQ gesperrt. Die lokale Nachprüfung ausdrücklich starten. Einen Prozessabbruch vor und nach einer nativen Änderung mit dem Testmodell aus `tests/test_upgrade.py` und anschließend mit VM-Snapshots prüfen. Ein bereits gebuchter Tag und Reparaturzyklus dürfen keinen zweiten unabhängigen Auftrag zulassen.
+
+### Sollwerte und Nachweise je Durchlauf
+
+| Versuch | Handlung im Labor | Erwartung und Nachweis |
+|---|---|---|
+| Gesunder Pfad | Single-Hop und Multihop getrennt aktivieren, danach PQ nur in den Varianten mit geprüftem Helfer. Alle Befehle aus A und B wiederholen. | A und B zeigen den erwarteten Exit und vorgesehenen DNS-Weg. C bleibt auf seinem bisherigen Weg. Zweite WG-Instanz ohne Unterbrechung, unveränderte Endpoints und steigende Zähler. |
+| Stiller Tunnel | Wie unter C nur den Transport des Testtunnels am Laborgegenüber unterbrechen. Monitoring noch aktiv halten. | Frische geschützte externe Verbindungen scheitern, lokale Dienste und C funktionieren. Für den getrennten Reparaturtest Automation nur kontrolliert wieder freigeben. Keine Reparatur nach einer Einzelprobe. |
+| Gateway down | Gateway nachweislich down, Regelneuberechnung abwarten. Beide Skip-Einstellungen in getrennten Snapshots. | Jeden WAN-Block, Schutz der Routerquelle und WG-Policy getrennt vergleichen. Ohne Prüfpfad kein Eingriff. Mit fehlendem LAN-Pass greift die nachgeordnete Sperre. |
+| Antwort nach wirksamer Filteränderung verloren | Bei abgetrennten Clients mit `test_guard_transaction.py` die Fehlerpunkte wiederholen. In einer instrumentierten Wegwerf-VM nur die Rückmeldung des Laboradapters nach dem Reload unterdrücken. Neuen und alten Plan jeweils an beiden Uplinks prüfen. | Abschalten bleibt fehlgeschlagen. Vorheriger Schutz muss erneut geladen und belegt sein oder dauerhaft als unbestätigt erscheinen. Fremde Revision nie anwenden. Erst nach manueller Prüfung „Schutz abgleichen“. |
+| Abbruch, Helfer und Katalog | Neustart mit offenem Vorgang, leerem flüchtigem Laufzeitverzeichnis, nicht verfügbarem oder gesperrtem Helfer. Katalog und Rotation am selben Tag fällig werden lassen. | Kein zweiter Wechsel, keine klassische Ersatzsitzung für PQ. Vorübergehende Katalogstörung verdrängt die Überwachung nicht. Nur eindeutig belegte Ziele übernehmen. |
+| Rückkehr | Ausfall aufheben. Schutz, neuen Datenpfad und Exit belegen. Erst dann Zeitplan aktivieren, nächsten Termin abwarten. | Ein bestätigter Tageswechsel, korrekte lokale Tagesbuchung. Nach Verlassen von PQ-Multihop ursprüngliche MTU. Widget und Übersicht stimmen bei gleicher Aktion überein. |
+
+Für jeden Versuch je Client und Familie die frischen TLS-, DNS- und lokalen Gegenproben aus B verwenden. Auf beiden Uplinks die zielbezogenen Blockzähler und bei Bedarf den eng gefilterten Mitschnitt aus C abgleichen. Auch den Kontrollclient zeitgleich prüfen. „Nur IPv4“ lässt IPv6 ausdrücklich ungeprüft. Je Zeile Zeit, Variante, Regelkennungen, Zählerdifferenz, beobachteten Datenweg und Ergebnis getrennt dokumentieren. Unbeobachtete Fälle als „nicht praktisch geprüft“ kennzeichnen. Bei einem Leak Clients isoliert lassen und auf den letzten konsistenten VM-Stand zurückgehen.

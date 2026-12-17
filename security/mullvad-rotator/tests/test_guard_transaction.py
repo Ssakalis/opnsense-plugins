@@ -1,0 +1,297 @@
+"""Model and running PF state diverge independently. Simulate process loss with BaseException."""
+import unittest
+from unittest.mock import patch
+
+import test_engine as lab
+
+
+class GuardChanges(unittest.TestCase):
+    def setUp(self):
+        self.fresh()
+
+    def fresh(self):
+        self.t = t = lab.Transaction()
+        t.setUp()
+        self.addCleanup(t.doCleanups)
+        t.setup_review()
+        self.plan = dict(sources=['10.0.0.2', 'fe80::2'], lan='lan', uplinks=['wan', 'wan2'])
+        self.row = t.lab.rows[t.key]
+        self.row['guard'] = self.plan
+        self.loaded = dict.fromkeys(self.plan['uplinks'], self.plan)
+        self.calls = []
+        self.failure = None
+        self.hash = 'config'
+        self.bind()
+        self.enterContext(patch('routing.guard_loaded', self.pf))
+
+    def bind(self):
+        self.t.service.native = self.native
+        self.t.service.kwargs['audit'] = lambda p, inv: dict(self.t.lab.audit(p, inv), guard_plan=self.plan)
+
+    def restart(self):
+        self.t.restart()
+        self.bind()
+
+    def pf(self, key, plan, inv):
+        return self.failure != 'unreadable' and all(v == plan for v in self.loaded.values())
+
+    def native(self, op, **args):
+        if op == 'check':
+            return self.t.lab.native(op, **args) | dict(supported=True, ha=False, routing_hash=self.hash,
+                guards={self.t.key: self.row['guard']})
+        if op == 'guard':
+            self.assertEqual(self.row['rev'], args['rev'])
+            self.calls.append('restore' if args['restore'] else 'save')
+            if self.failure in ('refused', 'unreadable'):
+                raise ValueError('model_validation')
+            self.row.update(rev=args['next_rev'], guard=args['guard'])
+            if self.failure == self.calls[-1]:
+                raise lab.Crash()
+            if self.failure == 'save_timeout' and not args['restore']:
+                raise TimeoutError
+            return {}
+        if op == 'reload_guard':
+            self.calls.append('reload')
+            self.loaded = dict.fromkeys(self.plan['uplinks'], self.row['guard'])
+            if self.row['guard'] is None:
+                if self.failure == 'reload':
+                    raise lab.Crash()
+                if self.failure == 'admin':
+                    self.row['rev'] = 'f' * 32
+                if self.failure == 'lan':
+                    self.hash = 'different'
+                if self.failure:
+                    raise TimeoutError
+            elif self.failure == 'partial':
+                self.loaded['wan2'] = None
+            elif self.failure == 'second':
+                raise TimeoutError
+            return {}
+        return self.t.lab.native(op, **args)
+
+    def disable(self):
+        return self.t.act('guard', enabled=False, plan=None)
+
+    def retry(self):
+        return self.t.act('guard', enabled=True, plan=self.plan)
+
+    def confirmed(self):
+        return all(v == self.plan for v in self.loaded.values()) and self.row['guard'] == self.plan
+
+    def test_refused_save_preserves_exact_current_proof_only(self):
+        before = self.t.eng().state['records']
+        self.failure = 'refused'
+        with self.assertRaisesRegex(ValueError, 'model_validation'):
+            self.disable()
+        self.assertEqual(self.calls, ['save'])
+        self.assertTrue(self.confirmed())
+        self.assertEqual(self.t.eng().state['records'], before)
+
+    def test_unreadable_protection_is_never_reapproved(self):
+        self.failure = 'unreadable'
+        with self.assertRaises(ValueError):
+            self.disable()
+        self.restart()
+        self.assertTrue(self.t.eng().guard_pending())
+        self.assertFalse(self.t.service.index()['profiles'][0]['state']['guard_loaded'])
+
+    def test_second_reload_fails_and_targeted_retry_is_only_write(self):
+        self.failure = 'partial'
+        with self.assertRaisesRegex(ValueError, 'guard_unconfirmed'):
+            self.disable()
+        self.restart()
+        self.assertEqual(self.calls, ['save', 'reload', 'restore', 'reload'])
+        status = self.t.service.index()['profiles'][0]['state']
+        self.assertEqual(status['guard_status'], 'unconfirmed')
+        self.assertFalse(status['guard_loaded'])
+        for action in ('clear', 'activate', 'resume', 'watchdog', 'rotate', 'record'):
+            with self.assertRaisesRegex(ValueError, 'guard_unconfirmed'):
+                self.t.act(action)
+        self.assertFalse(self.t.act('audit')['verified'])
+        self.failure = None
+        self.assertTrue(self.retry()['enabled'])
+        self.assertTrue(self.confirmed())
+        self.assertFalse(self.t.eng().guard_pending())
+        self.assertFalse(self.t.act('audit')['verified'])
+        self.assertFalse(self.t.lab.actions)
+
+    def test_delayed_response_does_not_restore_after_foreign_revision(self):
+        for failure in ('lan', 'admin'):
+            with self.subTest(failure=failure):
+                if failure == 'admin':
+                    self.fresh()
+                self.failure = failure
+                with self.assertRaisesRegex(ValueError, 'guard_unconfirmed'):
+                    self.disable()
+                self.assertEqual(self.calls, ['save', 'reload'])
+                self.restart()
+                with self.assertRaises(ValueError):
+                    self.retry()
+                self.assertEqual(self.calls, ['save', 'reload'])
+
+    def test_save_timeout_and_crashes_reconcile_only_own_state(self):
+        for failure in ('save_timeout', 'save', 'reload', 'restore', 'second'):
+            with self.subTest(failure=failure):
+                if failure != 'save_timeout':
+                    self.fresh()
+                self.failure = failure
+                with self.assertRaises((ValueError, lab.Crash)):
+                    self.disable()
+                self.restart()
+                self.failure = None
+                if self.t.eng().guard_pending():
+                    self.retry()
+                self.assertTrue(self.confirmed())
+                self.assertFalse(self.t.eng().guard_pending())
+                self.assertFalse(self.t.act('audit')['verified'])
+                self.assertEqual(self.calls.count('restore'), 1)
+
+    def test_journal_write_failure_prevents_save(self):
+        old = self.t.store.write
+
+        def write(key, *args, **kwargs):
+            if key.startswith('guard-'):
+                raise OSError('full')
+            return old(key, *args, **kwargs)
+        with patch.object(self.t.store, 'write', write), self.assertRaises(OSError):
+            self.disable()
+        self.assertFalse(self.calls)
+        self.assertTrue(self.confirmed())
+
+    def test_read_responses_are_bound_to_selection(self):
+        for kind in ('history', 'catalog'):
+            response = self.t.service.request(kind, dict(id=self.t.key))
+            self.assertEqual((response.get('id'), response.get('rev')), (self.t.key, self.row['rev']))
+
+    def test_confirmed_removal_crash_cleans_journal_without_reenabling(self):
+        write = self.t.store.write
+
+        def interrupt(key, data, *args):
+            if key.startswith('guard-') and data is None:
+                raise lab.Crash()
+            write(key, data, *args)
+        with patch.object(self.t.store, 'write', interrupt), self.assertRaises(lab.Crash):
+            self.disable()
+        self.restart()
+        self.assertTrue(self.t.eng().guard_interrupted())
+        self.t.eng().reconcile_guard(None)
+        self.assertFalse(self.t.eng().guard_pending())
+        self.assertIsNone(self.row['guard'])
+        self.assertEqual(self.calls, ['save', 'reload'])
+
+    def test_confirmed_restore_lost_response_and_both_guard_types(self):
+        for managed in (False, True):
+            with self.subTest(managed=managed):
+                if managed:
+                    self.fresh()
+                    self.plan['managed'] = dict(probe='10.1.1.2')
+                self.failure = 'second'
+                with self.assertRaisesRegex(ValueError, 'guard_restored'):
+                    self.disable()
+                self.assertEqual(self.calls, ['save', 'reload', 'restore', 'reload'])
+                self.assertTrue(self.confirmed())
+                self.assertFalse(self.t.eng().guard_pending())
+                self.assertEqual(self.t.eng().state['guard_status'], 'restored')
+
+    def test_every_open_phase_recovers_once_after_power_loss(self):
+        for phase in ('saving', 'saved', 'loading', 'restoring', 'reloading'):
+            with self.subTest(phase=phase):
+                if phase != 'saving':
+                    self.fresh()
+                write = self.t.store.write
+
+                def interrupt(key, data, *args):
+                    write(key, data, *args)
+                    if key.startswith('guard-') and data and data['payload']['phase'] == phase:
+                        raise lab.Crash()
+                self.failure = 'timeout'
+                with patch.object(self.t.store, 'write', interrupt), self.assertRaises(lab.Crash):
+                    self.disable()
+                self.restart()
+                self.failure = None
+                self.t.service.tick(boot=True)
+                self.assertEqual(len(self.t.jobs), 1)
+                self.t.service.worker(self.t.jobs.pop())
+                self.assertTrue(self.confirmed())
+                self.assertFalse(self.t.eng().guard_pending())
+                self.assertFalse(self.t.act('audit')['verified'])
+                self.assertLessEqual(self.calls.count('restore'), 1)
+                self.assertFalse(self.t.lab.actions)
+
+    def test_lost_enable_response_checks_loaded_state_and_never_undoes(self):
+        self.row['guard'] = None
+        self.loaded = dict.fromkeys(self.plan['uplinks'])
+        self.t.act('audit')
+        self.failure = 'second'
+        with patch('routing.guard_loaded', wraps=self.pf) as check, self.assertRaisesRegex(ValueError, 'guard_unconfirmed'):
+            self.retry()
+        self.assertTrue(check.called)
+        self.assertTrue(self.confirmed())
+        self.assertTrue(self.t.eng().guard_pending())
+        self.assertEqual(self.calls, ['save', 'reload'])
+        self.failure = None
+        self.retry()
+        self.assertEqual(self.calls, ['save', 'reload', 'reload'])
+
+    def test_leak_and_explicit_revocation_survive_restart(self):
+        e = self.t.eng()
+        e.revoke_protection()
+        e.state['records'].append(dict(e.state['records'][0], result='leak', scenario='down',
+                                       device='A', revoked=False))
+        e.persist()
+        self.failure = 'reload'
+        with self.assertRaises(lab.Crash):
+            self.disable()
+        self.restart()
+        self.failure = None
+        self.retry()
+        self.assertEqual(self.t.eng().state['protection'], '')
+        self.assertEqual(self.t.eng().state['records'][-1]['result'], 'leak')
+        self.assertFalse(self.t.act('audit')['verified'])
+
+    def test_committed_lan_postimage_recovered_without_replaying_edit(self):
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                if changed:
+                    self.fresh()
+                self.row['guard'] = None
+                self.loaded = dict.fromkeys(self.plan['uplinks'])
+                self.plan['managed'] = dict(probe='10.1.1.2')
+                self.t.act('audit')
+
+                def timeout(op, **args):
+                    result = self.native(op, **args)
+                    if op == 'guard':
+                        self.hash = 'lan-saved'
+                        post = args['next_rev'] + ':' + self.hash + ':' + str(self.t.lab.rev)
+                        self.row['rev'] = lab.hashlib.sha256(post.encode()).hexdigest()[:32]
+                        raise lab.Crash()
+                    return result
+
+                self.t.service.native = timeout
+                with self.assertRaises(lab.Crash):
+                    self.retry()
+                self.restart()
+                if changed:
+                    self.hash = 'foreign'
+                    with self.assertRaisesRegex(ValueError, 'guard_unconfirmed'):
+                        self.retry()
+                    self.assertEqual(self.calls, ['save'])
+                else:
+                    self.retry()
+                    self.assertTrue(self.confirmed())
+                    self.assertEqual(self.calls, ['save', 'reload'])
+
+    def test_write_pressure_cannot_prevent_already_journaled_restore(self):
+        write = self.t.store.write
+
+        def pressure(key, data, *args):
+            if key == self.t.key and self.calls == ['save', 'reload']:
+                raise OSError('full')
+            write(key, data, *args)
+
+        self.failure = 'timeout'
+        with patch.object(self.t.store, 'write', pressure), self.assertRaisesRegex(ValueError, 'guard_restored'):
+            self.disable()
+        self.assertTrue(self.confirmed())
+        self.assertFalse(self.t.act('audit')['verified'])

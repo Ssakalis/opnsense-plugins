@@ -416,6 +416,16 @@ function applyTarget(array $req, callable $inspect, Backend $backend): array
 function dispatch(array $req): array
 {
     if ($req['op'] === 'reload_guard') {
+        $inventory = inspect($req);
+        $id = $req['profile']['id'] ?? '';
+        if (
+            !uuid($id) || !$inventory['supported'] || $inventory['ha'] ||
+            $inventory['revision'] !== ($req['revision'] ?? null) ||
+            $inventory['routing_hash'] !== ($req['routing_hash'] ?? null) ||
+            !array_key_exists('guard', $req) || (((array)$inventory['guards'])[$id] ?? null) != $req['guard']
+        ) {
+            throw new Refusal('routing_changed');
+        }
         if (trim((new Backend())->configdRun('filter reload skip_alias')) !== 'OK') {
             throw new Refusal('guard_reload');
         }

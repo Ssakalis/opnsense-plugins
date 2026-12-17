@@ -7,9 +7,7 @@ import json
 import os
 from pathlib import Path
 import select
-import stat
 import subprocess
-import sys
 
 from catalog import valid_key
 from storage import require
@@ -28,14 +26,8 @@ def marker(entry, exit_key):
 
 
 def available():
-    try:
-        attrs = HELPER.lstat()
-        return (sys.platform.startswith('freebsd') and stat.S_ISREG(attrs.st_mode)
-                and attrs.st_uid == 0 and not attrs.st_mode & 0o022 and os.access(HELPER, os.X_OK)
-                and subprocess.check_output([str(HELPER), 'version'], env={}, timeout=2,
-                                            stderr=subprocess.DEVNULL) == b'mvr-pq-2\n')
-    except (OSError, subprocess.SubprocessError):
-        return False
+    from companion import status
+    return status(execution=True) in ('verified', 'manual')
 
 
 def multihop(p):
@@ -120,30 +112,37 @@ def connect(store, p, source, target, relays, pair, recheck):
     request = dict(Device='wg' + str(p['instance']), Source=source, Port=target['serverport'],
                    EntryIP=target['serveraddress'], EntryKey=entry['pubkey'], ExitKey=exit_relay['pubkey'],
                    ExitIP=exit_relay['ipv4_addr_in'] if p['multihop'] else target['serveraddress'])
-    require(available(), 'quantum_unavailable')
-    proc = subprocess.Popen([str(HELPER)], env={'GOMAXPROCS': '2'}, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+    # A concurrent package action must finish before this negotiation can start.
+    # Do not keep the lock during the network exchange.
+    with store.lock('helper', shared=True):
+        require(available(), 'quantum_unavailable')
+        proc = subprocess.Popen([str(HELPER)], env={'GOMAXPROCS': '2'}, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
     done = False
     try:
         proc.stdin.write(json.dumps(request).encode('ascii') + b'\n')
         proc.stdin.flush()
         require(_line(proc, 60) == b'ready mvr-pq-2\n', 'quantum_failed')
-        with store.lock('publication', shared=True, wait=True), store.lock('config', wait=True):
-            recheck()
-            proc.stdin.write(b'commit\n')
-            proc.stdin.close()
-            receipt = json.loads(_line(proc, 32))
-            local, endpoint = receipt['local'], receipt['endpoint']
-            host, port = endpoint.rsplit(':', 1)
-            require(receipt['suite'] == SUITE and valid_key(local) and 1 <= int(port) <= 65535
-                    and (host == '127.0.0.1' if p['multihop'] else
-                         ipaddress.ip_address(host.strip('[]')) == ipaddress.ip_address(request['EntryIP'])
-                         and port == '51820'), 'quantum_failed')
-            if not p['multihop']:
-                require(proc.wait(timeout=3) == 0, 'quantum_failed')
-            store.write('pq-' + p['id'], dict(local=local, endpoint=endpoint, peer=request['ExitKey'],
-                                             target=target, multi=p['multihop'], pid=proc.pid, suite=SUITE), True)
-            done = True
+        # Revalidate outside the configuration lock. A failed package check
+        # while the helper was negotiating must veto even a ready process.
+        with store.lock('helper', shared=True):
+            require(available(), 'quantum_unavailable')
+            with store.lock('publication', shared=True, wait=True), store.lock('config', wait=True):
+                recheck()
+                proc.stdin.write(b'commit\n')
+                proc.stdin.close()
+                receipt = json.loads(_line(proc, 32))
+                local, endpoint = receipt['local'], receipt['endpoint']
+                host, port = endpoint.rsplit(':', 1)
+                require(receipt['suite'] == SUITE and valid_key(local) and 1 <= int(port) <= 65535
+                        and (host == '127.0.0.1' if p['multihop'] else
+                             ipaddress.ip_address(host.strip('[]')) == ipaddress.ip_address(request['EntryIP'])
+                             and port == '51820'), 'quantum_failed')
+                if not p['multihop']:
+                    require(proc.wait(timeout=3) == 0, 'quantum_failed')
+                store.write('pq-' + p['id'], dict(local=local, endpoint=endpoint, peer=request['ExitKey'],
+                                                 target=target, multi=p['multihop'], pid=proc.pid, suite=SUITE), True)
+                done = True
     except (OSError, KeyError, TypeError, subprocess.SubprocessError, json.JSONDecodeError):
         raise ValueError('quantum_failed') from None
     finally:

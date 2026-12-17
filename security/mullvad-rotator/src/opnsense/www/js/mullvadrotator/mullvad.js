@@ -295,7 +295,7 @@ window.mvMullvad = function (context) {
                 'Vorhandene Ausschlüsse und weitere Filter bleiben wirksam. Enge Auswahlen können Wechsel verhindern. Gateway-Zuordnung prüfen und nach dem Speichern die Vorschau aufrufen.'
             )));
             if (restrict.control.disabled) result.append(note(ruleConflict, 'warning'));
-            const use = button(t('Use in draft', 'In Entwurf übernehmen'), () => {
+            const use = button(t('Use in draft', 'In Entwurf übernehmen'), async () => {
                 if (serial !== selection || !parent.isConnected) return;
                 if (!fresh()) throw new Error(stale);
                 const values = {server:server.uuid, peer:peer.uuid, instance:server.instance,
@@ -311,7 +311,8 @@ window.mvMullvad = function (context) {
                     server.name + ' · ' + server.interface + ' · ' + path + ' · IPv' + outer];
                 if (different) message.push(t('Select gateways again.', 'Gateways erneut auswählen.'));
                 if (restrict.control.checked) message.push(restrict.label.textContent);
-                if (!window.confirm(message.join('\n'))) return;
+                if (!await context.confirm(message.join('\n'))) return;
+                if (serial !== selection || !use.isConnected || !fresh()) return;
                 for (const [key, value] of Object.entries(values)) change(key, value);
                 redraw();
                 notify(t('Draft updated locally. Check all fields before saving.',

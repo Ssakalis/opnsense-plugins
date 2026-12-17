@@ -140,6 +140,7 @@ class DashboardTests(unittest.TestCase):
         self.lab.rows[self.key]['draft']['multihop'] = True
         item = self.card()
         self.assertTrue(item['pending'])
+        self.assertEqual(item['rotate_block'], 'draft_pending')
         self.assertFalse(item['multihop'])
         self.assertFalse(item['can_rotate'])
         self.lab.matches = False
@@ -171,6 +172,28 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual([s['passed'] for s in item['samples'][-3:]], [1, 0, None])
         self.assertTrue(item['stale'])
         self.assertEqual(item['status'], 'unverifiable')
+
+    def test_unfinished_guard_change_survives_runtime_reset_and_only_allows_diagnosis(self):
+        self.store.write('guard-' + self.key, dict(incomplete=True))
+        self.store.write(self.key, None, True)
+        item = self.card()
+        self.assertFalse(item['can_rotate'])
+        self.assertFalse(item['can_check'])
+        self.assertEqual(item['rotate_block'], 'guard_unconfirmed')
+        self.assertEqual(self.store.read('guard-' + self.key), dict(incomplete=True))
+
+    def test_valid_cached_catalog_after_refresh_error_and_hard_freshness_limit(self):
+        self.store.write('refresh', dict(status='failed', error='timeout', finished=self.lab.now,
+                                         attempts=[self.lab.now]))
+        self.assertTrue(self.card()['can_rotate'])
+        for delta in (1, -72 * 3600 - 1):
+            cached = dict(self.lab.load(self.lab.now), fetched=self.lab.now + delta)
+            with patch.object(self.lab, 'load', return_value=cached):
+                self.assertFalse(self.card()['can_rotate'])
+                item = self.card()
+                self.assertEqual(item['rotate_block'], 'catalog_stale')
+                self.assertEqual(item['schedule_status'], 'waiting_catalog')
+                self.assertEqual(item['next_run'], self.lab.now + 300)
 
     def test_dashboard_no_automation_after_critical_record_or_pause(self):
         self.lab.rows[self.key]['paused'] = True

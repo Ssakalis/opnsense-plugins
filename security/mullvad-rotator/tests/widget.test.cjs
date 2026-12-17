@@ -217,3 +217,22 @@ widgetTest('Delayed GET from before a job cannot overwrite newer data or revive 
     assert.match(doc.body.textContent,/Review required/);
     assert.doesNotMatch(doc.body.textContent,/Rotate now/);
 });
+
+widgetTest('Disabled rotation explains the backend decision without posting, DE/EN', async t => {
+    for (const [lang, text] of [['de', 'Prüfpfad fehlt'], ['en', 'Missing probe path']]) {
+        const {doc, requests} = await page(t, lang, true, [{...base, can_rotate:false,rotate_block:'probe_path'}]);
+        assert.match(doc.body.textContent, new RegExp(text));
+        assert.equal(doc.querySelector('[data-key="rotate"]'), null);
+        assert.equal(requests.filter(r=>r.type==='POST').length, 0);
+    }
+});
+
+widgetTest('Confirmation is bound to the displayed profile, instance and revision', async t => {
+    const row = {...base};
+    const {widget,w,requests}=await page(t,'en',true,[row]);
+    let question;
+    w.confirm = text => {question = text; row.rev = 'b'.repeat(32); return true;};
+    await widget.run('rotate',row);
+    assert.match(question, /Home · wg7/);
+    assert.ok(!requests.some(r=>r.type==='POST'));
+});

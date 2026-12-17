@@ -14,6 +14,11 @@ class ServiceController extends BridgeController
         return $this->dispatchRequest('manual');
     }
 
+    public function reassignAction()
+    {
+        return $this->dispatchRequest('reassign');
+    }
+
     public function restoreAction()
     {
         return $this->dispatchRequest('restore');

@@ -10,7 +10,9 @@ Never attach firewall backups, `config.xml`, WireGuard dumps, private or preshar
 
 ## Deployment status
 
-Mullvad Rotator 0.6.4 targets OPNsense CE 26.7 amd64. For the [stable channel](distribution/README.md#stable-channel-installation), independently authenticate the SHA-256 fingerprint of the public PEM before registration. A key and fingerprint obtained from the same download source cannot establish trust. Stop if the fingerprint, release commit, signature or expected package version differs. Report suspected key compromise privately.
+Mullvad Rotator source version 0.6.5 targets OPNsense CE 26.7 amd64. Confirm availability in the verified channel before planning an upgrade. For the [stable channel](distribution/README.md#stable-channel-installation), independently authenticate the SHA-256 fingerprint of the public PEM before registration. A key and fingerprint obtained from the same download source cannot establish trust. Stop if the fingerprint, release commit, signature or expected package version differs. Report suspected key compromise privately.
+
+If protection is unconfirmed, keep affected clients offline. Check pending firewall changes and loaded rules on every uplink before reconciling protection. A failed helper integrity check blocks quantum sessions until authorized verification succeeds.
 
 The stable channel identifies the package stream. The [0.6.0 live test](security/mullvad-rotator/docs/Tests.md) covered a signed upgrade on OPNsense and hybrid ML-KEM-1024 and HQC-256 sessions with one and two relays. The interface outage test covered one IPv4 client using multihop. IPv6, silent tunnel failures and long-term operation remain unverified. Keep encrypted backups outside the repository and test on an isolated firewall with independent management access. Verify the control tunnel and client routing during failures before relying on automation. Quantum resistance remains experimental, disabled by default and intended only for isolated lab tests.
 

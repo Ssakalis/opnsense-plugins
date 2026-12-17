@@ -6,15 +6,19 @@
 
 Diese Sammlung enthält unabhängige Plugins für OPNsense. Jedes Plugin hat ein eigenes Verzeichnis unter seiner Kategorie, eine eigene Versionsnummer, Tests und eine Anleitung zum Paketbau.
 
-| Plugin | Funktion | Ziel und Stand |
+| Plugin | Funktion | Ziel und Quellstand |
 | --- | --- | --- |
-| [os-mullvad-rotator](security/mullvad-rotator/README.md) | Serverwechsel für bestehende Mullvad-WireGuard-Tunnel, Zeitplan, Watchdog und ein Assistent für selektives Routing | OPNsense CE 26.7 amd64 · [0.6.4](security/mullvad-rotator/CHANGELOG.md) |
+| [os-mullvad-rotator](security/mullvad-rotator/README.md) | Serverwechsel für bestehende Mullvad-WireGuard-Tunnel, Zeitplan, Watchdog und ein Assistent für selektives Routing | OPNsense CE 26.7 amd64 · [0.6.5](security/mullvad-rotator/CHANGELOG.md) |
 
 [Über den signierten Stable-Kanal installieren](security/mullvad-rotator/README.md#installation-aus-dem-stable-kanal) · [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releases) · [Schnellstart für ein Gerät](security/mullvad-rotator/docs/Schnellstart.md)
 
 Vor der ersten Installation den Fingerabdruck des öffentlichen Schlüssels über einen unabhängigen, vertrauenswürdigen Kontakt bestätigen. Der [Live-Test mit 0.6.0](security/mullvad-rotator/docs/Tests.md) dokumentiert Single-Hop und Multihop mit ML-KEM-1024 und HQC-256 und den IPv4-Ausfalltest für einen Client.
 
-### Neu in 0.6.4
+### Neu in 0.6.5
+
+Der Rotator prüft nach unterbrochenen Filteränderungen den tatsächlichen Schutz. Bei unbestätigtem Schutz bleiben Änderungen gesperrt. Die Tagesrotation wartet auf laufende Katalogabrufe, und bei entfernten Relays ist eine geprüfte Neuzuordnung möglich. Die [Änderungsliste](security/mullvad-rotator/CHANGELOG.md) beschreibt den Quellstand. Für die Installation gilt die separat freigegebene Version im signierten Paketkanal.
+
+### Seit 0.6.4
 
 Bei nachweislich unverändertem Schutz und aktivem Kill Switch gilt die bisherige [manuelle Konfigurationsprüfung](security/mullvad-rotator/docs/Routing.md#6-prüfung-und-freigabe) auch für den nächsten Serverwechsel und den Watchdog. Vor jedem Eingriff prüft der Rotator die geladenen Regeln erneut. Bei einer Sperre steht der Grund direkt an den Schaltflächen.
 
@@ -87,9 +91,9 @@ Die Auswahl eines Quellalias routet keine Geräte. Richte Freigaben, NAT, DNS un
 
 This collection hosts independent community plugins for OPNsense. Each category contains self-contained plugin directories with versioned source, build instructions and tests.
 
-| Plugin | Purpose | Target and status |
+| Plugin | Purpose | Target and source version |
 | --- | --- | --- |
-| [os-mullvad-rotator](security/mullvad-rotator/README.en.md) | Rotate an existing Mullvad WireGuard peer, schedule checks and review selective routing | OPNsense CE 26.7 amd64 · [0.6.4](security/mullvad-rotator/CHANGELOG.md) |
+| [os-mullvad-rotator](security/mullvad-rotator/README.en.md) | Rotate an existing Mullvad WireGuard peer, schedule checks and review selective routing | OPNsense CE 26.7 amd64 · [0.6.5](security/mullvad-rotator/CHANGELOG.md) |
 
 [Install from the signed stable channel](distribution/README.md#stable-channel-installation) · [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releases)
 
@@ -105,7 +109,9 @@ The optional [kill switch](security/mullvad-rotator/docs/Routing.md) blocks dire
 
 The experimental [Quantum resistance](security/mullvad-rotator/README.en.md#experimental-quantum-resistance) switch enables ML-KEM-1024 and HQC-256 together on each hop. It defaults to off and requires a matching FreeBSD helper and full IPv4 kill switch protection. Use a dedicated test tunnel. If you used this feature in 0.5.x, upgrade both packages together and negotiate a new session.
 
-In 0.6.4, manual rotation and the optional watchdog can reuse a previous configuration review when the Rotator verifies unchanged protection and an active kill switch. It checks the loaded rules before changing a peer and shows blocking conditions beside the rotation controls.
+Source version 0.6.5 checks protection after interrupted filter changes, coordinates catalogue updates with scheduled rotation and supports explicit replacement of a removed relay. Check the separately approved signed feed for package availability.
+
+Since 0.6.4, manual rotation and the optional watchdog can reuse a previous configuration review when the Rotator verifies unchanged protection and an active kill switch. It checks the loaded rules before changing a peer and shows blocking conditions beside the rotation controls.
 
 Since 0.6.3, **Rotate now** and manual server selection can [repair an unresponsive tunnel](security/mullvad-rotator/README.en.md#repair-an-unresponsive-tunnel). The Rotator checks the outage twice and keeps the kill switch enabled. The optional watchdog tries the existing connection first. The interface distinguishes an active profile from a verified connection and identifies the IP families that need review.
 

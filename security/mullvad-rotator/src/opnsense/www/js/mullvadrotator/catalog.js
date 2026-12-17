@@ -144,11 +144,11 @@ window.mvCatalog = function (element, context) {
                 count + t(' countries',' Länder')].filter(Boolean).join(' · ');
         }
     }
-    function apply(key, values, preset) {
+    async function apply(key, values, preset) {
         const codes = [...new Set(values)].sort();
         const text = preset ? t('Entry and exit','Entry und Exit') + ' · ' + preset + ' (' + codes.length + ')' :
             roleLabels[keys.indexOf(key)] + ' · ' + (codes.map(country).join(', ') || t('None','Keine'));
-        if (!window.confirm(t('Replace selection?','Auswahl ersetzen?') + '\n' + text)) return;
+        if (!await context.confirm(t('Replace selection?','Auswahl ersetzen?') + '\n' + text)) return;
         for (const target of preset ? ['entry_countries','exit_countries'] : [key]) change(target, codes);
         drawCountries();
         updateCounts();

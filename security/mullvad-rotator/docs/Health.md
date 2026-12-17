@@ -85,11 +85,23 @@ Der gespeicherte Kill Switch muss geladen bleiben. Watchdog und manuelle Reparat
 
 Nach einem Neustart kann der Startdienst die flüchtige Schlüsselsitzung einmal neu aufbauen. Bei eingeschaltetem Watchdog gelten danach auch für den inaktiven Platzhalter dessen Prüfintervall, Fehlerschwelle und Reparaturlimit. Ein eigener periodischer Schlüsselwechsel kommt ihm dabei nicht zuvor.
 
+Ab 0.6.5 prüft der Watchdog vor dem Wiederaufbau die Sperrzeit des bisherigen Zieles. Ist es gesperrt, wählt er nach zwei übereinstimmenden Ausfallbefunden direkt einen zulässigen Ersatz. Die alte Sperre bleibt bestehen. Scheitert der Ersatz eines gesperrten PQ-Zieles, wird höchstens dessen inaktiver Platzhalter wieder geladen. Die Kill-Switch-Regeln bleiben bestehen. Ohne zulässiges Ziel laufen die Proben weiter, die nächste automatische Auswahl wartet mindestens fünf Minuten. Bei Fehlern am Helfer, unklarem WAN oder ausgefallenem Exit-Prüfdienst erfolgt kein automatischer Wechsel auf Verdacht.
+
+Ein weiterhin gelistetes, inaktives Relay kann den vorhandenen Platzhalter identifizieren. Für den Ersatz kommen ausschließlich aktive Relays infrage. Fehlt das bisherige Relay im Katalog oder stimmt seine Identität nicht mehr, stoppt die Automatik. Die Zuordnung dann im Profil prüfen.
+
+Die erste mögliche Änderung bucht genau einen Reparaturvorgang im dauerhaften Zustand. Ein bereits begonnener Eingriff zählt auch nach Prozessabbruch. Die Wiederherstellung desselben Ziels mit anschließender Ersatzwahl zählt zusammen einmal. Eine abgelehnte Vorprüfung verbraucht kein Budget. Ein offener Benachrichtigungsentwurf erlaubt die normale Rotation eines intakten Tunnels. Vor einer manuellen Reparatur zuerst die Benachrichtigungen ohne Tunnelwechsel übernehmen. Der Watchdog verwendet die aktive Richtlinie.
+
 ## Zeit und Grenzen
 
 Die lokale OPNsense-Zeitzone bestimmt Kalendertag und Wochentage. Eine durch Sommerzeit übersprungene Uhrzeit wird zur nächsten existierenden Minute desselben Tages fällig. In einer doppelten Stunde gilt die erste Gelegenheit. Ein gespeicherter bereits ausgeführter oder zukünftiger Kalendertag verhindert eine Wiederholung nach Neustart oder Uhrkorrektur. Ältere Tage werden ausgelassen. Bei spätem Start kann der heutige Termin noch fällig sein.
 
 Beim [Ändern des Zeitplans](GUI.md#zeitplan-ohne-serverwechsel-ändern) über **Einstellungen speichern** überspringt der Rotator einen bereits verstrichenen Termin. Wer beispielsweise am Montag um 10:00 Uhr die tägliche Rotation für 04:00 Uhr einschaltet, sieht als nächsten Termin Dienstag um 04:00 Uhr. Der Katalogabruf läuft unabhängig vom Rotationsplan.
+
+Ab 0.6.5 teilen sich die aktiven Profile einen Katalogabruf. Maßgeblich ist der früheste eingestellte Abruftermin, standardmäßig 03:45 Uhr. Ein vorheriger manueller Abruf lässt diesen Termin bestehen. Steht ein Tageswechsel an und ist der Katalog unbrauchbar, fordert der Dienst schon vorher einen Abruf an. Bei **Wartet auf Katalog** den nächsten Minutentakt nach Abschluss des Abrufs abwarten. Die **Übersicht** zeigt Abrufstatus, letzten Erfolg und gegebenenfalls den nächsten Versuch. Gesundheitsprüfungen, Meldungen und die Wiederherstellung offener Vorgänge laufen unabhängig weiter.
+
+Scheitert der Abruf, bleibt ein geprüfter Stand mit höchstens 72 Stunden Alter verwendbar. Bei fehlendem, zu altem, in der Zukunft datiertem oder beschädigtem Stand bleibt die Auswahl gesperrt. Nach einem Abruffehler gibt es am selben Kalendertag bis zu zwei automatische Wiederholungen nach fünf und weiteren 15 Minuten. Ein längeres `Retry-After` bei HTTP 429 gilt auch für manuelle Abrufe und über Mitternacht hinweg. Nach ausgeschöpften Versuchen kann ein manueller erfolgreicher Abruf die Tagesrotation noch am selben Tag ermöglichen.
+
+Der um 04:00 Uhr vorgesehene Wechsel hat je Profil ein eigenes Tageslimit. Für eine vorübergehend fehlende Route oder einen gescheiterten Verbindungstest vor dem Eingriff gelten dieselben Wartezeiten. Der Dienst speichert den Vorprüfungsversuch auch für den Fall eines Prozessabbruchs. Erst unmittelbar vor dem ersten möglichen Eingriff reserviert er den Tag dauerhaft. Ab dann kann nur derselbe Auftrag nach verifizierter Rücknahme einen weiteren zulässigen Kandidaten versuchen. Bei einem Abbruch entscheidet das Journal über Abschluss oder Rücknahme. Ein bereits bestätigter manueller Wechsel zählt weiter für den Tag. Der letzte Erfolg bleibt unabhängig von Versuch und Reservierung sichtbar.
 
 Der Watchdog ist separat aktivierbar. Standardwerte sind 5 Minuten, 3 aufeinanderfolgende eindeutig negative Zyklen, eine Wiederholung, 120 Sekunden Schonfrist, 15 Minuten Mindestabstand und 3 Reparaturvorgänge pro rollender Stunde. Bei wiederholten erfolglosen Reparaturen verdoppelt sich die Wartezeit bis höchstens 24 Stunden. Ein positiver gesunder Zyklus setzt die Serie zurück. Ein unklarer Zwischenbefund unterbricht die Fehlerfolge. Die nächste Prüfung und die Reparatursperre sind getrennte Zeitpunkte. Ein unveränderter WireGuard-Hash kann den gezielten Configure-Aufruf wirkungslos machen. Ausschlaggebend bleibt der danach erneut gemessene Datenweg.
 
@@ -98,17 +110,20 @@ Der Watchdog ist separat aktivierbar. Standardwerte sind 5 Minuten, 3 aufeinande
 Im Plugin-Verzeichnis mit Python 3 und installierter IANA-Zeitzonendatenbank ausführen.
 
 ```sh
+python3 -m unittest discover -s tests -p test_schedule.py -v
 python3 -m unittest discover -s tests -p test_probes.py -v
 MULLVAD_ONLINE=1 python3 -m unittest discover -s tests -p test_probes_live.py -v
 ```
 
-Der zweite Befehl erzeugt genau eine öffentliche HTTPS-Anfrage aus dem Testsystem. Er verwendet dessen normale HTTPS-Umgebung, ohne einen Tunnel anzunehmen. Er meldet nur Status und Feldverfügbarkeit. Er ist keine Abnahme des produktiven, an eine Tunnelquelle gebundenen Clients.
+Nur der letzte Befehl erzeugt genau eine öffentliche HTTPS-Anfrage aus dem Testsystem. Er verwendet dessen normale HTTPS-Umgebung, ohne einen Tunnel anzunehmen. Er meldet nur Status und Feldverfügbarkeit. Er ist keine Abnahme des produktiven, an eine Tunnelquelle gebundenen Clients.
 
 ## English operator summary
 
 Starting with 0.2.0, set `multihop=false` to select a single relay. Choose only the entry for a manual change. Single-hop selection uses the `entry_*` filters, global country exclusions and the outer IP family. The selected relay provides the endpoint address, public key and expected exit hostname. The port is UDP 51820. Internally `(host, host)` denotes one relay. With Multihop enabled, verify the entry address separately from the exit's key, port and hostname. Saved 0.1.0 policies without the flag retain Multihop. The watchdog never changes mode to recover connectivity. Verify each mode in an isolated VM and repeat client failover tests after changing modes.
 
-**Rotate now** and manual server selection perform a normal switch on a working tunnel. When two checks confirm an outage, they can try one replacement under the saved and loaded kill switch. The optional watchdog retries the current connection before selecting another destination. Both paths share the repair cooldown and hourly limit. Scheduled rotation requires a working tunnel. Confirm the new path and exit separately from the profile status.
+**Rotate now** and manual server selection perform a normal switch on a working tunnel. When two checks confirm an outage, they can try one replacement under the saved and loaded kill switch. The optional watchdog retries the current connection first unless the target is blocked. In that case it selects an eligible replacement directly and keeps the original ban. Both paths share the repair cooldown and hourly limit. The first possible mutation consumes one repair slot, even after a crash. A replacement within that cycle costs no extra slot. Rejected preflight checks cost none. Scheduled rotation requires a working tunnel. Confirm the new path and exit separately from the profile status.
+
+All active profiles share one catalogue request at the earliest configured time. A scheduled rotation waits for an ongoing refresh. If the refresh fails, a validated cache up to 72 hours old remains usable. Temporary failures before intervention can retry after five and another 15 minutes within the same local date. HTTP 429 can extend the wait, including manual requests. The scheduler records the daily slot before the first possible peer change. Recovery then follows the journal. **Overview** reports the last successful refresh, pending wait and next attempt separately.
 
 Use the selected WireGuard source address for local probes. For each direct Internet uplink keep that source untranslated, enforce an unambiguous outbound quick policy through the dedicated WireGuard gateway and place an unconditional outbound quick block for the source immediately below. If the confirmed kill switch plan includes the IPv4 probe, the plugin generates these rules and sets `skip_rules_gw_down` on its own pass only. Verify the loaded rules. The checker requires the policy rule to disappear on gateway failure. An actual kernel route through the selected tunnel can independently prove the selected path to a particular destination. WAN protection is still required. Existing client protections must stay in place separately.
 

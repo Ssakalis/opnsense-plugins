@@ -100,7 +100,7 @@ def exit_verdict(payload, expected):
 
 
 def sample(rows, now):
-    """Round robin over countries, rotating first country and host every day."""
+    """Derive each host position from its country's actual UTC-day visits."""
     countries = defaultdict(list)
     for row in rows:
         countries[row["country_code"]].append(row)
@@ -108,23 +108,28 @@ def sample(rows, now):
         return []
     day = int(now // 86400)
     codes = sorted(countries)
-    start = day % len(codes)
-    queues = []
-    for code in codes[start:] + codes[:start]:
-        bucket = sorted(countries[code], key=lambda row: row["hostname"])
-        offset = (day // len(codes) if len(codes) > 24 else day) % len(bucket)
-        queues.append(iter(bucket[offset:] + bucket[:offset]))
+    # Allocate complete rounds while skipping exhausted countries. Any
+    # remaining slots rotate among countries with at least one host left.
+    rounds, slots, remaining = 0, 24, codes
+    while remaining and slots >= len(remaining):
+        slots -= len(remaining)
+        rounds += 1
+        remaining = [code for code in remaining if len(countries[code]) > rounds]
+    offsets = {code: day * min(rounds, len(countries[code])) for code in codes}
+    extra = []
+    if remaining:
+        cycles, start = divmod(day * slots, len(remaining))
+        for i, code in enumerate(remaining):
+            offsets[code] += cycles + (i < start)
+        extra = (remaining[start:] + remaining[:start])[:slots]
+    for bucket in countries.values():
+        bucket.sort(key=lambda row: row["hostname"])
     picked = []
-    while queues and len(picked) < 24:
-        remaining = []
-        for queue in queues:
-            row = next(queue, None)
-            if row:
-                picked.append(row)
-                remaining.append(queue)
-                if len(picked) >= 24:
-                    break
-        queues = remaining
+    for visit in range(rounds + 1):
+        for code in codes if visit < rounds else extra:
+            bucket = countries[code]
+            if visit < len(bucket):
+                picked.append(bucket[(offsets[code] + visit) % len(bucket)])
     return picked
 
 
@@ -132,6 +137,9 @@ def stats(times, sent, now):
     median = statistics.median(times) if times else None
     return {
         "time": int(now), "ms": median,
+        "sent": sent, "received": len(times) if sent is not None else None,
+        "probe_status": ("error" if sent is None else "skipped" if not sent else
+                         "no_reply" if not times else "partial" if len(times) < sent else "complete"),
         "loss": round(100 * (sent - len(times)) / sent, 2) if sent else None,
         "jitter": statistics.median(abs(t - median) for t in times) if times else None,
     }
@@ -216,11 +224,14 @@ class Probes:
         if not text:
             return None
         # Reject partial runs, local command errors and duplicates.
-        if not re.search(rf"^{count} packets transmitted,", text, re.MULTILINE):
+        summary = re.search(rf"^{count} packets transmitted, (\d+) packets? received", text, re.MULTILINE)
+        if not summary:
             return None
         unique = "\n".join(line for line in text.splitlines() if "(DUP!)" not in line)
         values = re.findall(r"\btime[=<]([0-9]+(?:\.[0-9]+)?)\s*ms", unique)
-        return [float(rtt) for rtt in values[:count]]
+        if len(values) != int(summary.group(1)) or len(values) > count:
+            return None
+        return [float(rtt) for rtt in values]
 
     def measure(self, profile, inventory, candidates, now):
         deadline = self.monotonic() + 45
@@ -234,8 +245,7 @@ class Probes:
                     remaining = deadline - self.monotonic()
                     if remaining > 0:
                         times = self._ping(source, dest, 3, min(4, remaining))
-                        if times is not None:
-                            return row["hostname"], stats(times, 3, self.clock())
+                        return row["hostname"], stats(times or [], 3 if times is not None else None, self.clock())
             except ValueError:
                 pass
             return row["hostname"], stats([], 0, self.clock())

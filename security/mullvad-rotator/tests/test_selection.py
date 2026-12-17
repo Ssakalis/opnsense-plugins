@@ -307,6 +307,35 @@ class SelectionTests(unittest.TestCase):
         self.assertFalse(selection.baseline_allowed(self.rows, previous, ram))
         self.assertFalse(self.ranked(dict(ram, entry_hosts=[B]), planned=False))
 
+    def test_provider_identity_shared_by_preview_manual_restore_and_penalty(self):
+        pair = A, C
+        self.rows[0]['provider'] = 'Provider'
+        policy = dict(entry_hosts=[A], exit_hosts=[C], different_providers=True)
+        expected = selection.mapping(self.rows, pair, {})
+        for value in (' provider ', 'PROVIDER', None, '  '):
+            with self.subTest(value=value):
+                self.rows[2]['provider'] = value
+                self.assertEqual(selection.summary(self.rows, policy)['pairs'], 0)
+                self.assertEqual(self.ranked(policy), [])
+                with self.assertRaisesRegex(ValueError, 'different_providers'):
+                    selection.mapping(self.rows, pair, policy)
+                self.assertFalse(selection.managed_allowed(self.rows, expected, policy))
+                soft = dict(policy, different_providers=False)
+                self.assertEqual(self.ranked(soft)[0]['provider_penalty'], 5)
+        self.rows[2]['provider'] = '  Another  '
+        policy.update(entry_providers=[' PROVIDER '], exit_providers=['another'])
+        summary = selection.summary(self.rows, policy)
+        self.assertEqual(summary['pairs'], 1)
+        self.assertNotIn('entry_providers', summary['orphans'])
+        self.assertNotIn('exit_providers', summary['orphans'])
+        self.assertEqual(self.rows[2]['provider'], '  Another  ')
+        self.assertEqual(self.ranked(policy)[0]['provider_penalty'], 0)
+        self.assertEqual(selection.mapping(self.rows, pair, policy), expected)
+        self.assertTrue(selection.managed_allowed(self.rows, expected, policy))
+        denied = dict(policy, excluded_providers=['Another'])
+        self.assertEqual(selection.summary(self.rows, denied)['pairs'], 0)
+        self.assertFalse(selection.baseline_allowed(self.rows, expected, denied))
+
     def test_provider_exclusion_wins_on_both_hops_and_unknown(self):
         policy = dict(excluded_providers=[' PROVIDER-1 '])
         self.assertEqual(self.pairs(policy), {(B, D), (D, B)})
@@ -420,6 +449,41 @@ class SelectionTests(unittest.TestCase):
         unknown = self.ranked(dict(entry_hosts=[C]), entries=entries)[0]
         self.assertIsNone(unknown['entry_ms'])
         self.assertIsNone(unknown['estimate_ms'])
+
+    def test_full_loss_keeps_count_and_does_not_win_over_partial_reply(self):
+        p = dict(multihop=False, entry_hosts=[A, B])
+        entries = {A: dict(time=NOW, ms=None, sent=3, received=0, loss=100, jitter=None),
+                   B: dict(time=NOW, ms=10, sent=3, received=1, loss=66.67, jitter=0)}
+        first, second = self.ranked(p, entries=entries)
+        self.assertEqual((first['entry'], first['score']), (B, 153.34))
+        self.assertEqual((second['entry'], second['score']), (A, 337.5))
+        self.assertEqual((second['loss'], second['sent'], second['received']), (100, 3, 0))
+        self.assertIsNone(second['entry_ms'])
+        self.assertIsNone(second['estimate_ms'])
+        self.assertIsNone(second['e2e_ms'])
+        entries[A]['time'] = NOW - DAY
+        stale = self.ranked(dict(p, entry_hosts=[A]), entries=entries)[0]
+        self.assertIsNone(stale['loss'])
+        self.assertIsNone(stale['sent'])
+
+    def test_ages_and_sample_sizes_separate_tunnel_from_wan_even_when_icmp_filtered(self):
+        p = dict(multihop=False, entry_hosts=[A])
+        entries = {A: dict(time=NOW - 30, ms=9, sent=3, received=2, loss=33.33, jitter=1)}
+        sample = dict(entry=A, exit=A, time=NOW - 300, ms=19, sent=6, received=6, loss=0)
+        best = self.ranked(p, samples=[sample], entries=entries)[0]
+        self.assertEqual((best['entry_ms'], best['entry_time'], best['entry_received']), (9, NOW - 30, 2))
+        self.assertEqual((best['e2e_ms'], best['time'], best['received'], best['loss']), (19, NOW - 300, 6, 0))
+        filtered = dict(sample, ms=None, loss=100, received=0)
+        best = self.ranked(p, samples=[filtered], entries=entries)[0]
+        self.assertEqual((best['e2e_ms'], best['loss'], best['received']), (None, 100, 0))
+        self.assertEqual(best['estimate_ms'], 9)
+        for key, value in (('multihop', True), ('quantum', True), ('wan', 'wan2'), ('outer', 6),
+                           ('ipv6', 'tunnel'), ('targets', ['google'])):
+            with self.subTest(context=key):
+                changed = dict(entries[A], **{key: value})
+                other = self.ranked(p, entries={A: changed})[0]
+                self.assertIsNone(other['entry_ms'])
+                self.assertIsNone(other['loss'])
 
     def test_e2e_preferred_formula_stale_site_not_two_wan_pings(self):
         sample = dict(entry=A, exit=D, time=NOW, ms=40, loss=2, jitter=4)

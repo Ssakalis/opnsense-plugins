@@ -10,7 +10,22 @@
 
 After you confirm, the Rotator downloads the matching package from the signed repository. It checks the version, platform, source revision and file list. The package contains the executable `/usr/local/libexec/mullvad-rotator-pq` and license notices for the [project code](../LICENSE) and bundled components in `NOTICES.txt`. It adds no startup service. Installation leaves your profile and running tunnel unchanged.
 
-To finish installation through the profile, the Rotator runs the helper as root with `version`. Opening the overview can repeat this check even with quantum resistance off. Since 0.6.0, this call prints the interface identifier `mvr-pq-2` without reading a private key or opening a network connection.
+### Package status and verification from 0.6.5
+
+Open **Profiles → Quantum resistance** to check local status.
+
+| Status | Next step |
+| --- | --- |
+| Helper missing | Standard WireGuard needs no action. For a PQ lab, confirm installation separately if needed. |
+| Manual installation · lab only | This applies only to an unregistered local executable with no package traces. Check its provenance yourself. It must be executable, owned by root and protected from writes by others. |
+| Package check pending | Wait for a running job. After an interruption inspect the installation and choose **Recheck package**. |
+| Package not yet verified | After a paired upgrade or installation outside the GUI, check the package pair and choose **Recheck package**. |
+| Package verified | Before a new PQ negotiation the Rotator rechecks file identity and the SHA-256 digest of the program. |
+| Package incompatible or verification failed | Inspect both packages, their files and provenance. Correct discrepancies manually using a trusted source. Then choose **Recheck package**. |
+
+Before `pkg add`, the Rotator records a persistent block. Approval requires matching package ownership, version, ABI, commit, source tree, file list, `pkg check -s` and both SHA-256 digests. Only then does the Rotator run `version` as root and require `mvr-pq-2`. This call neither opens a network connection nor reads a private key. Only for manual lab installations can the overview repeat the local protocol test after checking file security and package ownership.
+
+A pending or failed operation blocks further PQ calls even after reboot. Updating starts no installation and leaves the tunnel alone. **Recheck package** requires firmware privileges and confirmation. It performs no download or installation. A PQ profile never falls back to ordinary WireGuard on failure. If installation is incomplete and the client is blocked, use the independent management connection and leave protection in place.
 
 ## Why does it need root?
 

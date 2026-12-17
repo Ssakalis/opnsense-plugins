@@ -107,12 +107,16 @@ def key_path(variable):
     return key
 
 
-def public_bytes(key):
+def public_bytes(key, *, signature=None):
     data = read(key, 16384)
     canonical = run("openssl", "rsa", "-pubin", "-in", key, "-pubout", binary=True)
     require(data == canonical, "Expected canonical RSA public PEM")
     modulus = run("openssl", "rsa", "-pubin", "-in", key, "-modulus", "-noout")
-    require(int(modulus.partition("=")[2], 16).bit_length() >= 3072, "RSA key too short")
+    bits = int(modulus.partition("=")[2], 16).bit_length()
+    require(bits >= 3072, "RSA key too short")
+    if signature is not None:
+        # Some OpenSSL versions ignore trailing bytes when verifying an RSA signature.
+        require(len(read(signature, 16384)) == (bits + 7) // 8, "Unexpected signature size")
     return data
 
 
@@ -142,9 +146,31 @@ def output_dir(path):
         stage.rename(path)
 
 
+def version_key(version):
+    """FreeBSD pkg order restricted to the two formats this project emits."""
+    parts = isinstance(version, str) and re.fullmatch(
+        r"([0-9]{1,5})\.([0-9]{1,5})\.([0-9]{1,5})(?:\.a([1-9][0-9]{8,9}))?", version)
+    require(parts, "Unsupported package version")
+    # pkg sorts an alpha before its release. Revisions and epochs are not in our grammar.
+    return int(parts[1]), int(parts[2]), int(parts[3]), parts[4] is None, int(parts[4] or 0)
+
+
+def advances(previous, candidate):
+    """Compare two already authenticated, canonical manifests including file hashes."""
+    if previous is None:
+        return True
+    require(all(previous[k] == candidate[k] for k in ("channel", "ce", "abi", "package")),
+            "Cannot compare different package channels or platforms")
+    if encode(previous) == encode(candidate):
+        return False
+    require(version_key(previous["version"]) < version_key(candidate["version"]),
+            "Only strictly newer versions or identical signed manifests are allowed")
+    return True
+
+
 def identity(channel, version, commit, tree, *, companion=False):
-    pattern = r"\d{1,5}\.\d{1,5}\.\d{1,5}" + (r"\.a[1-9][0-9]{8,9}" if channel == "development" else "")
-    require(channel in CHANNELS and re.fullmatch(pattern, version, re.ASCII),
+    stable = version_key(version)[3]
+    require(channel in CHANNELS and (channel == "stable") == stable,
             "Wrong package version for channel")
     require(re.fullmatch(REV, commit) and re.fullmatch(REV, tree), "Expected full git identities")
     return dict(schema=2 if companion else 1, framework=FRAMEWORK, channel=channel, package=PACKAGE,
@@ -160,7 +186,7 @@ def filename(release, name=PACKAGE):
     return f"{name}-{release['version']}.pkg"
 
 
-def validate(directory, channel, commit, *, digest=None, public=None):
+def validate(directory, channel, commit, *, digest=None, public=None, history=False):
     """Bind the entire artifact set to either its build digest or pinned release key."""
     files = inventory(directory)
     raw = read(directory / META, 65536)
@@ -168,12 +194,20 @@ def validate(directory, channel, commit, *, digest=None, public=None):
     if public is None:
         require(digest == sha(raw), "Build manifest digest mismatch")
     else:
-        require(SIG in files and files.get(PUB) == sha(public_bytes(public)), "Untrusted public key")
+        require(SIG in files and files.get(PUB) == sha(public_bytes(public, signature=directory / SIG)),
+                "Untrusted public key")
         run("openssl", "dgst", "-sha256", "-verify", public, "-signature", directory / SIG,
             directory / META)
         files.pop(SIG)
     parsed = json.loads(raw)
     expected = identity(channel, parsed["version"], commit, parsed["tree"], companion=parsed["schema"] == 2)
+    if history:
+        # A GitHub release tag omits the platform. Only authenticated records
+        # may establish that this release belongs to a different feed.
+        require(public is not None and re.fullmatch(r"[0-9]{2}\.[0-9]{1,2}", parsed["ce"])
+                and re.fullmatch(r"FreeBSD:[0-9]+:[a-z0-9_-]+", parsed["abi"]),
+                "Invalid signed platform")
+        expected.update(ce=parsed["ce"], abi=parsed["abi"])
     required = {filename(expected, name) for name in packages(expected)}
     require(required <= files.keys(), "Missing package")
     others = files.keys() - required

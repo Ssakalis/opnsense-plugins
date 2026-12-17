@@ -26,8 +26,8 @@ jobs:
           persist-credentials: false
       - run: |
           python3 -B -m unittest discover -s site -v
-          python3 -B site/build.py "$RUNNER_TEMP/pages"
-      - name: Verify and include the selected signed package channels
+          python3 -B -m unittest discover -s ci -p 'test_*feed.py' -v
+      - name: Compare both pins with deployed feeds and render verified package versions
         env:
           GH_TOKEN: ${{ github.token }}
           OPNSENSE_PAGES_STABLE: ${{ vars.OPNSENSE_PAGES_STABLE }}
@@ -37,6 +37,7 @@ jobs:
         run: python3 -I -B ci/github_feed.py pages
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
         with:
+          name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/pages
   publish:
     needs: generate
@@ -51,3 +52,5 @@ jobs:
     steps:
       - id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
+        with:
+          artifact_name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}

@@ -34,19 +34,19 @@ Open [Download Mullvad Rotator](https://github.com/Ssakalis/opnsense-plugins/act
 
 The workflow uses a disposable FreeBSD 15.1 amd64 guest with native `make`, `pkg` and the pinned OPNsense 26.7 plugins framework. It compares all packaged source files, checks metadata and hook syntax, and compares SHA-256 across the guest, runner and upload. It has read-only repository access, uses no signing keys or deployment hosts, and leaves package feeds and Pages untouched. A successful build establishes package integrity. Installation, routing and failover still require [appliance tests](../security/mullvad-rotator/docs/Lab.md).
 
-Take a snapshot and an encrypted backup of an isolated CE test machine with independent console access. Transfer the downloaded file to `/tmp` using SCP or SFTP. In the OPNsense root shell, check the following for 0.6.4.
+Take a snapshot and an encrypted backup of an isolated CE test machine with independent console access. Transfer the downloaded file to `/tmp` using SCP or SFTP. In the OPNsense root shell, check the following for a 0.6.5 test build.
 
 ```sh
 opnsense-version -a
 uname -m
-sha256 -q /tmp/os-mullvad-rotator-0.6.4.pkg
-pkg info -l -F /tmp/os-mullvad-rotator-0.6.4.pkg
+sha256 -q /tmp/os-mullvad-rotator-0.6.5.pkg
+pkg info -l -F /tmp/os-mullvad-rotator-0.6.5.pkg
 ```
 
 Proceed only for CE `26.7`, `amd64`, the exact digest in the successful run summary and a trusted source. A checksum cannot authenticate an unsigned package. Use a clean test installation. For upgrades follow the [lifecycle procedure](../security/mullvad-rotator/docs/Build.md).
 
 ```sh
-pkg add /tmp/os-mullvad-rotator-0.6.4.pkg &&
+pkg add /tmp/os-mullvad-rotator-0.6.5.pkg &&
     /usr/local/opnsense/scripts/firmware/register.php install os-mullvad-rotator
 pkg info os-mullvad-rotator
 ```
@@ -76,11 +76,13 @@ Artifacts in a public repository may be downloadable even when publication is di
 
 ### Signed downloads on GitHub Releases
 
-1. Confirm the expected version in the plugin Makefile and review the exact main commit. Enable `OPNSENSE_SIGN` and `OPNSENSE_RELEASES`. For 0.6.4 select **Native packages → main → stable → github-release** and check **Publish verified packages to GitHub Releases**. Both the original actor and anyone retrying must have [administrator permissions](https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user).
+1. Confirm the expected version in the plugin Makefile and review the exact main commit. Enable `OPNSENSE_SIGN` and `OPNSENSE_RELEASES`. For a reviewed 0.6.5 candidate select **Native packages → main → stable → github-release** and check **Publish verified packages to GitHub Releases**. Both the original actor and anyone retrying must have [administrator permissions](https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user).
 2. Before approving signing, inspect the checks, source commit, package names, version and unsigned manifest digest. The signer checks the approved build, prepares the signed native catalogue and signs the manifest. The runner verifies the result against the channel key and unsigned package bytes.
 3. Review the signed artifact before approving the separate release job. The publisher verifies the signed feed again, reserves a new tag `opnsense-<channel>-<40-character-commit>` and [creates a release](https://cli.github.com/manual/gh_release_create) with both packages, catalogues, public key and signed manifest. Development builds are prereleases. Publishing downloads leaves Pages unchanged.
 
-A tag collision stops publication. If an upload failed after tag creation, inspect the tag and any draft before continuing. Use a new reviewed commit and package version for a replacement. The workflow never overwrites an existing release.
+The release job lists the full GitHub release history for the selected channel, including prereleases. It verifies tag targets, public key pins, signatures and file hashes before comparing versions for the same CE and ABI. An authenticated empty list for the channel allows first publication. A strictly higher version advances the channel. The same canonical signed manifest, including commit, tree and every file digest, completes without uploading again. Lower versions and changed builds sharing a version fail. A different signing key also stops the job. The hosted workflow has no rollback or key change override. Use a reviewed higher version for corrections.
+
+The workflow serializes runs per channel and checks main, administrator permissions and the release list again before reserving a tag. A tag collision stops publication. If an upload failed after tag creation, inspect the tag and any draft before continuing. Use a new reviewed commit and package version for a replacement. The workflow never overwrites an existing release.
 
 ### Signed package channels on GitHub Pages
 
@@ -91,8 +93,10 @@ Choose **GitHub Actions** as the Pages source. Protect the `github-pages` enviro
 | `OPNSENSE_PAGES_STABLE` | Exact lowercase 40-character commit from a published stable release, or `off` |
 | `OPNSENSE_PAGES_DEVELOPMENT` | Exact lowercase 40-character commit from a published development release, or `off` |
 
-**For documentation only, set both values to `off`.** Missing or malformed values abort generation. Setting a previously enabled channel to `off` removes it at the next deployment. For ordinary documentation updates keep both selections unchanged. Compare the selected versions with the live channels before approval to avoid publishing an older signed build.
+**For documentation only, set both values to `off`.** Missing or malformed values abort generation. Setting a previously enabled channel to `off` removes it at the next deployment. For ordinary documentation updates keep both selections unchanged. The job checks both enabled channels before uploading a single artifact. The reviewed commit may be newer than the packages it documents.
 
-To promote stable 0.6.4, set [the repository variable](https://github.com/Ssakalis/opnsense-plugins/settings/variables/actions) `OPNSENSE_PAGES_STABLE` to the full commit from the published `opnsense-stable-<commit>` tag. A later documentation commit can have a different SHA. Retain the current development channel selection unless you intend to change it. For a stable-only site the development selection is `off`. Confirm the public key fingerprint above. Enable `OPNSENSE_PAGES` and manually confirm **Publish documentation** on main. The job downloads assets from the pinned release in this repository. It checks the tag, signing key, signature, channel, commit and complete file set again. A failure prevents upload of the entire site.
+To promote 0.6.5 after a successful stable release, set [the repository variable](https://github.com/Ssakalis/opnsense-plugins/settings/variables/actions) `OPNSENSE_PAGES_STABLE` to the full commit from the published `opnsense-stable-<commit>` tag. A later documentation commit can have a different SHA. Retain the current development channel selection unless you intend to change it. For a stable-only site the development selection is `off`. Confirm the public key fingerprint above. Enable `OPNSENSE_PAGES` and manually confirm **Publish documentation** on main. The job downloads assets from the pinned release in this repository. It checks the tag, signing key, signature, channel, commit and complete file set again. A failure prevents upload of the entire site.
+
+Each enabled pin is compared to the signed feed served by the actual Pages URL for that channel, CE and architecture. This allows staging a newer GitHub Release while documentation continues to ship the current feed. Identical manifests are allowed. A first publication requires explicit HTTPS 404 responses for the manifest, signature, key and native catalogue markers. A partial response, missing file in an existing feed, bad signature, changed pin or network failure stops the deployment. The job compares the manifest bytes again after validating all assets. The Pages concurrency group serializes generation and deployment. Retry the whole workflow so that generation and upload use the same attempt as deployment.
 
 Review the selected commit and approve the deployment. Check the version and commit in the [public manifest](https://ssakalis.github.io/opnsense-plugins/26.7/amd64/stable/release.json). Run [Verify published FreeBSD feed](https://github.com/Ssakalis/opnsense-plugins/actions/workflows/verify-feed.yml) on main for `stable` to verify the catalogue and both packages. Follow the [stable installation guide](../distribution/README.md#stable-channel-installation) with an independently confirmed public key fingerprint. Test the plugin in an isolated lab. The [optional helper](../security/mullvad-rotator/README.en.md#experimental-quantum-resistance) remains experimental and disabled by default.

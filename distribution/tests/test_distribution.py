@@ -300,11 +300,88 @@ class Distribution(unittest.TestCase):
             self.assertTrue(first.exists())
             self.assertNotEqual(first, link.resolve())
 
+    def test_numeric_version_order_and_prereleases_on_hosts_without_pkg(self):
+        order = ["0.6.4", "0.6.5.a999999999", "0.6.5.a1780000000", "0.6.5.a1780000001", "0.6.5",
+                 "0.6.9", "0.6.10", "0.10.0.a1780000000", "0.10.0", "1.0.0"]
+        keys = list(map(repo.version_key, order))
+        self.assertEqual(keys, sorted(set(keys)))
+        self.assertEqual(repo.version_key('0.06.05'), repo.version_key('0.6.5'))
+        for bad in ('', 'latest', '0.6.5.1', '1.2.3.a100', '0.6.5_1', '0.6.5,1', '1.0.0.rc2', '1.2.3\n'):
+            with self.subTest(version=bad), self.assertRaises(ValueError):
+                repo.version_key(bad)
+
+    def upgrade_plans(self):
+        """Exercise the real solver with synthetic, hookless FreeBSD package metadata."""
+        makefile = Path(__file__).resolve().parents[2] / repo.SOURCE / "Makefile"
+        version, = [line.split("=", 1)[1].strip() for line in makefile.read_text().splitlines()
+                    if line.startswith("PLUGIN_VERSION=")]
+        target = repo.identity("stable", version, COMMIT, TREE, companion=True)
+        catalogue = self.root / "upgrades"
+        catalogue.mkdir()
+
+        def client(folder):
+            repos = folder / "repos"
+            repos.mkdir()
+            (repos / "only.conf").write_bytes(repo.repository(catalogue.as_uri(), self.public))
+            conf = folder / "empty.conf"
+            conf.write_text("\n")
+            return (PKG, "-C", conf, "-R", repos, "-o", "ABI=" + repo.ABI, "-o", "OSVERSION=1501000",
+                    "-o", "PKG_DBDIR=" + str(folder), "-o", "PKG_CACHEDIR=" + str(folder),
+                    "-o", "INSTALL_AS_USER=yes", "-o", "PKG_ENABLE_PLUGINS=false",
+                    "-o", "RUN_SCRIPTS=false", "-o", "PKG_AUDIT=no")
+
+        builder = client(self.root)
+
+        def build(folder, metadata, name):
+            origin = ("security/" if name == repo.PQ else "opnsense/") + name
+            source = self.root / "metadata.json"
+            source.write_text(json.dumps(dict(name=name, origin=origin, version=metadata["version"],
+                abi=repo.ABI, prefix="/usr/local", comment="solver fixture", maintainer="N/A",
+                www="https://example.invalid/", desc="test", annotations=repo.product(metadata, name))))
+            repo.run(*builder, "create", "-n", "-f", "tgz", "-M", source, "-o", folder)
+            path = folder / repo.filename(metadata, name)
+            repo.check_identity(path, metadata, name)
+            return path
+
+        for name in repo.packages(target):
+            build(catalogue, target, name)
+        repo.run(*builder, "repo", catalogue, self.secret)
+        for previous in ("0.6.3", "0.6.4"):
+            self.assertEqual(repo.run(PKG, "version", "-t", previous, version), "<")
+            old = repo.identity("stable", previous, "1" * 40, "3" * 40, companion=True)
+            archives = {name: build(self.root, old, name) for name in repo.packages(old)}
+            for names in ((repo.PACKAGE,), repo.packages(old)):
+                with self.subTest(previous=previous, requested=names), tempfile.TemporaryDirectory() as tmp:
+                    cmd = client(Path(tmp))
+                    for name in names:
+                        with tarfile.open(archives[name], "r:gz") as package:
+                            data = json.loads(package.extractfile("+COMPACT_MANIFEST").read())
+                        self.assertFalse({"files", "scripts", "directories", "triggers"} & data.keys())
+                        manifest = Path(tmp) / (name + ".json")
+                        manifest.write_text(json.dumps(data))
+                        repo.run(*cmd, "register", "-t", "-M", manifest)
+                    installed = sorted(name + "|" + previous for name in names)
+                    self.assertEqual(sorted(repo.run(*cmd, "query", "%n|%v").splitlines()), installed)
+                    repo.run(*cmd, "update", "-f", "-r", repo.NAME)
+                    plan = repo.run(*cmd, "upgrade", "-n", "-U", "-r", repo.NAME, *names)
+                    for name in names:
+                        self.assertIn(f"{name}: {previous} -> {version}", plan)
+                    self.assertNotRegex(plan, "REMOVED|INSTALLED|DOWNGRADED")
+                    if repo.PQ not in names:
+                        self.assertNotIn(repo.PQ, plan)
+                    self.assertEqual(sorted(repo.run(*cmd, "query", "%n|%v").splitlines()), installed)
+
     @unittest.skipUnless(Path(PKG).is_file(), "Optional pkg binary unavailable")
     def test_real_pkg_catalogue_key_and_client(self):
-        """Use actual pkg for this host's ABI. No installs, no remote repositories."""
+        """Check the CE upgrade plans and a host-ABI repository. No install or remote feed."""
         with patch.object(repo, "PKG", str(Path(PKG).resolve())):
+            self.upgrade_plans()
             self.assertEqual(repo.run(PKG, "version", "-t", "0.3.0.a1780000000", "0.3.0"), "<")
+            for left, right in [('0.6.4', '0.6.5.a1780000000'), ('0.6.5.a1780000000', '0.6.5'),
+                                ('0.6.9', '0.6.10'), ('0.6.05', '0.6.5'),
+                                ('0.6.5.a1780000001', '0.6.5.a1780000000')]:
+                a, b = repo.version_key(left), repo.version_key(right)
+                self.assertEqual(repo.run(PKG, 'version', '-t', left, right), '<' if a < b else '>' if a > b else '=')
             self.source.mkdir()
             ucl = self.root / "fixture.ucl"
             version = "0.3.0.a1780000000"

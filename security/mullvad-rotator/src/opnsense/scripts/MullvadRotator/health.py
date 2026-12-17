@@ -76,6 +76,27 @@ def next_run(profile, last_day, now, tzname):
     return None
 
 
+def retry_time(count, now, zone):
+    """Two automatic retries after the first failure, never on a later date."""
+    if count not in (1, 2):
+        return None
+    retry = now + (300 if count == 1 else 900)
+    return retry if day(now, zone) == day(retry, zone) else None
+
+
+def schedule(profile, last_day, retry, now, zone):
+    """One local slot per profile. A failed preflight is not a reservation."""
+    if not due(profile, last_day, now, zone):
+        return {}
+    if (retry.get('day'), retry.get('at'), retry.get('days')) == (
+            day(now, zone), profile['at'], profile['days']):
+        when = retry.get('retry_at')
+        if not when or when > now:
+            return dict(schedule_status='retry' if when else 'stopped',
+                        retry_at=when, schedule_error=retry['error'])
+    return dict(schedule_status='ready')
+
+
 def repair_window(state, now):
     # Future timestamps are retained on clock corrections (fail closed).
     return [t for t in state.get("repairs", []) if now - t < 3600]

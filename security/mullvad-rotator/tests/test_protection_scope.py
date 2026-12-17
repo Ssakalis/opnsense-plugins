@@ -66,7 +66,12 @@ class ProtectionScope(unittest.TestCase):
         self.assertTrue(now['probe_safe'])
         self.assertFalse(routing.reusable([], now, self.saved))
         f.lines.pop()
-        self.assertFalse(self.report()['probe_safe'])
+        lost = self.report()
+        self.assertFalse(lost['probe_safe'])
+        self.assertEqual(lost['probe_paths'], [dict(family=4, protected=True, routed=True),
+                                               dict(family=6, protected=False, routed=False)])
+        self.assertEqual({(g['family'], g['uplink']) for g in lost['wan_guards'] if g['loaded']},
+                         {(4, 'wan'), (4, 'wan2'), (6, 'wan'), (6, 'wan2')})
 
     def test_every_family_needs_its_mark_and_each_egress_block(self):
         for i in range(6):

@@ -1,4 +1,5 @@
 """Verify public-feed policy offline with a temporary RSA key and no native installs."""
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -43,6 +44,21 @@ class PublishedFeed(unittest.TestCase):
     def test_exact_signed_feed(self):
         self.snapshot()
 
+    def test_deployed_comparison_authenticates_the_actual_commit_without_native_pkg(self):
+        for damaged in (None, r.META, r.PUB, r.SIG, r.filename(self.target), r.filename(self.target, r.PQ)):
+            def copy(url, path, limit):
+                path.write_bytes((self.site / path.name).read_bytes() + (b'!' if path.name == damaged else b''))
+
+            with self.subTest(damaged=damaged), tempfile.TemporaryDirectory() as tmp, \
+                    patch.object(feed, 'download', copy), patch.object(r, 'check_package') as native:
+                if damaged is None:
+                    self.assertEqual(feed.signed_snapshot(Path(tmp), 'stable', self.pin),
+                                     json.loads((self.site / r.META).read_text()))
+                else:
+                    with self.assertRaises(ValueError):
+                        feed.signed_snapshot(Path(tmp), 'stable', self.pin)
+                native.assert_not_called()
+
     def test_wrong_pins_channel_signature_or_contents(self):
         for case in ({'pin': '0' * 64}, {'commit': '0' * 40}, {'commit': 'off'}, {'channel': 'development'},
                      {'corrupt': r.META}, {'corrupt': 'data.pkg'}, {'corrupt': r.filename(self.target, r.PQ)}):
@@ -54,15 +70,22 @@ class PublishedFeed(unittest.TestCase):
         helper = self.site / r.filename(self.target, r.PQ)
         app = feed.companion
 
-        def install():
+        def install(store):
+            self.assertEqual(store.durable.parent, self.site.parent)
             app.pkg('query', '%v', r.PACKAGE)
             with self.assertRaises(ValueError):
                 app.pkg('add', '-I', plugin)
             app.pkg('add', '-I', helper)
 
         with patch.object(app, 'fetch', return_value=plugin), patch.object(app, 'pkg') as native, \
-                patch.object(app, 'install', install):
+                patch.object(app, 'install', install), patch.object(app, 'recheck') as recheck, \
+                patch.object(app, 'status', return_value='verified') as status:
             feed.install(self.site.parent, self.site, feed.BASE, self.target)
             native.assert_any_call('query', '-F', plugin, '%v')
             native.assert_called_with('add', '-I', helper)
             self.assertEqual(native.call_count, 2)
+            recheck.assert_called_once()
+            status.assert_called_with(recheck.call_args.args[0], execution=True)
+            status.return_value = 'failed'
+            with self.assertRaisesRegex(ValueError, 'verification'):
+                feed.install(self.site.parent, self.site, feed.BASE, self.target)

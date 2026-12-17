@@ -118,6 +118,38 @@ class StaticChecks(unittest.TestCase):
         self.lines = [PASS, BLOCK, WAN, WAN2]
         self.assertTrue(routing.guard_loaded(LABEL, None, self.inv, self.pf))
 
+    def test_uplink_diagnostics_do_not_mix_families_or_interfaces(self):
+        self.p['ipv6'] = 'tunnel'
+        self.lines += [WAN.replace('inet', 'inet6')]
+        def guards():
+            return {(r['family'], r['uplink']): r['loaded'] for r in self.check()['wan_guards']}
+        self.assertEqual(guards(), {(4, 'wan'): True, (4, 'wan2'): True,
+                                    (6, 'wan'): True, (6, 'wan2'): False})
+        self.lines.remove(WAN2)
+        self.assertFalse(guards()[(4, 'wan2')])
+        self.lines.insert(0, 'pass out quick on igb0 inet proto tcp all')
+        self.assertFalse(guards()[(4, 'wan')])
+        self.assertTrue(guards()[(6, 'wan')])
+
+    def test_native_resolver_pairs_require_tag_destination_and_fallback(self):
+        self.tables['LOCAL'] += '10.64.0.0/24\n'
+        hosts = '<MULLVAD_CLIENTS:2>'
+        passes = [f'pass in quick on igb1 route-to (wg7 10.64.0.1) inet proto {proto} '
+                  f'from {hosts} to 10.64.0.1 port = 53 tag {TAG}' for proto in ('tcp', 'udp')]
+        blocks = [f'block drop in quick on igb1 inet proto {proto} from {hosts} to 10.64.0.1 port = 53'
+                  for proto in ('tcp', 'udp')]
+        lines = self.lines.copy()
+        self.lines = passes + blocks + lines
+        self.assertFalse(self.check()['errors'])
+        local_first = f'pass in quick on igb1 inet from {hosts} to <LOCAL:2>'
+        for bad in ([local_first, *passes, *blocks], passes + blocks[:1],
+                    passes + [blocks[0], blocks[1].replace('10.64.0.1', '10.64.0.2')],
+                    [passes[0].replace(TAG, 'OTHER'), passes[1], *blocks],
+                    [passes[0].replace('wg7', 'igb2'), passes[1], *blocks]):
+            self.lines = bad + lines
+            self.assertTrue(self.check()['errors'], bad)
+            self.assertIn('dns_block', {f['code'] for f in self.check()['findings']})
+
     def test_clients_ab_c_scope_nat_mvc_legacy_counters(self):
         a = self.check()
         self.assertFalse(a['errors'])

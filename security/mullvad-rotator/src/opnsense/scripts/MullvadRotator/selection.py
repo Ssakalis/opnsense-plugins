@@ -78,6 +78,10 @@ def identify(relays, fields):
     return entry['hostname'], exit_relay['hostname']
 
 
+def _provider(value):
+    return (value or '').strip().casefold()
+
+
 def _reasons(relay, role, p):
     errors = relay['errors'].copy()
     if not p['multihop']:
@@ -95,8 +99,8 @@ def _reasons(relay, role, p):
     cc = relay['country_code']
     if cc in p['excluded_countries']:
         errors.append('excluded_country')
+    provider = _provider(relay.get('provider'))
     if p['_excluded_provider_names']:
-        provider = (relay.get('provider') or '').strip().casefold()
         if not provider:
             errors.append('provider_unknown')
         elif provider in p['_excluded_provider_names']:
@@ -106,10 +110,11 @@ def _reasons(relay, role, p):
         errors.append('ram_unconfirmed')
     if (cc in p[role + '_countries']) != (p[role + '_mode'] == 'include'):
         errors.append('country_filter')
-    for field, attr, reason in (('cities', 'city_code', 'city_filter'),
-                                ('providers', 'provider', 'provider_filter'),
-                                ('hosts', 'hostname', 'host_filter')):
-        if p[role + '_' + field] and relay[attr] not in p[role + '_' + field]:
+    for field, value, reason in (('cities', relay['city_code'], 'city_filter'),
+                                 ('providers', provider, 'provider_filter'),
+                                 ('hosts', relay['hostname'], 'host_filter')):
+        choices = p[role + '_' + field] if field != 'providers' else p['_' + role + '_provider_names']
+        if choices and (not value or value not in choices):
             errors.append(reason)
     ownership = p[role + '_owned']
     if ownership != 'any' and relay['owned'] is not (ownership == 'owned'):
@@ -118,7 +123,8 @@ def _reasons(relay, role, p):
 
 
 def _providers_differ(a, b):
-    return bool(a['provider'] and b['provider'] and a['provider'] != b['provider'])
+    first, second = _provider(a['provider']), _provider(b['provider'])
+    return bool(first and second and first != second)
 
 
 def _conflict(a, b, p):
@@ -141,7 +147,8 @@ def _policy(profile):
     if validate(profile):
         raise ValueError('invalid_policy')
     p = DEFAULTS | profile
-    p['_excluded_provider_names'] = {name.strip().casefold() for name in p['excluded_providers']}
+    for role in (*ROLES, 'excluded'):
+        p['_' + role + '_provider_names'] = {_provider(name) for name in p[role + '_providers']}
     return p
 
 
@@ -221,12 +228,18 @@ def _pool(relays, p, current, planned):
     return pool
 
 
-def candidates(relays, profile, current, planned=True):
+def _available(a, b, p, blocked, now, exclude):
+    pair = a['hostname'], b['hostname']
+    return (pair not in exclude and not _conflict(a, b, p)
+            and blocked.get('|'.join(pair), 0) <= now)
+
+
+def candidates(relays, profile, current, planned=True, *, blocked=None, now=0, exclude=()):
     p = _policy(profile)
     entries, exits = _pool(relays, p, current, planned)
-    if not p['multihop']:
-        return entries
-    return [a for a in entries if any(not _conflict(a, b, p) for b in exits)]
+    blocked = blocked or {}
+    return [a for a in entries if any(_available(a, b, p, blocked, now, exclude)
+                                      for b in (exits if p['multihop'] else (a,)))]
 
 
 def rotation_reason(relays, profile, current, planned=True):
@@ -274,9 +287,9 @@ def summary(relays, profile):
             continue
         if isinstance(default, list):
             attr = attrs[key.split('_')[1]]
-            if key == 'excluded_providers':
-                known = {(r[attr] or '').strip().casefold() for r in relays}
-                missing = {v for v in p[key] if v.strip().casefold() not in known}
+            if attr == 'provider':
+                known = {_provider(r[attr]) for r in relays}
+                missing = {v for v in p[key] if not _provider(v) or _provider(v) not in known}
             else:
                 missing = set(p[key]).difference(r[attr] for r in relays)
             if missing:
@@ -294,10 +307,13 @@ def summary(relays, profile):
 def _metric(sample, now, lifetime):
     if not sample or not 0 <= now - sample['time'] <= lifetime:
         return None
-    ms = sample.get('ms')
-    if ms is None or not math.isfinite(ms) or ms < 0:
-        return None
-    return (ms, sample.get('loss') or 0, sample.get('jitter') or 0, sample['time'])
+    # A complete batch with zero replies still measures ICMP loss. A local
+    # tool failure or skipped run has no valid RTT, jitter or loss.
+    for key in ('ms', 'loss', 'jitter'):
+        value = sample.get(key)
+        if value is not None and (not math.isfinite(value) or value < 0):
+            return None
+    return sample
 
 
 def _site(a, b):
@@ -307,7 +323,7 @@ def _site(a, b):
 def _comparable(sample, profile):
     if sample.get('quantum', False) != profile.get('quantum', False):
         return False
-    for key in ('wan', 'outer', 'ipv6'):
+    for key in ('wan', 'outer', 'ipv6', 'multihop'):
         if key in sample and profile.get(key) != sample[key]:
             return False
     return 'targets' not in sample or set(sample['targets']) == set(profile.get('targets', ()))
@@ -321,14 +337,15 @@ def _measurements(relays, now, samples, profile):
             continue
         a, b = index.get(s['entry']), index.get(s['exit'])
         m = _metric(s, now, 3 * DAY)
-        if not m or not a or not b:
+        if not m or not a or not b or (m.get('ms') is None and m.get('loss') is None):
             continue
-        if a['city_code'] and b['city_code']:
-            by_site[_site(a, b)].append(m[0])
+        if a['city_code'] and b['city_code'] and m.get('ms') is not None:
+            by_site[_site(a, b)].append(m)
         key = (s['entry'], s['exit'])
-        if now - m[3] <= FRESH and (key not in exact or exact[key][3] < m[3]):
+        if now - m['time'] <= FRESH and (key not in exact or exact[key]['time'] < m['time']):
             exact[key] = m
-    return exact, {site: statistics.median(values) for site, values in by_site.items()}
+    return exact, {site: (statistics.median(s['ms'] for s in group), min(s['time'] for s in group))
+                   for site, group in by_site.items()}
 
 
 def _preferences(relays, p):
@@ -345,7 +362,7 @@ def _preferences(relays, p):
 
 
 def rank(relays, profile, current, now, history=(), blocked=None, entries=None,
-         samples=(), rng=None, planned=True):
+         samples=(), rng=None, planned=True, exclude=(), avoid_entries=(), avoid_exits=(), prefer_exit=False):
     """Return a sorted shortlist. Inputs are successful history and comparable path samples only."""
     p = _policy(profile)
     rng = rng or random.SystemRandom()
@@ -361,30 +378,35 @@ def rank(relays, profile, current, now, history=(), blocked=None, entries=None,
         for role in ROLES:
             host = event[role]
             recent[host] = max(recent[host], remaining)
-    top, exploration, relaxation = [], None, 8
+    top, exploration, tier = [], None, (8, True, True)
     for a in pool:
         h = a['hostname']
         observed = entries.get(h) or {}
-        entry = _metric(observed, now, FRESH) if _comparable(observed, p) else None
+        entry = (_metric(observed, now, FRESH) if _comparable(observed, p) else None) or {}
+        entry_ms = entry.get('ms')
         for b in (exits if p['multihop'] else (a,)):
             k = b['hostname']
-            if _conflict(a, b, p) or blocked.get(h + '|' + k, 0) > now:
+            if not _available(a, b, p, blocked, now, exclude):
                 continue
             days = max(recent[h], recent[k])
-            if days > relaxation:
+            # Within the best eligible history tier prefer an independent
+            # path after a target failure, even outside the previous top five.
+            used_entry, used_exit = h in avoid_entries, k in avoid_exits
+            candidate = (days, used_exit, used_entry) if prefer_exit else (days, used_entry, used_exit)
+            if candidate > tier:
                 continue
-            if days < relaxation:
-                # Do not let a better score cross a history tier.
-                top, exploration, relaxation = [], None, days
-            e2e = exact.get((h, k))
-            site = sites.get(_site(a, b))
-            measurement = e2e or entry
-            ms, loss, jitter, measured = measurement or (None, None, None, None)
+            if candidate < tier:
+                top, exploration, tier = [], None, candidate
+            path = exact.get((h, k), {})
+            e2e = path.get('ms') is not None
+            site, site_time = sites.get(_site(a, b), (None, None))
+            measurement = path or entry
+            loss, jitter = measurement.get('loss'), measurement.get('jitter')
             estimate = None
             if e2e:
-                base = ms
-            elif entry:
-                estimate = 0.6 * ms + 0.4 * site if site is not None else ms
+                base = path['ms']
+            elif entry_ms is not None:
+                estimate = 0.6 * entry_ms + 0.4 * site if site is not None else entry_ms
                 base = estimate + 10
             else:
                 estimate = site
@@ -399,9 +421,13 @@ def rank(relays, profile, current, now, history=(), blocked=None, entries=None,
                 continue
             item = (*priority, {
                 'entry': h, 'exit': k, 'score': round(score, 2),
-                'entry_ms': entry[0] if entry else None, 'e2e_ms': ms if e2e else None,
+                'entry_ms': entry_ms, 'entry_time': entry.get('time'), 'entry_status': entry.get('probe_status'),
+                'entry_sent': entry.get('sent'), 'entry_received': entry.get('received'),
+                'e2e_ms': path.get('ms'), 'site_time': None if e2e else site_time,
                 'estimate_ms': round(estimate, 2) if estimate is not None else None,
-                'loss': loss, 'jitter': jitter, 'time': measured, 'history_days': 7 - days,
+                'loss': loss, 'jitter': jitter, 'time': measurement.get('time'), 'history_days': 7 - days,
+                'sent': measurement.get('sent'), 'received': measurement.get('received'),
+                'source': 'tunnel' if path else 'wan' if loss is not None or entry_ms is not None else None,
                 'provider_penalty': penalty, 'preference_penalty': preference, 'explore': False
             })
             if not e2e and (not exploration or priority > exploration[:2]):

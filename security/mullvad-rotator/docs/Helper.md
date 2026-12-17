@@ -10,7 +10,22 @@
 
 Nach deiner Bestätigung lädt der Rotator das passende Paket aus der signierten Quelle. Er prüft unter anderem Version, Plattform, Quellstand und Dateiliste. Das Paket enthält die ausführbare Datei `/usr/local/libexec/mullvad-rotator-pq` und die Lizenzhinweise für den [Projektcode](../LICENSE) und die eingebundenen Komponenten in `NOTICES.txt`. Es richtet keinen eigenen Autostart ein. Die Installation lässt das Profil und den laufenden Tunnel unverändert.
 
-Zum Abschluss der Installation über das Profil startet der Rotator den Helfer als root mit `version`. Beim Öffnen der Übersicht kann er diese Prüfung wiederholen, auch bei ausgeschalteter Quantenresistenz. Seit 0.6.0 gibt dieser Aufruf nur die Schnittstellenkennung `mvr-pq-2` aus. Er liest keinen privaten Schlüssel und öffnet keine Netzwerkverbindung.
+### Paketstatus und Nachprüfung ab 0.6.5
+
+Unter **Profile → Quantenresistenz** zeigt der Rotator den lokalen Status.
+
+| Anzeige | Nächster Schritt |
+| --- | --- |
+| Hilfsprogramm fehlt | Für normalen WireGuard-Betrieb nichts tun. Für einen PQ-Labortest bei Bedarf die Installation separat bestätigen. |
+| Manuelle Installation · nur im Labor | Nur für eine lokale, unregistrierte Programmdatei ohne Paketspuren. Herkunft selbst prüfen. Die Datei muss root gehören, ausführbar und vor Schreibzugriffen anderer geschützt sein. |
+| Paketprüfung nicht abgeschlossen | Einen laufenden Auftrag abwarten. Nach einem Abbruch den installierten Stand kontrollieren und **Paket erneut prüfen** wählen. |
+| Paket noch nicht verifiziert | Nach einem gemeinsamen Upgrade oder einer Installation außerhalb der GUI das Paketpaar kontrollieren und **Paket erneut prüfen** wählen. |
+| Paket verifiziert | Vor jeder neuen PQ-Aushandlung prüft der Rotator die Dateibindung und den SHA-256-Wert des Programms erneut. |
+| Paket inkompatibel oder Prüfung fehlgeschlagen | Beide Pakete, Dateien und Herkunft prüfen. Abweichungen manuell aus vertrauenswürdiger Quelle beheben. Erst dann **Paket erneut prüfen** wählen. |
+
+Vor `pkg add` setzt der Rotator einen dauerhaften Sperrvermerk. Zur Freigabe müssen Paketzuordnung, Version, ABI, Commit, Quellbaum, Dateiliste, `pkg check -s` und beide SHA-256-Werte stimmen. Erst dann ruft der Rotator als root `version` auf und erwartet `mvr-pq-2`. Dieser Aufruf öffnet keine Netzwerkverbindung und liest keinen privaten Schlüssel. Nur bei manueller Laborinstallation kann die Übersicht den lokalen Protokolltest nach Prüfung von Dateisicherheit und Paketzuordnung wiederholen.
+
+Ein ungeklärter oder fehlgeschlagener Vorgang sperrt weitere PQ-Aufrufe auch nach Neustart. Das Update startet keine Installation und ändert keinen Tunnel. **Paket erneut prüfen** erfordert Firmware-Rechte und eine Bestätigung. Dabei erfolgen weder Download noch Neuinstallation. Ein bestehendes PQ-Profil wechselt bei einem Fehler nicht selbstständig auf gewöhnliches WireGuard. Bei unvollständiger Installation und blockiertem Client zuerst den unabhängigen Managementzugang verwenden und den Schutz bestehen lassen.
 
 ## Warum benötigt es root?
 

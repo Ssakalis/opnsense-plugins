@@ -11,6 +11,17 @@ quantum resistance is off by default and intended for lab use only.
 Plugin Changelog
 ================
 
+0.6.5
+
+* Recover interrupted kill switch changes and flag unconfirmed protection.
+  Verify the selected profile and revision before writing.
+* Account for repairs before the first intervention. Require explicit
+  reassignment when a known relay disappears from the catalogue.
+* Coordinate catalogue refresh and scheduled rotation. Report retry times.
+* Align dashboard checks and clarify DNS and WAN protection diagnostics.
+* Improve relay sampling, provider matching and alternate path selection.
+* Block failed helper installations until authorized verification.
+
 0.6.4
 
 * Reuse a previous routing review for manual switches and watchdog

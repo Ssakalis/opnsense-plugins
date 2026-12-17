@@ -25,8 +25,13 @@ class SchedulerFiles(unittest.TestCase):
         self.assertEqual(metadata['PLUGIN_NAME'], PLUGIN.name)
         self.assertEqual(metadata['PLUGIN_LICENSE'], 'BSD2CLAUSE')
         version = metadata['PLUGIN_VERSION']
-        self.assertIn(f'## {version} ·', (PLUGIN / 'CHANGELOG.md').read_text())
-        self.assertIn(f'\n{version}\n', (PLUGIN / 'pkg-descr').read_text())
+        changes = re.findall(r'^## (\d+\.\d+\.\d+) ·', (PLUGIN / 'CHANGELOG.md').read_text(), re.M)
+        firmware = re.findall(r'^\d+\.\d+\.\d+$', (PLUGIN / 'pkg-descr').read_text(), re.M)
+        self.assertEqual(changes[0], version)
+        self.assertEqual(changes[:len(firmware)], firmware)
+        for previous in ('0.6.3', '0.6.4'):
+            self.assertIn(previous, firmware[1:])
+            self.assertGreater(tuple(map(int, version.split('.'))), tuple(map(int, previous.split('.'))))
         expected = f'os-{PLUGIN.name}-{version}.pkg'
         for document in ('README.md', 'README.en.md', 'docs/Build.md'):
             examples = re.findall(r'os-mullvad-rotator-[\d.]+\.pkg', (PLUGIN / document).read_text())

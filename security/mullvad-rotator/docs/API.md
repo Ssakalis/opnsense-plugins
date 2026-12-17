@@ -1,4 +1,4 @@
-# HTTP API 0.6.4
+# HTTP API 0.6.5
 
 Alle Pfade beginnen mit `/api/mullvadrotator/`. Der native OPNsense-Controller authentifiziert die Websitzung. POST erfordert im Browser das gültige Sitzungstoken im Header `X-CSRFToken`. Die native Oberfläche setzt es über den OPNsense-AJAX-Hook. Ein bereits eingerichteter externer OPNsense-API-Client kann die native Authentifizierung nutzen. Das Plugin benötigt keinen eigenen API-Schlüssel. Kein Schlüssel gehört in Anfragekörper, Browsercode, Screenshots oder URLs. TLS-Zertifikate prüfen.
 
@@ -31,6 +31,7 @@ POST nutzt `Content-Type: application/json` und echte JSON-Zahlen und boolesche 
 | POST status/preview | R | P | Job mit ranked, issues, reason, current_allowed, time, rev, version. Kein Peer-Wechsel und keine aktiven Messungen. |
 | POST settings/save | K | profile, optional apply_settings | Synchron. Standardmäßig nur Entwurf, Antwort mit id oder feldbezogenen Fehlern. [Einstellungen direkt übernehmen](#einstellungen-ohne-serverwechsel-übernehmen) |
 | POST settings/installhelper | K und System: Firmware | `{"confirm":true}` | Job für die Installation von `mullvad-rotator-pq`. Unabhängig vom Profil. |
+| POST settings/installhelper | K und System: Firmware | `{"confirm":true,"verify_only":true}` | Bereits installiertes Paket lokal nachprüfen. Kein Download. |
 | POST settings/notifytest | K | P | Job für einen expliziten Test an die aktiven Kanäle, auch bei Pause. Pro Profil höchstens einmal pro Minute. |
 | POST settings/record | K | P und record | Job mit neu geprüftem Audit einschließlich manueller Verifikation |
 | POST settings/activate | K | P | Job zur Übernahme mit Auswahl und Pfadprüfung. Ausnahmen für Benachrichtigungen und einfache Einstellungen siehe unten. |
@@ -45,7 +46,22 @@ POST nutzt `Content-Type: application/json` und echte JSON-Zahlen und boolesche 
 | POST service/check | B | P | Job prüft die Verbindung einschließlich Ausgangsserver. Keine Reparatur. |
 | POST service/rotate | B | P | Job wechselt nach aktiven Regeln einen Server oder beide Hops, bei bestätigtem Ausfall mit [Reparatur](#reparatur-mit-serverwechsel) |
 | POST service/manual | B | P und `entry`, bei Multihop zusätzlich `exit` (Katalog-Hostnamen) | Job prüft die aktive Richtlinie und übernimmt auch bei [Reparatur](#reparatur-mit-serverwechsel) ausschließlich das angeforderte Ziel |
+| POST service/reassign | B | P, `entry`, bei Multihop `exit`, `catalog` und `confirm=true` | Ausschließlich das angegebene zulässige Ersatzziel übernehmen, eine Pause bleibt bestehen. |
 | POST service/restore | B | P | Job für die letzte andere bestätigte, weiterhin zulässige Kombination |
+
+## Zuordnung und Anzeigen ab 0.6.5
+
+`status/catalog/{id}` und `status/history/{id}` geben `id` und `rev` zurück. Beide müssen zum Profil aus `status/index` passen. Auch `version` der Serverliste muss mit `catalog.version` übereinstimmen. Bei 503, Timeout, fehlendem Profil oder geänderter Revision die Ansicht vollständig neu laden. Beim Anlegen keine fremde ID oder Revision übermitteln.
+
+`state.audit.wan_guards[]` zeigt `family`, `uplink`, `loaded` und die Regelkennung `id`. `probe_paths[]` trennt pro Familie `protected` (WAN-Sperre der Routerquelle) und `routed` (vorhandene WG-Policy). Die aktive Messung steht in `last_check`. `guard_rule_conflict` und `dns_native_required` erfordern eine Regelprüfung. Der Dashboard-Wert `rotate_block` bezeichnet eine konkrete Sperre des aktiven Profils. Ein Benachrichtigungsentwurf kann bei gesundem Tunnel offenbleiben. Die Reparatur über „Jetzt rotieren“ verlangt vorher die explizite Übernahme des Entwurfs.
+
+`state.reassignment` liefert bei einem Zuordnungsproblem `reason`, `allowed`, die bisherige Hostnamenliste `previous` oder null und die Katalogversion `catalog`. Bei `relay_removed` oder `relay_identity_changed` nur nach Vergleich von Profil, Instanz und bisherigem Ziel mit dem gewünschten Ersatz bestätigen. Beispiel mit synthetischen Werten für Multihop, im Single-Hop `exit` weglassen.
+
+```json
+{"id":"10000000-0000-4000-8000-000000000004","rev":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","entry":"ch-lab-wg-001","exit":"de-lab-wg-002","catalog":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","confirm":true}
+```
+
+`POST service/reassign` liefert wie `service/manual` eine Job-ID. Die Aktion verbraucht ab dem ersten möglichen Eingriff das gemeinsame Reparaturbudget. Sie benötigt denselben aktiven und gespeicherten Stand, überprüften Kill Switch, belegte bisherige Zuordnung sowie einen aktuellen Katalog. `ownership_unknown`, `external_change`, `runtime_peer` und `catalog_ambiguous` verlangen eine Klärung. Ein anderer Host unter demselben Namen darf nicht als Ersatz gewählt werden. `reassign_failed` sperrt die Automatik. Die [Diagnose an der Konsole](Operations.md) lässt die Sperren bestehen. Ein gelistetes inaktives Relay begründet keine Sonderfreigabe.
 
 ## Profil
 
@@ -80,9 +96,13 @@ Bei genau einer IPv4-Quelle kann die Aktion damit die passende LAN-Freigabe anpa
 die folgende LAN-Sperre ergänzen und Regeln für die Tunneladresse der Routerprobe erzeugen.
 Eine vorhandene WAN-Sperre lässt sich nur bei identischem Schutzbereich erweitern.
 
-Bei `guard_reload` den Stand über `status/index` neu lesen. `profiles[].guard` enthält den
+Bei `guard_restored` oder `guard_unconfirmed` den Stand über `status/index` neu lesen. `profiles[].guard` enthält den
 gespeicherten Bereich oder null. `state.guard_loaded` meldet, ob die erwarteten Regeln geladen sind.
-Für einen erneuten Ladeversuch den gespeicherten Bereich verwenden. Ausschalten erfordert
+Bei `state.guard_status=unconfirmed` bleibt jede abhängige Änderung gesperrt. Ausschließlich
+`state.guard_target` unverändert als `plan` mit `enabled=true` und der frisch gelesenen Revision
+bestätigen. Der Abgleich kann den positiven Plan neu laden. Er wiederholt keine LAN-Änderung.
+Bei `guard_restored` ist das Abschalten fehlgeschlagen und der ursprüngliche Schutz wieder belegt.
+`state.guard_status=restored` bezeichnet dieses Ergebnis. Die aktuelle PF-Prüfung bleibt maßgeblich. Ausschalten erfordert
 `enabled=false` mit `plan=null`. Die nativen LAN-Regeln bleiben dabei erhalten.
 Nach einer Änderung die neue Profilrevision abrufen.
 Die [Grenzen der Sperre](Routing.md) vor dem Einsatz prüfen.
@@ -150,7 +170,9 @@ Bei `quantum=true` und `multihop=true` setzt der Rotator ab 0.6.1 die MTU des la
 
 `GET status/index` meldet mit `quantum_available` die lokale Verfügbarkeit des Hilfsprogramms. Nur wenn das Programm fehlt und `quantum_installable=true` ist, bietet die Oberfläche die [Installation](GUI.md#hilfsprogramm-installieren) an. Sie erfordert zusätzlich zu K das Recht `page-system-firmware-manualupdate`.
 
-Nach ausdrücklicher Bestätigung ausschließlich `{"confirm":true}` an `POST settings/installhelper` senden. Der Auftrag prüft das Paket im signierten Repository `SsakalisPlugins` auf Übereinstimmung mit Version und Commit des installierten Plugins. Paketname, URL, Profil und weitere Felder sind keine zulässigen Eingaben. Den Auftrag mit `GET status/job/{job}` verfolgen und bei `done` die Verfügbarkeit mit `GET status/index` prüfen. Die Installation ändert keine Profile.
+`quantum_helper` unterscheidet `missing`, `manual`, `checking`, `verified`, `unverified`, `incompatible` und `failed`. `quantum_verifiable` zeigt die erforderlichen Rechte für die Nachprüfung. Bei `quantum_verify` oder unterbrochener Prüfung zunächst Paketpaar und Integrität prüfen und die lokale Nachprüfung ausdrücklich bestätigen. Ein GET erzeugt keine Paketfreigabe.
+
+Zur Installation nach ausdrücklicher Bestätigung ausschließlich `{"confirm":true}` an `POST settings/installhelper` senden. Der Auftrag prüft das Paket im signierten Repository `SsakalisPlugins` auf Übereinstimmung mit Version und Commit des installierten Plugins. Paketname, URL, Profil und weitere Felder sind keine zulässigen Eingaben. Den Auftrag mit `GET status/job/{job}` verfolgen und bei `done` die Verfügbarkeit mit `GET status/index` prüfen. Die Installation ändert keine Profile.
 
 `draft.quantum` beschreibt den Wunsch im Entwurf, `active.quantum` die aktive Vorgabe. Zur aktuell zugeordneten hybriden Sitzung gehören `state.runtime.quantum=true` und `state.runtime.quantum_suite="ML-KEM-1024 + HQC-256"`. Das Widget erhält die Kennung bei passender Sitzung in `profiles[].quantum_suite` über `GET status/dashboard`. Eine alte Sitzung aus 0.5.x oder ein früherer Prüfwert in `last_check` genügt dafür nicht. Zusätzlich Handshake, Datenfluss und erwarteten Exit prüfen. Keine privaten Schlüssel, PSKs oder Hilfsprogramm-Pfade an die API senden.
 
@@ -201,6 +223,12 @@ Für ein festes Ziel `POST service/manual` wie bei [manueller Wahl](#manuelle-wa
 Manuelle Reparatur und Watchdog teilen sich die Abkühlzeit und das Stundenlimit. Pro manuellem Reparaturauftrag wird nur ein Ersatzziel versucht. Bei aktivierter Quantenresistenz handelt der Helfer die neue Sitzung automatisch aus. Mit `GET status/job/{job}` den Abschluss abwarten. Bei erfolgreicher Reparatur liefert der Job `result.decision="rescued"`. Anschließend aktuellen Tunnel, Exit und Clientzugriff prüfen.
 
 Der aktivierte Watchdog prüft die Störung unabhängig vom Rotationsplan. Er versucht zuerst die bestehende Verbindung wiederherzustellen und kann danach zu einer zulässigen Alternative wechseln. Die planmäßige Rotation setzt weiterhin einen funktionierenden bisherigen Tunnel voraus.
+
+## Tagesrotation und gemeinsamer Katalog ab 0.6.5
+
+`GET status/index` meldet unter `catalog` den letzten gültigen Abrufzeitpunkt `last_success`, den Zustand `refresh_status` (`idle`, `queued`, `running`, `success`, `failed`), gegebenenfalls `refresh_error` und `retry_at`. Dieselben Felder stehen direkt in `GET status/catalog` und `GET status/catalog/{id}`. Ein fehlgeschlagener Abruf kann einen weiter verwendbaren Cache hinterlassen. Die Frischegrenze bezieht sich auf `fetched`. `catalog_stale` sperrt die Auswahl bei mehr als 72 Stunden Alter oder einem Zeitpunkt in der Zukunft.
+
+Bei fälligem Termin kann `profiles[].state.schedule_status` in `GET status/index` die Werte `waiting_catalog`, `ready`, `running`, `retry` oder `stopped` annehmen. `schedule_error` beschreibt die gescheiterte Vorprüfung. Ein bekanntes `retry_at` bezeichnet den frühesten erneuten Versuch. Zeiten sind Unix-Sekunden. Ein unbekannter Termin ist `null`. Der tägliche Wechsel wird nach abgeschlossenem Katalogabruf beim nächsten Tick neu bewertet. `catalog_waiting` und `slot_expired` beenden veraltete Aufträge vor einem Eingriff. Es gibt keinen öffentlichen Aufruf zum Reservieren eines Tages.
 
 ## Antworten, Wartezeiten und Fehler
 

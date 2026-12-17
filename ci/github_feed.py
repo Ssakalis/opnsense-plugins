@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "distribution"))
 import release
@@ -35,13 +36,13 @@ def tag_name(channel, commit):
     return f"opnsense-{channel}-{commit}"
 
 
-def verify(directory, channel, commit):
+def verify(directory, channel, commit, *, history=False):
     public = directory / release.PUB
     pin = os.environ.get(f"OPNSENSE_{channel.upper()}_SHA256", "")
     require(re.fullmatch(release.HEX, pin) and release.sha(release.read(public, 16384)) == pin,
             f"Missing or mismatched {channel} signing key fingerprint")
-    meta = release.validate(directory, channel, commit, public=public)
-    require(meta["schema"] == 2, "Expected both the plugin and the companion package")
+    meta = release.validate(directory, channel, commit, public=public, history=history)
+    require(history or meta["schema"] == 2, "Expected both the plugin and the companion package")
     return meta
 
 
@@ -85,11 +86,58 @@ def approved_pair(channel, directory):
     return meta
 
 
+def release_index(channel):
+    """List the channel including prereleases. GitHub's 'latest' excludes them."""
+    prefix = f"opnsense-{channel}-"
+    records = {}
+    page = 1
+    while True:
+        rows = api(f"releases?per_page=100&page={page}")
+        require(isinstance(rows, list) and len(rows) <= 100, "Invalid release listing")
+        for row in rows:
+            tag = row["tag_name"]
+            if tag.startswith(prefix):
+                commit = tag.removeprefix(prefix)
+                require(tag == tag_name(channel, commit) and row["draft"] is False
+                        and row["published_at"] and type(row["id"]) is int and row["id"] > 0
+                        and commit not in records, "Ambiguous or incomplete release history")
+                # Our own verification downloads may increment download_count.
+                fields = ("name", "state", "size", "digest", "updated_at")
+                assets = {asset["id"]: tuple(asset.get(field) for field in fields)
+                          for asset in row.get("assets", [])}
+                records[commit] = (row["id"], row.get("updated_at"), assets)
+        if len(rows) < 100:
+            return records
+        page += 1
+
+
+def manifest(directory):
+    return json.loads(release.read(directory / release.META, 65536))
+
+
 def publish(channel, directory):
     commit = os.environ["GITHUB_SHA"]
     tag = tag_name(channel, commit)
     admin()
     meta = approved_pair(channel, directory)
+    candidate = manifest(directory)
+    records = release_index(channel)
+    # Check every signed predecessor, independent of list order and the latest flag.
+    for prior in records:
+        with tempfile.TemporaryDirectory() as tmp:
+            previous = download(channel, prior, Path(tmp), history=True)
+            platform = previous["ce"], previous["abi"].rsplit(":", 1)[-1]
+            if platform == (release.CE, release.ARCH):
+                changed = release.advances(manifest(Path(tmp)), candidate)
+                require(not changed or prior != commit, "Release tag already in use")
+            else:
+                require(prior != commit, "Platform already uses this tag")
+    # The channel workflow holds its concurrency slot across the approval gates.
+    admin()
+    require(records == release_index(channel), "Release history changed during validation")
+    if commit in records:
+        print("Already published", tag)
+        return
     title = f"{release.PACKAGE} {meta['version']} ({channel})"
     # Reserve the exact tag with a create-only request. Never edit a tag or retry an upload in place.
     gh("api", endpoint("git/refs"), "-f", "ref=refs/tags/" + tag, "-f", "sha=" + commit)
@@ -107,7 +155,7 @@ def publish(channel, directory):
     print("Published", tag)
 
 
-def download(channel, commit, directory):
+def download(channel, commit, directory, *, history=False):
     tag = tag_name(channel, commit)
     ref = api("git/ref/tags/" + tag)["object"]
     require(ref["type"] == "commit" and ref["sha"] == commit, "Release tag no longer matches the pin")
@@ -123,23 +171,45 @@ def download(channel, commit, directory):
         require(len(data) == size, "Incomplete release asset")
         with (directory / name).open("xb") as file:
             file.write(data)
-    verify(directory, channel, commit)
+    return verify(directory, channel, commit, history=history)
 
 
 def pages(site):
+    import verify_feed
     # A Pages deployment replaces the entire site. A missing variable must never remove a feed.
     pins = {channel: os.environ.get(f"OPNSENSE_PAGES_{channel.upper()}", "") for channel in release.CHANNELS}
     require(all(pin == "off" or re.fullmatch(release.REV, pin) for pin in pins.values()),
             "Set both OPNSENSE_PAGES_STABLE and OPNSENSE_PAGES_DEVELOPMENT to a commit or 'off'")
+    selected = {}
     if all(pin == "off" for pin in pins.values()):
-        return
+        return selected
     with release.output_dir(site / release.CE) as root:
         for channel, commit in pins.items():
             if commit != "off":
                 directory = root / release.ARCH / channel
                 directory.mkdir(parents=True)
-                download(channel, commit, directory)
+                selected[channel] = download(channel, commit, directory)
                 print("Verified", channel, commit)
+        deployed = {}
+        for channel in selected:
+            fingerprint = os.environ[f"OPNSENSE_{channel.upper()}_SHA256"]
+            with tempfile.TemporaryDirectory() as tmp:
+                deployed[channel] = verify_feed.signed_snapshot(Path(tmp), channel, fingerprint)
+            release.advances(deployed[channel], manifest(root / release.ARCH / channel))
+        # A concurrent deployment invalidates the observed state of either feed.
+        for channel, previous in deployed.items():
+            verify_feed.recheck(channel, previous)
+    return selected
+
+
+def build_pages(site):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "site"))
+    from build import build
+    with tempfile.TemporaryDirectory(dir=site.parent) as tmp:
+        selected = pages(Path(tmp))
+        build(site, stable_version=selected.get("stable", {}).get("version", ""))
+        if selected:
+            (Path(tmp) / release.CE).rename(site / release.CE)
 
 
 if __name__ == "__main__":
@@ -155,6 +225,6 @@ if __name__ == "__main__":
     elif sys.argv[1:] == ["release"]:
         publish(os.environ["CHANNEL"], Path("signed"))
     elif sys.argv[1:] == ["pages"]:
-        pages(Path(os.environ["RUNNER_TEMP"]) / "pages")
+        build_pages(Path(os.environ["RUNNER_TEMP"]) / "pages")
     else:
         raise SystemExit("Expected authorize, preflight, verify, release or pages")

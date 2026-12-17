@@ -8,11 +8,18 @@ import syslog
 import time
 
 import health
+import ownership
+from guardops import GuardChange
 import profiles
 import quantum
 import routing
 import selection
 from storage import error_code, identifier, require, REV
+
+
+class TargetFailure(ValueError):
+    """A completed active verification isolated a tunnel or exit failure."""
+    restored_revision = None
 
 
 def fields(inv, profile):
@@ -54,7 +61,10 @@ class Engine:
         self.state = store.read(self.key)
         self.live = store.read(self.key, True)
         self.journal = 'journal-' + self.key
+        self.repair_cycle = None
+        self.confirmed_down = False
         self.p = row['active'] or row['draft']
+        ownership.legacy(row, self.state)
         self.trim()
 
     def trim(self):
@@ -95,6 +105,65 @@ class Engine:
             if slot['at'] == self.p['at'] and slot['days'] == self.p['days']:
                 day = max(day, slot['day'])
         return day
+
+    def schedule(self, now, zone):
+        retry = self.state.get('schedule_retry', {})
+        if retry.get('worker') and now <= retry['deadline']:
+            info = self.store.read('job-' + identifier(retry['worker']), True)
+            if info.get('status') == 'running':
+                return dict(schedule_status='running')
+        return health.schedule(self.p, self.scheduled_day(), retry, now, zone)
+
+    def start_schedule(self, args):
+        zone = args.get('zone') or self.native('inventory')['timezone']
+        now = self.now()
+        today = health.day(now, zone)
+        require(args.get('day', today) == today, 'slot_expired')
+        require(self.schedule(now, zone).get('schedule_status') == 'ready', 'already_ran')
+        require(self.store.read('refresh').get('status') not in ('queued', 'running'), 'catalog_waiting')
+        self.schedule_slot, self.day_reserved = (today, zone), False
+        # A lost worker should not start unlimited preflights. Keep the retry
+        # marker separate from the reservation made at the first possible write.
+        self.prior_retry = old = self.state.get('schedule_retry', {})
+        slot = dict(day=today, at=self.p['at'], days=self.p['days'])
+        count = 1 + (old['count'] if all(old.get(k) == v for k, v in slot.items()) else 0)
+        self.state['schedule_retry'] = dict(slot, count=count, error='timeout',
+                                            retry_at=health.retry_time(count, now, zone),
+                                            worker=args.get('worker'), deadline=args.get('deadline'))
+
+    def reserve_day(self, job, inv):
+        # The profile lock spans the job. A prepared journal exists but the
+        # first write/apply is still ahead of us. Same-job retries share it.
+        today, zone = self.schedule_slot
+        require(zone == inv['timezone'] and health.day(self.now(), zone) == today == job['day'], 'slot_expired')
+        require(self.store.read('refresh').get('status') not in ('queued', 'running'), 'catalog_waiting')
+        if not self.day_reserved:
+            require(health.due(self.p, self.scheduled_day(), self.now(), zone), 'already_ran')
+            updated = dict(self.state, day=today)
+            updated.pop('schedule_retry', None)
+            self.store.write(self.key, updated)
+            self.state = updated
+            self.day_reserved = True
+
+    def defer_schedule(self, error):
+        if self.day_reserved:
+            return
+        retry = self.state.pop('schedule_retry')
+        if error in ('catalog_waiting', 'slot_expired'):
+            if self.prior_retry:
+                self.state['schedule_retry'] = self.prior_retry
+            return
+        today, zone = self.schedule_slot
+        now = self.now()
+        if health.day(now, zone) != today:
+            return
+        # Safety or ownership refusals need attention. Only retry temporary faults.
+        retryable = error.startswith('catalog_') or error in {
+            'busy', 'timeout', 'entry_route', 'wan_down', 'wan_unknown', 'runtime_peer',
+            'preflight_failed', 'revision_conflict', 'adapter_error', 'probe_path', 'exit_unavailable',
+        }
+        when = health.retry_time(retry['count'], now, zone) if retryable else None
+        self.state['schedule_retry'] = dict(retry, worker=None, error=error, retry_at=when)
 
     def apply_settings(self):
         """Caller holds profile and config locks and has checked the entire diff."""
@@ -161,7 +230,14 @@ class Engine:
                 self.protection(inv, report, profile)
                 result['guard_loaded'] = True
             except ValueError:
-                result.update(guard_loaded=False, guard_error='guard_scope')
+                # A missing WG policy pass during gateway downtime does not
+                # imply the independent client or probe WAN blocks disappeared.
+                conflict = next((f['code'] for f in report.get('findings', [])
+                                 if f['code'] in ('dns_native_required', 'guard_rule_conflict')), None)
+                missing_path = self.row['guard'].get('managed') and any(
+                    path['protected'] and not path['routed'] for path in report.get('probe_paths', []))
+                result.update(guard_loaded=False,
+                              guard_error=conflict or ('probe_path' if missing_path else 'guard_scope'))
             if routing.blocked(records, result):
                 result.setdefault('guard_error', 'routing_conflict')
             if result.get('probe_safe') is not True:
@@ -218,6 +294,7 @@ class Engine:
 
     def guard(self, inv, fingerprint=None, expected=None, *, recovering=False):
         # Only recovery of a validated journal may retry its own failed guard.
+        require(not self.guard_pending(), 'guard_unconfirmed')
         require(not self.state.get('critical') or recovering, 'manual_required')
         require(not inv['issues'], next(iter(inv['issues']), 'binding'))
         report = self.audit_now(inv)
@@ -246,7 +323,7 @@ class Engine:
     def recheck_guard(self, job, expected, revision=None):
         # Also required during recovery after power loss. Stop on a concurrent
         # filter change, retaining the journal until protection is restored.
-        if job['trigger'] in ('rescue', 'repair', 'replace'):
+        if job['trigger'] in ('rescue', 'repair', 'replace', 'reassign'):
             require(self.row.get('guard'), 'guard_required')
         if self.row.get('guard'):
             fresh = self.inspect()
@@ -283,20 +360,62 @@ class Engine:
                                 before=current, after=wanted)
             require(reply.get('runtime_mtu') == wanted, 'quantum_mtu')
 
+    def repair_budget(self):
+        budget = self.state.get('backoff', {})
+        now = self.now()
+        require(len(health.repair_window(budget, now)) < self.p['limit'], 'rescue_limit')
+        require(now >= budget.get('resume', 0), 'rescue_cooldown')
+        return budget
+
+    def begin_repair(self, reason=None):
+        """Allocate one cycle for the whole job, including any replacement."""
+        self.repair_budget()
+        self.repair_cycle = secrets.token_hex(16)
+        self.confirmed_down = reason == 'interface_down'
+
+    def budget_digest(self):
+        return digest([self.state.get('repair_cycle'), self.state.get('backoff')])
+
+    def charge_repair(self, job):
+        cycle = job.get('repair_cycle')
+        if not cycle or self.state.get('repair_cycle') == cycle:
+            return
+        require(cycle == self.repair_cycle, 'invalid_journal')
+        attempted = health.attempted(self.p, self.repair_budget(), self.now())
+        backoff = {k: attempted[k] for k in ('repairs', 'resume', 'streak')}
+        # A single durable write binds the hour/cooldown charge to the
+        # prepared journal. Do not retain an in-memory charge on failed IO.
+        updated = dict(self.state, repair_cycle=cycle, backoff=backoff)
+        self.store.write(self.key, updated)
+        self.state = updated
+
     def install_peer(self, inv, expected, target, job, *, block=False):
         """One short serialized model/template section. Never hold it during probes."""
+        preparing = not block and job['phase'] == 'prepared'
+        if preparing and self.p['quantum'] and job.get('repair_cycle'):
+            # Entry measurements may have taken up to 45 seconds. Recheck
+            # package trust before charging or changing the native peer.
+            quantum.preflight(self.p, inv, self.row.get('guard'))
         with self.store.lock('publication', shared=True, wait=True), self.store.lock('config', wait=True):
-            if not block and job['phase'] == 'prepared':
+            if preparing:
                 require(self.catalog.load(self.now())['version'] == job['catalog'], 'catalog_changed')
             require(profiles.get_rows(self.native)[self.key]['rev'] == self.row['rev'], 'revision_changed')
             revision = inv['revision']
             self.recheck_guard(job, expected, revision)
+            if preparing:
+                if job.get('repair_cycle'):
+                    runtime = self.probes.snapshot(self.p, inv, expected)
+                    require((self.confirmed_down and runtime.get('interface_up') is False)
+                            or self.runtime_owner(inv, expected, runtime), 'runtime_peer')
+                if job['trigger'] == 'scheduled':
+                    self.reserve_day(job, inv)
+                self.charge_repair(job)
             if expected != target:
                 revision = self.native('write', profile=self.p, revision=revision,
                                        expected=expected, next=target)['revision']
                 self.stage(job, 'reverted' if job['phase'] == 'rollback' else 'written')
                 self.recheck_guard(job, target, revision)
-            self.native('repair' if block or job['trigger'] in ('repair', 'rescue') else 'apply',
+            self.native('repair' if block or job['trigger'] in ('repair', 'rescue', 'reassign') else 'apply',
                         profile=self.p, revision=revision, expected=target)
             self.recheck_guard(job, target, revision)
             clear = job.get('disable') and target == job['target'] and job['new'][1] == job['current'][1]
@@ -360,20 +479,24 @@ class Engine:
             if trigger in ('baseline', 'release'):
                 self.revoke_protection()
                 self.state['released'] = True
-                for field in ('managed', 'baseline', 'good', 'previous'):
+                for field in ('managed', 'baseline', 'good', 'previous', 'relay_binding'):
                     self.state.pop(field, None)
             else:
                 self.state.update(managed=target, released=False)
                 good = self.state.get('good')
-                if good and good != target:
+                if trigger == 'reassign':
+                    self.state.pop('previous', None)
+                elif good and good != target:
                     self.state['previous'] = good
+                self.state['relay_binding'] = job['relay_binding']
                 self.state['good'] = target
                 self.state['changed'] = self.now()
                 if job['target'] != job['old']:
                     self.state['last_success'] = job['time']
                     self.state['success'].append(dict(entry=job['new'][0], exit=job['new'][1],
                                                       time=job['time'], **job['metrics'], **self.context()))
-                    self.state['day'] = job['day']
+                    self.state['day'] = max(self.state.get('day') or '', job['day'])
+                    self.state.pop('schedule_retry', None)
             self.event(trigger, 'confirmed', job['current'], job['new'], job['metrics'])
             if trigger in ('activate', 'baseline', 'release'):
                 self.live.pop('plan', None)
@@ -412,10 +535,24 @@ class Engine:
             outcome = 'quantum_required'
         elif job['target'] == old:
             if self.p['quantum']:
-                self.rearm(inv, actual, job)
+                if (reason == 'interrupted' and job['trigger'] in ('repair', 'rekey')
+                        and self.inert_marker(inv, actual)):
+                    self.check_mtu(inv, job, rollback=True)
+                    self.recheck_guard(job, actual, inv['revision'])
+                    self.store.write('pq-' + self.key, None, True)
+                else:
+                    self.rearm(inv, actual, job)
                 outcome = 'quantum_required'
             else:
                 outcome = 'unchanged'
+        elif (self.p['quantum'] and job['trigger'] in ('replace', 'rescue')
+              and self.state['blocked'].get('|'.join(job['current']), 0) > self.now()):
+            # A failed replacement must not negotiate a banned connection.
+            # Restore only the managed, inert marker under the pinned guard.
+            require(old == self.state['managed'], 'external_change')
+            self.stage(job, 'rollback')
+            self.rearm(inv, old, job)
+            outcome = 'quantum_required'
         else:
             require(actual == job['target'] or job['phase'] in ('rollback', 'reverted'), 'external_change')
             self.p = self.origin(old)
@@ -445,12 +582,15 @@ class Engine:
                 if self.p['quantum']:
                     self.rearm(restored, old, job)
                 raise
-            self.recheck_guard(job, old)
+            self.recheck_guard(job, old, restored['revision'])
             outcome = 'exit_confirmed' if result['exit_status'] == 'confirmed' else 'path_only'
         self.event(job['trigger'], 'rejected', job['current'], job['new'], error=reason, rollback=outcome)
         self.store.write(self.journal, None)
+        if outcome == 'exit_confirmed':
+            return restored['revision']
 
-    def recover(self, reason='interrupted'):
+    def recover(self, reason='interrupted', *, console=False):
+        require(not self.guard_pending(), 'guard_unconfirmed')
         if not self.store.path(self.journal, False).exists():
             return
         try:
@@ -466,13 +606,42 @@ class Engine:
             if job['phase'] != 'verified' and self.row['active']:
                 self.p = self.row['active']
             inv = self.inspect()
-            if job['phase'] == 'verified':
-                relays = self.catalog.load(self.now())['relays']
+            if job.get('repair_cycle') and job['repair_cycle'] != self.state.get('repair_cycle'):
+                # The worker died before the first possible mutation. Do not
+                # restart an intact PQ peer merely because a journal exists.
+                require(job['phase'] == 'prepared' and fields(inv, self.p) == job['old']
+                        and job.get('prior_budget') == self.budget_digest(), 'invalid_journal')
+                self.store.write(self.journal, None)
+                return
+            restored_revision = None
+            if job['trigger'] == 'reassign' and job['phase'] != 'verified':
+                # The retired endpoint is not a legal rollback target. After
+                # a crash only re-verify the loaded replacement.
+                actual = fields(inv, self.p)
+                if job['phase'] == 'prepared' and actual == job['old']:
+                    self.store.write(self.journal, None)
+                    return
+                require(actual == job['target'], 'external_change')
+                require(reason == 'interrupted' and (job['phase'] == 'applied' or
+                        (console and job['phase'] in ('prepared', 'written'))), 'reassign_failed')
+                require(self.probes.snapshot(self.p, inv, actual).get('matches'), 'runtime_peer')
+            if job['phase'] == 'verified' or job['trigger'] == 'reassign':
+                recovery_catalog = self.catalog.load(self.now())
+                relays = recovery_catalog['relays']
                 require(fields(inv, self.p) == job['target'], 'external_change')
                 self.recheck_guard(job, job['target'])
                 allowed = selection.baseline_allowed if job['trigger'] == 'baseline' else selection.managed_allowed
                 require(tuple(job['new']) == selection.identify(relays, job['target']) and
                         allowed(relays, job['target'], self.p), 'commit_forbidden')
+                binding = ownership.binding(self.row, self.p, job, relays)
+                if job['trigger'] == 'reassign':
+                    require(job.get('rollback_policy') == 'hold' and job.get('relay_binding') == binding,
+                            'commit_forbidden')
+                    require(self.probes.route(self.p, inv, job['target']), 'entry_route')
+                    if self.p['quantum']:
+                        quantum.preflight(self.p, inv, self.row.get('guard'))
+                require(job.get('relay_binding', binding) == binding, 'commit_forbidden')
+                job['relay_binding'] = binding
                 report = self.audit(self.p, inv)
                 require(job.get('fingerprint') and job['fingerprint'] in (
                     report['fingerprint'], report.get('legacy_fingerprint')), 'routing_changed')
@@ -486,17 +655,25 @@ class Engine:
                     require(fields(inv, self.p) == job['target'], 'external_change')
                 try:
                     self.check_mtu(inv, job)
-                    require(self.verify(inv, job['target'], job['new'][1])['verified'], 'commit_unverified')
+                    check = self.verify(inv, job['target'], job['new'][1])
+                    require(check['verified'], 'commit_unverified')
+                    if job['trigger'] == 'reassign':
+                        self.confirm_reassignment(check, job['new'])
+                        job['metrics'] = {k: check.get(k) for k in ('ms', 'loss', 'jitter', 'sent', 'received')}
                 except Exception:
-                    if self.p['quantum']:
+                    if self.p['quantum'] and job['trigger'] != 'reassign':
                         self.rearm(inv, job['target'], job)
                     raise
-                self.recheck_guard(job, job['target'])
+                self.recheck_guard(job, job['target'], inv['revision'])
+                require(self.catalog.load(self.now())['version'] == recovery_catalog['version'], 'catalog_changed')
+                if job['phase'] != 'verified':
+                    self.stage(job, 'verified')
                 self.complete(job)
             else:
-                self.rollback(job, inv, reason)
+                restored_revision = self.rollback(job, inv, reason)
             self.state.pop('critical', None)
             self.persist()
+            return restored_revision
         except Exception as exc:
             self.critical(error_code(exc))
             raise
@@ -511,7 +688,9 @@ class Engine:
         origin = self.origin(old)
         before = self.probes.snapshot(origin, fresh, old)
         pending = self.state.get('quantum_pending')
-        if trigger not in ('repair', 'replace', 'rekey', 'rescue') and not (trigger == 'activate' and self.replacing_quantum()):
+        if trigger == 'reassign':
+            require(self.runtime_owner(fresh, old, before), 'runtime_peer')
+        elif trigger not in ('repair', 'replace', 'rekey', 'rescue') and not (trigger == 'activate' and self.replacing_quantum()):
             require(before['matches'], 'runtime_peer')
         require(trigger in ('release', 'activate', 'repair', 'baseline', 'rekey') or target != old, 'unchanged')
         if not self.row['active'] and not pending:
@@ -523,8 +702,14 @@ class Engine:
                    disable=bool(trigger == 'activate' and not self.p['quantum'] and (origin['quantum'] or pending)),
                    fingerprint=fingerprint, time=self.now(), day=health.day(self.now(), inv['timezone']))
         binding, current_mtu = quantum.mtu_binding(self.p, fresh, self.state.get('mtu'))
+        if trigger in ('repair', 'replace', 'rescue', 'reassign'):
+            require(self.repair_cycle, 'invalid_journal')
+            job.update(repair_cycle=self.repair_cycle, prior_budget=self.budget_digest())
         if binding:
             job.update(mtu=binding, before_mtu=current_mtu)
+        if trigger == 'reassign':
+            job['rollback_policy'] = 'hold'
+            job['relay_binding'] = ownership.binding(self.row, self.p, job, cat['relays'])
         self.stage(job, 'prepared')
         try:
             if old != target or trigger == 'repair' or self.p['quantum'] or binding:
@@ -536,9 +721,13 @@ class Engine:
             since = job['time'] if target['pubkey'] != old['pubkey'] else None
             check = self.verify(inv, target, pair[1], before, since)
             if not check['verified']:
-                if check['status'] == 'failed' and trigger != 'repair':
-                    self.state['blocked']['|'.join(pair)] = self.now() + 60 * self.p['ban_minutes']
+                if check['status'] == 'failed' and check['reason'] in ('tunnel_unresponsive', 'exit_mismatch'):
+                    if trigger != 'repair':
+                        self.state['blocked']['|'.join(pair)] = self.now() + 60 * self.p['ban_minutes']
+                    raise TargetFailure(check['reason'])
                 raise ValueError(check['reason'])
+            if trigger == 'reassign':
+                self.confirm_reassignment(check, pair)
             latest = self.inspect()
             self.check_mtu(latest, job)
             require(fields(latest, self.p) == target, 'external_change')
@@ -549,12 +738,15 @@ class Engine:
                 job['protection'] = audit['protection_id']
             self.recheck_guard(job, target, latest['revision'])
             require(cat['version'] == self.catalog.load(self.now())['version'], 'catalog_changed')
-            job['metrics'] = {k: check.get(k) for k in ('ms', 'loss', 'jitter')}
+            job['metrics'] = {k: check.get(k) for k in ('ms', 'loss', 'jitter', 'sent', 'received')}
+            job['relay_binding'] = ownership.binding(self.row, self.p, job, cat['relays'])
             self.stage(job, 'verified')
         except Exception as exc:
             policy = self.p
             try:
-                self.recover(error_code(exc))
+                restored_revision = self.recover(error_code(exc))
+                if isinstance(exc, TargetFailure):
+                    exc.restored_revision = restored_revision
             finally:
                 self.p = policy
             raise
@@ -562,19 +754,20 @@ class Engine:
         return check
 
     def context(self):
-        return {k: self.p[k] for k in ('wan', 'outer', 'ipv6', 'targets', 'quantum')}
+        return {k: self.p[k] for k in ('wan', 'outer', 'ipv6', 'targets', 'quantum', 'multihop')}
 
-    def rank(self, relays, current, planned):
+    def rank(self, relays, current, planned, **retry):
         return selection.rank(relays, self.p, current, self.now(), history=self.state['success'],
                               blocked=self.state['blocked'], entries=self.live.get('entries', {}),
-                              samples=self.state['success'], rng=self.rng, planned=planned)
+                              samples=self.state['success'], rng=self.rng, planned=planned, **retry)
 
-    def measure(self, inv, relays, current, planned):
-        choices = selection.candidates(relays, self.p, current, planned)
+    def measure(self, inv, relays, current, planned, *, exclude=()):
+        choices = selection.candidates(relays, self.p, current, planned,
+                                       blocked=self.state['blocked'], now=self.now(), exclude=exclude)
         samples = self.probes.measure(self.p, inv, choices, self.now())
         entries = self.live.setdefault('entries', {})
         entries.update({name: row | self.context() for name, row in samples.items()})
-        self.live['entries'] = {k: v for k, v in entries.items() if self.now() - v['time'] <= 86400}
+        self.live['entries'] = {k: v for k, v in entries.items() if 0 <= self.now() - v['time'] <= 86400}
         self.runtime()
         return samples
 
@@ -612,8 +805,15 @@ class Engine:
             return reason
         # A reboot can load the deliberately inert marker instead of the
         # negotiated peer. Never classify an arbitrary mismatch as an outage.
-        if (self.p['quantum'] and reason == 'runtime_peer' and check['status'] == 'unverifiable'
-                and old == selection.mapping(relays, current, self.p)):
+        if self.p['quantum'] and reason == 'runtime_peer' and check['status'] == 'unverifiable':
+            # Recognition of the existing marker must also work for listed,
+            # inactive relays. Candidate eligibility applies to the new peer.
+            require(self.state.get('managed') == old and current == selection.identify(relays, old)
+                    and self.p['multihop'] == (current[0] != current[1])
+                    and ipaddress.ip_address(old['serveraddress']).version == self.p['outer'],
+                    'outage_unconfirmed')
+            keys = {r['hostname']: r['pubkey'] for r in relays if not r['errors']}
+            require(old['pubkey'] == quantum.marker(keys[current[0]], keys[current[1]]), 'outage_unconfirmed')
             loaded = self.probes.snapshot(dict(self.p, quantum=False), inv, old)
             require(loaded.get('interface_up') and loaded.get('matches') and loaded.get('tx') is not None
                     and loaded.get('handshake') == 0, 'outage_unconfirmed')
@@ -626,9 +826,7 @@ class Engine:
     def rescue(self, pair, inv, cat, old, current, fingerprint, first):
         """One confirmed replacement, with the same persistent budget as watchdog repairs."""
         p, relays = self.p, cat['relays']
-        budget = self.state.get('backoff', {})
-        require(len(health.repair_window(budget, self.now())) < p['limit'], 'rescue_limit')
-        require(self.now() >= budget.get('resume', 0), 'rescue_cooldown')
+        self.begin_repair(first)
         if pair:
             target = selection.mapping(relays, pair, p)
         else:
@@ -650,19 +848,90 @@ class Engine:
         require(self.probes.route(p, fresh, target), 'entry_route')
         second = self.verify(fresh, old, current[1], exit_check=False)
         require(self.outage(second, fresh, old, current, relays) == first, 'outage_unconfirmed')
-        attempted = health.attempted(p, budget, self.now())
-        self.state['backoff'] = {k: attempted[k] for k in ('repairs', 'resume', 'streak')}
-        self.persist()
         self.progress(60)
         result = self.transact('rescue', fresh, cat, current, pair, target, fingerprint)
-        self.watch(health.decide(p, dict(attempted, changed=self.now()), result, self.now()))
+        self.watch(health.decide(p, dict(self.state['backoff'], changed=self.now()), result, self.now()))
         return dict(result, decision='rescued')
+
+    def relay_issue(self, relays, values):
+        if not self.row['active'] or self.state.get('quantum_pending'):
+            return ''
+        reason, _ = ownership.classify(self.row, self.state, relays, values)
+        if reason:
+            return reason
+        try:
+            actual = selection.identify(relays, values)
+        except ValueError:
+            return 'ownership_unknown' if not self.state.get('relay_binding') else 'catalog_ambiguous'
+        if tuple(self.state.get('relay_binding', {}).get('names', actual)) != actual:
+            return 'catalog_ambiguous'
+        return ''
+
+    def runtime_owner(self, inv, values, runtime=None):
+        if (runtime or self.probes.snapshot(self.p, inv, values)).get('matches'):
+            return True
+        return self.p['quantum'] and self.inert_marker(inv, values)
+
+    def inert_marker(self, inv, values):
+        marker = self.probes.snapshot(dict(self.p, quantum=False), inv, values)
+        return bool(marker.get('matches') and marker.get('interface_up')
+                    and marker.get('tx') is not None and marker.get('handshake') == 0)
+
+    def reassignment(self, meta, relays, values, inv, status):
+        reason = self.relay_issue(relays, values)
+        if not reason:
+            return None
+        previous = self.state.get('relay_binding', {}).get('names')
+        if meta.get('error') == 'catalog_stale':
+            reason = 'catalog_stale'
+        if reason in ('relay_removed', 'relay_identity_changed'):
+            if not self.runtime_owner(inv, values, status['runtime']):
+                reason = 'runtime_peer'
+        allowed = bool(reason in ('relay_removed', 'relay_identity_changed') and
+                       status.get('guard_loaded') and status.get('audit', {}).get('verified') and
+                       not (status['issues'] or status['pending'] or status.get('critical')))
+        return dict(reason=reason, previous=previous if ownership.valid(previous) else None,
+                    catalog=meta.get('version'), allowed=allowed)
+
+    @staticmethod
+    def confirm_reassignment(check, pair):
+        require(check.get('exit_status') == 'confirmed' and check.get('exit_host') == pair[1],
+                'commit_unverified')
+
+    def reassign(self, args):
+        require(args.get('confirm') is True, 'invalid_request')
+        require(self.row['active'] == self.row['draft'], 'draft_pending')
+        require(self.row.get('guard'), 'guard_required')
+        inv = self.inspect()
+        cat = self.catalog.load(self.now())
+        require(args.get('catalog') == cat['version'], 'catalog_changed')
+        relays, old = cat['relays'], fields(inv, self.p)
+        reason, retired = ownership.classify(self.row, self.state, relays, old)
+        require(self.state.get('relay_binding'), 'ownership_unknown')
+        require(reason in ('relay_removed', 'relay_identity_changed'), reason or 'recovery_target')
+        require(self.runtime_owner(inv, old), 'runtime_peer')
+        fingerprint = self.guard(inv)
+        if self.p['quantum']:
+            quantum.preflight(self.p, inv, self.row['guard'])
+        quantum.mtu_binding(self.p, inv, self.state.get('mtu'))
+        pair = manual_target({k: v for k, v in args.items() if k not in ('catalog', 'confirm')}, self.p)
+        require(not retired.intersection(pair), 'recovery_target')
+        target = selection.mapping(relays, pair, self.p)
+        require(target != old, 'recovery_target')
+        require(self.state['blocked'].get('|'.join(pair), 0) <= self.now(), 'blocked')
+        self.begin_repair()
+        require(self.probes.route(self.p, inv, target), 'entry_route')
+        require(self.probes.entry_online(self.p, inv, target), 'wan_unknown')
+        current = self.state['relay_binding']['names']
+        return self.transact('reassign', inv, cat, current, pair, target, fingerprint)
 
     def rotate(self, trigger, args):
         inv = self.inspect()
         cat = self.catalog.load(self.now())
         relays = cat['relays']
         old = fields(inv, self.p)
+        issue = self.relay_issue(relays, old)
+        require(not issue, issue)
         current = selection.identify(relays, old)
         if trigger == 'activate':
             require(self.live.get('plan') == digest([inv['revision'], self.row['rev'], cat['version']]),
@@ -674,7 +943,10 @@ class Engine:
             require(not any(c.get('has_psk', True) for c in inv['clients'] if c['uuid'] == self.p['peer']),
                     'quantum_conflict')
         quantum.mtu_binding(self.p, inv, self.state.get('mtu'))
-        fingerprint = self.guard(inv)
+        if trigger in ('repair', 'replace'):
+            require(args['catalog'] == cat['version'], 'catalog_changed')
+            require(args['revision'] == inv['revision'], 'revision_conflict')
+        fingerprint = self.guard(inv, args.get('fingerprint') if trigger in ('repair', 'replace') else None)
         if trigger == 'manual':
             pair = manual_target(args, self.p)
             target = selection.mapping(relays, pair, self.p)
@@ -718,39 +990,76 @@ class Engine:
         planned = trigger in ('scheduled', 'rotate')
         reason = selection.rotation_reason(relays, self.p, current, planned)
         require(not reason, reason)
-        self.measure(inv, relays, current, planned)
+        tried = set() if trigger == 'activate' else {current}
+        avoid_entries, avoid_exits = set(), set()
+        attempted = []
+        prefer_exit = False
+        if trigger == 'replace':
+            attempted.append(current)
+            if self.p['no_swap']:
+                tried.add(current[::-1])
+            prefer_exit = args.get('failed') == 'exit_mismatch'
+            if prefer_exit:
+                avoid_exits.add(current[1])
+            else:
+                avoid_entries.add(current[0])
+
+        self.measure(inv, relays, current, planned, exclude=tried)
         self.progress(45)
-        ranked = self.rank(relays, current, planned)
-        ranked = [r for r in ranked if (r['entry'], r['exit']) != current or trigger == 'activate']
+
+        def shortlist():
+            return self.rank(relays, current, planned, exclude=tried,
+                             avoid_entries=avoid_entries, avoid_exits=avoid_exits, prefer_exit=prefer_exit)
+
+        ranked = shortlist()
         require(ranked, 'blocked')
-        for index in range(min(len(ranked), self.p['attempts'])):
+        for index in range(self.p['attempts']):
             item = selection.choose(ranked, self.rng)
-            ranked.remove(item)
             pair = item['entry'], item['exit']
             target = selection.mapping(relays, pair, self.p)
             self.progress(50 + index * 15)
             try:
                 return self.transact(trigger, inv, cat, current, pair, target, fingerprint)
-            except ValueError as exc:
-                # A verification service outage or a write/ownership conflict ends this run.
-                if (self.state.get('critical') or self.state.get('quantum_pending')
-                        or (replacing and not self.p['quantum']) or str(exc) not in
-                        ('tunnel_unresponsive', 'exit_mismatch', 'interface_down', 'runtime_peer')):
-                    raise
-                if index + 1 >= self.p['attempts'] or not ranked:
+            except TargetFailure as exc:
+                if (exc.restored_revision is None or index + 1 >= self.p['attempts']
+                        or self.state.get('critical') or self.state.get('quantum_pending')
+                        or (replacing and not self.p['quantum'])):
                     raise
                 inv = self.inspect()
                 require(fields(inv, self.p) == old, 'external_change')
+                require(inv['revision'] == exc.restored_revision, 'revision_conflict')
+                require(self.catalog.load(self.now())['version'] == cat['version'], 'catalog_changed')
+                self.guard(inv, fingerprint)
+                tried.add(pair)
+                if self.p['no_swap']:
+                    tried.add(pair[::-1])
+                attempted.append(pair)
+                prefer_exit = str(exc) == 'exit_mismatch'
+                if prefer_exit or avoid_exits:
+                    avoid_exits.update(k for _, k in attempted)
+                if not prefer_exit or avoid_entries:
+                    avoid_entries.update(h for h, _ in attempted)
+                ranked = shortlist()
+                if not ranked:
+                    raise
 
     def observe(self, repair=False):
         inv = self.native('check', profile=self.p)
         values = fields(inv, self.p)
+        relays = []
         try:
             relays = self.catalog.load(self.now(), allow_stale=True)['relays']
             current = selection.identify(relays, values)
         except ValueError:
             require(self.state.get('managed') == values, 'unknown_peer')
             current = ('', '')
+
+        if repair and relays:
+            issue = self.relay_issue(relays, values)
+            if issue:
+                self.watch(dict(status='manual', reason=issue, next_check=self.now() + 60 * self.p['interval']))
+                return self.result(dict(status='unverifiable', reason=issue, verified=False,
+                                        exit_status='unchecked', time=self.now()))
 
         def probe():
             result = self.probes.check(self.p, inv, values, current[1], verify_exit=not repair)
@@ -775,13 +1084,20 @@ class Engine:
         prev = self.live.get('watchdog', {}) | self.state.get('backoff', {})
         prev['changed'] = max(prev.get('changed', 0), self.state.get('changed', 0))
         status = health.decide(self.p, prev, check, self.now())
+        # A short monitoring interval must not launch a new selection every
+        # minute when no target is eligible. Keep the next probe independent.
+        delay = prev.get('retry_after', 0) - self.now()
+        if status['repair'] and 0 < delay <= max(300, self.p['interval'] * 60):
+            status.update(status='manual', repair=False, reason=prev['reason'])
+        else:
+            status.pop('retry_after', None)
         self.watch(status)
         if not status['repair']:
             return check
         try:
             require(self.row.get('guard'), 'guard_required')
-            self.guard(inv)
-            self.catalog.load(self.now())
+            fingerprint = self.guard(inv)
+            catalog = self.catalog.load(self.now())
         except Exception as exc:
             self.watch(dict(status, repair=False, status='manual', reason=error_code(exc)))
             raise
@@ -793,22 +1109,19 @@ class Engine:
                                              verified=False))
             self.watch(health.decide(self.p, status, confirmed, self.now()))
             return confirmed
-        status = health.attempted(self.p, status, self.now())
-        self.state['backoff'] = {k: status[k] for k in ('repairs', 'resume', 'streak')}
-        self.persist()
-        self.watch(status)
-        try:
+        self.begin_repair(confirmed['reason'])
+        args = dict(catalog=catalog['version'], fingerprint=fingerprint, revision=inv['revision'])
+        blocked = self.state['blocked'].get('|'.join(current), 0) > self.now()
+        if blocked or not selection.managed_allowed(catalog['relays'], values, self.p):
+            check = self.rotate('replace', args)
+        else:
             try:
-                check = self.rotate('repair', {})
-            except ValueError as exc:
-                if str(exc) not in ('tunnel_unresponsive', 'interface_down', 'exit_mismatch', 'runtime_peer', 'restore_forbidden'):
-                    raise
-                check = self.rotate('replace', {})
-            self.watch(health.decide(self.p, dict(status, changed=self.now()), check, self.now()))
-            return check
-        except Exception as exc:
-            self.watch(dict(status, status='cooldown', reason=error_code(exc)))
-            raise
+                check = self.rotate('repair', args)
+            except TargetFailure as exc:
+                check = self.rotate('replace', dict(args, failed=str(exc)))
+        status.update(self.state['backoff'], changed=self.now())
+        self.watch(health.decide(self.p, status, check, self.now()))
+        return check
 
     def watch(self, state):
         if self.live.get('watchdog', {}).get('status') != state['status']:
@@ -853,34 +1166,38 @@ class Engine:
             else:
                 require(previous and args['plan'] is None, 'invalid_request')
 
-            def save(binding, restore=False):
-                rev = secrets.token_hex(16)
-                self.native('guard', id=self.key, rev=self.row['rev'], next_rev=rev,
-                            guard=binding, routing_hash=inv['routing_hash'], revision=inv.get('revision'), restore=restore)
-                self.row.update(rev=rev, guard=binding)
+            return GuardChange(self).apply(inv, plan)
 
-            for key in ('audit', 'plan', 'preview'):
-                self.live.pop(key, None)
-            self.runtime()
-            if plan != previous:
-                self.revoke_protection()
-                self.persist()
-                save(plan)
-            try:
-                self.native('reload_guard')
-                if plan and plan.get('managed'):
-                    inv = self.native('check', profile=self.row['draft'])
-                require(routing.guard_loaded(self.key, plan, inv), 'guard_reload')
-            except Exception:
-                # Preserve the protected intent on disk if removal could not be confirmed.
-                if not enabled:
-                    save(previous, restore=True)
-                raise ValueError('guard_reload') from None
-        return {'enabled': enabled}
+    def guard_pending(self):
+        return GuardChange(self).pending()
+
+    def guard_interrupted(self):
+        try:
+            job = GuardChange(self).read()
+            return job['phase'] == 'confirmed' or (not job['new'] and job['phase'] != 'uncertain')
+        except (ValueError, KeyError, TypeError, OSError):
+            return False
+
+    def reconcile_guard(self, args):
+        require(not self.store.path(self.journal, False).exists(), 'recovery_required')
+        with self.store.lock('config', wait=True):
+            change = GuardChange(self)
+            if args is None:
+                job = change.read()
+                return change.reconcile(job['new'] or job['old'], automatic=True)
+            require(args.get('enabled') is True, 'guard_unconfirmed')
+            return change.reconcile(args.get('plan'))
 
     def run(self, action, args):
         require(not self.store.path(self.journal, False).exists(), 'recovery_required')
         require(self.row['rev'] == args.get('rev'), 'revision_changed')
+        if self.guard_pending():
+            if action == 'guard':
+                return self.reconcile_guard(args)
+            require(action == 'audit', 'guard_unconfirmed')
+            inv = self.native('check', profile=self.row['draft'])
+            report = self.public_audit(self.audit(self.row['draft'], inv))
+            return dict(report, verified=False, guard_loaded=False, guard_error='guard_unconfirmed')
         pending = self.state.get('quantum_pending')
         if pending:
             retry = (action == 'guard' and args.get('enabled') is True and self.row.get('guard')
@@ -952,7 +1269,9 @@ class Engine:
             self.runtime()
             return {}
         require(action == 'activate' or self.row['active'], 'activation_required')
-        require(not self.row['paused'] or action in ('activate', 'release', 'baseline'), 'paused')
+        require(not self.row['paused'] or action in ('activate', 'release', 'baseline', 'reassign'), 'paused')
+        if action == 'reassign':
+            return self.reassign(args)
         if action == 'manual':
             require(self.row['active'] == self.row['draft'], 'draft_pending')
             require(self.p['multihop'] or 'exit' not in args, 'single_server_required')
@@ -960,8 +1279,14 @@ class Engine:
             try:
                 return self.observe(repair=True)
             except Exception as exc:
-                self.watch(dict(self.live.get('watchdog', {}), repair=False, status='manual',
-                                reason=error_code(exc), next_check=self.now() + 60 * self.p['interval']))
+                interval = 60 * self.p['interval']
+                status = dict(self.live.get('watchdog', {}), repair=False, status='manual',
+                              reason=error_code(exc), next_check=self.now() + interval)
+                status.update(self.state.get('backoff', {}))
+                if status['reason'] in ('blocked', 'no_entry', 'no_exit', 'distinct_relays',
+                                       'different_countries', 'different_providers'):
+                    status['retry_after'] = self.now() + max(300, interval)
+                self.watch(status)
                 raise
         if action == 'rekey':
             require(self.p['quantum'], 'quantum_required')
@@ -974,14 +1299,16 @@ class Engine:
                 'invalid_action')
         self.state['last_run'] = self.now()
         if action == 'scheduled':
-            inv = self.native('inventory')
-            require(health.due(self.p, self.scheduled_day(), self.now(), inv['timezone']), 'already_ran')
-            self.state['day'] = health.day(self.now(), inv['timezone'])
+            self.start_schedule(args)
         self.persist()
         try:
+            if action == 'scheduled':
+                require(self.schedule_slot[1] == self.native('inventory')['timezone'], 'slot_expired')
             return self.rotate(action, args)
         except Exception as exc:
             self.state['error'] = error_code(exc)
+            if action == 'scheduled':
+                self.defer_schedule(self.state['error'])
             self.event(action, 'stopped', error=error_code(exc))
             if action != 'scheduled':
                 self.alert(self.key, error_code(exc))

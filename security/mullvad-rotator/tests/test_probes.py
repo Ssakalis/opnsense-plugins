@@ -392,6 +392,67 @@ class RuntimeTests(unittest.TestCase):
         self.assertTrue(result["verified"])
         self.assertNotIn("8.8.8.8", json.dumps(result))
 
+    def test_daily_country_visits_cover_every_host_in_30_days(self):
+        for count in (24, 25, 30, 50):
+            pool = [{"hostname": f"host-{i}-{n}", "country_code": f"C{i:02}"}
+                    for i in range(count) for n in range(10)]
+            for start in (0, 7, 81, NOW // 86400):
+                with self.subTest(count=count, start=start):
+                    seen = set()
+                    for day in range(start, start + 30):
+                        chosen = probes.sample(pool, day * 86400)
+                        self.assertEqual(chosen, probes.sample(pool[::-1], day * 86400 + 86399))
+                        self.assertEqual(len(chosen), 24)
+                        self.assertEqual(len({r["country_code"] for r in chosen}), 24)
+                        seen.update(r["hostname"] for r in chosen)
+                    self.assertEqual(len(seen), len(pool))
+
+    def test_small_changed_and_uneven_pools_never_reuse_old_targets(self):
+        self.assertEqual(probes.sample([], NOW), [])
+        pool = [{"hostname": f"{cc}-{i}", "country_code": cc}
+                for cc, size in (("SE", 1), ("AT", 8), ("DE", 100), ("FR", 129)) for i in range(size)]
+        for day in range(40):
+            chosen = probes.sample(pool, NOW + day * 86400)
+            self.assertEqual(len({r["hostname"] for r in chosen}), 24)
+            self.assertEqual({r["country_code"] for r in chosen}, {"DE", "AT", "SE", "FR"})
+        allowed = pool[3:9]
+        self.assertCountEqual(probes.sample(allowed, NOW), allowed)
+
+    def test_measurement_distinguishes_local_failure_no_reply_and_no_probe(self):
+        lab = self.lab
+        hosts = [dict(country_code="SE", hostname="entry", ipv4_addr_in=ENDPOINT)]
+        measure = lambda: lab.probes.measure(lab.p, lab.inv, hosts, NOW)["entry"]
+        lab.failed.add(ENDPOINT)
+        missed = measure()
+        self.assertEqual(missed.get("sent"), 3)
+        self.assertEqual((missed["received"], missed["ms"], missed["loss"]), (0, None, 100))
+        with patch.object(lab.probes, "_ping", return_value=None):
+            broken = measure()
+        self.assertEqual((broken["probe_status"], broken["sent"], broken["loss"]), ("error", None, None))
+        with patch.object(lab.probes, "_ping", return_value=[10]):
+            partial = measure()
+        self.assertEqual((partial["received"], partial["ms"], partial["loss"]), (1, 10, 66.67))
+        lab.routes[ENDPOINT] = "wg7"
+        skipped = measure()
+        self.assertEqual((skipped["probe_status"], skipped["sent"], skipped["loss"]), ("skipped", 0, None))
+        self.assertEqual(len(lab.sent()), 1)
+
+    def test_deadline_and_four_workers_bound_the_entry_measurement(self):
+        lab = self.lab
+        rows = [dict(hostname=f"host-{i}", country_code="DE", ipv4_addr_in=f"45.142.26.{i}")
+                for i in range(1, 50)]
+        with patch.object(probes, "ThreadPoolExecutor", wraps=probes.ThreadPoolExecutor) as pool:
+            results = lab.probes.measure(lab.p, lab.inv, rows, NOW)
+            pool.assert_called_once_with(max_workers=4)
+        self.assertEqual(len(results), 24)
+        self.assertEqual(sum(r["sent"] for r in results.values()), 72)
+        ticks = iter([0, 44, 44.75])
+        lab.probes.monotonic = lambda: next(ticks)
+        with patch.object(lab.probes, "_ping", return_value=[]) as ping:
+            lab.probes.measure(lab.p, lab.inv, rows[:1], NOW)
+        self.assertEqual(ping.call_count, 1)
+        self.assertEqual(ping.call_args.args[2:], (3, 0.25))
+
     def test_rotating_stratified_sample_bounded_wan_measurements(self):
         rows = [{"hostname": f"relay{i}", "country_code": "DE" if i < 50 else "SE",
                  "ipv4_addr_in": f"45.142.26.{i}"} for i in range(1, 51)]

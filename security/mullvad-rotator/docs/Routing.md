@@ -101,11 +101,23 @@ Unter **System → Gateways → Configuration** das vorhandene dedizierte IPv4-G
 
 ## 3. Lokale Dienste und DNS
 
-Nur A/B erhalten per statischem DHCP-Eintrag oder Gerätekonfiguration einen über WG erreichbaren Resolver, etwa 10.64.0.1, **wenn dieser im eigenen Tunnel als DNS bestätigt wurde**. Auf dem Quellinterface vor allgemeinen lokalen Ausnahmen TCP und UDP 53 zu diesem Ziel per WG-Gateway mit Tag zulassen. Direkt danach dieselben Pakete ohne Gateway und Tag-Bedingung sperren. Unerwünschtes direktes DNS und DoT auf 53 und 853 vor der breiten Internetfreigabe sperren. DoH über HTTPS lässt sich so nicht zuverlässig erkennen. Bei einem dedizierten lokalen Resolver dessen eigenen Internetpfad einschließlich DNS-Ausfallsperre separat über WG absichern. Ein gemeinsam genutztes Unbound kann über WAN auflösen, selbst wenn A/B im Tunnel surfen. C und globale DNS-Einstellungen bleiben unverändert.
+DNS nur bei den geschützten Geräten per statischem DHCP-Eintrag oder Gerätekonfiguration setzen. Beispiel für einen Resolver ist `10.64.0.1`, **wenn er im eigenen Tunnel als DNS bestätigt wurde**. C und die globalen Einstellungen bleiben unverändert.
+
+| Einrichtung | DNS-Weg für die geschützten Geräte |
+| --- | --- |
+| Automatischer Einzelclient | Die feste IPv4-Adresse von A verwendet einen per WG erreichbaren Resolver außerhalb von `MV_LOCAL`. Dabei greifen die eine verwaltete LAN-Freigabe, ihre direkt anschließende Sperre und die WAN-Sperren. Kein zusätzlicher DNS-Pass. |
+| Basisschutz | Der Hook markiert und sperrt nur für die fest gebundenen Adressen. Die native allgemeine WG-Freigabe samt anschließender Sperre, Client-NAT und Routerprüfpfad selbst einrichten. Auch hier einen per WG erreichbaren Resolver außerhalb der lokalen Ausnahmen verwenden. |
+| Native Regeln für A/B oder ein VLAN | Bei einem Resolver innerhalb von `MV_LOCAL` die Zeilen 2 bis 4 der Tabelle unten **vor** lokalen Freigaben einrichten. Der native Weg erfordert eigene Sperren je Uplink und einen abgesicherten Prüfpfad der Firewall. |
+
+Bei der automatischen Einrichtung zeigt eine zusätzliche DNS-Freigabe einen Konflikt mit PF-ID. Die Vorschau darf diese Regel weder ändern noch übernehmen. Muss der Resolver innerhalb der Ausnahmen liegen, zunächst unabhängigen Schutz für die Geräte sicherstellen. Die separate native Variante in einem isolierten Netz erproben. Den laufenden Kill Switch behalten, bis der unabhängige Schutz inklusive Ausfalltest belegt ist. Keine lokalen Netze aus dem Alias entfernen, um die Prüfung zu umgehen.
+
+Beim nativen Weg müssen die TCP- und UDP-Freigaben auf Port 53 zu derselben einzelnen DNS-Adresse über das WG-Gateway mit Tag führen. Direkt danach folgen die beiden Sperren für dasselbe Ziel und dieselbe Quelle ohne Gateway oder Tag-Bedingung. Entfällt die Gateway-Freigabe, verhindern sie die Weiterleitung über spätere lokale Regeln. Für den einfachen PF-Vergleich die gemeinsame TCP/UDP-Freigabe und den TCP/UDP-Block direkt untereinander anlegen. Die Prüfung erwartet die jeweils zwei von PF ausgegebenen Protokollregeln. Andere Ausdrucksformen und die tatsächliche Resolver-Nutzung separat im Labor prüfen.
+
+Weitere direkte DNS-Anfragen und DoT auf 53 und 853 bei Bedarf einschränken. Bei Nutzung des allgemeinen WG-Passes den gewählten Resolver von solchen Sperren ausnehmen. DoH über HTTPS lässt sich so nicht zuverlässig erkennen. Bei einem dedizierten lokalen Resolver dessen eigenen Internetpfad einschließlich DNS-Ausfallsperre separat über WG absichern. Ein gemeinsam genutztes Unbound kann über WAN auflösen, selbst wenn A/B im Tunnel surfen.
 
 Eine enge lokale Ausnahme wäre HTTPS zur Labor-Webseite 198.51.100.5 über die normale lokale Route. Die Regel darf keine bestehende Segmentierung aushebeln. Das Management bleibt im Beispiel unerreichbar. Unerwünschte lokale Zugriffe vor einem bestehenden breiten LAN-Pass mit den bisherigen Sperren abfangen.
 
-## 4. Regelplan für das LAN
+## 4. Nativer Regelplan für das LAN
 
 Unter **Firewall → Rules** die effektive Reihenfolge je Richtung und Interface prüfen. Automatische Regeln, Floating-Regeln, Gruppen und frühere Quick-Regeln können lokale Regeln übersteuern. Das konkrete Tag aus dem Assistenten kopieren, etwa `MV_NO_WAN_1C51FC8B0FBA` für die Profil-UUID im Offline-Test. Die Vorlage kürzt es hier als TAG ab. `!` bedeutet **Invert Destination**. Alle Blöcke in der Tabelle sind Quick und haben keine Gateway-Bedingung.
 
@@ -145,6 +157,12 @@ In **Routing und Kill Switch → A** die Prüfung starten. Sie liest das native 
 - **Fehler** beheben. Eine Bestätigung kann den Fehler nicht überstimmen.
 - **Nicht prüfbar** erfordert eigene Prüfung. Alias- und PF-Grenzen, DNS, IPv6-Privacy, Routing und bestehende States manuell prüfen. Bei unklarem Probenpfad bleibt die Automatik gesperrt.
 - **Plausibel** bezieht sich ausschließlich auf das jeweilige statische Merkmal.
+
+### Einzelbefunde bei Gateway-Ausfall
+
+Ab 0.6.5 zeigt der Assistent die ausgehende WAN-Regel je direktem Uplink und betroffener IP-Familie mit PF-ID. „Geladen“ bezieht sich auf die passende Blockregel. Quelle, Markierung, konkurrierende Tags, NAT und vorherige Freigaben separat anhand der Befunde in A prüfen. Bei **Nur IPv4** ergibt sich daraus keine Aussage für IPv6.
+
+Die WAN-Sperre der Routerprobe und die geladene WG-Routingregel erscheinen separat. Entfernt **Skip rules** bei Gateway-Ausfall die Freigabe am LAN und die Freigabe der Probe, können alle Blöcke weiter geladen sein. Beim verwalteten Schutz bleibt ein Eingriff mit **Prüfpfad fehlt** gesperrt. Gateway und Zuordnung kontrollieren, nach Wiederkehr die Regeln in A neu lesen und **Watchdog → Nur prüfen** ausführen. Die letzte aktive Probe nennt ihren Messzeitpunkt. Ein früherer Erfolg bestätigt keinen später geänderten PF-Stand. Bei nativen statischen Routen kann die Route erst beim aktiven Test belegt werden. Eine fehlende Routing-Freigabe und eine fehlgeschlagene Messung des Clientverkehrs getrennt behandeln.
 
 Unter **Firewall → Diagnostics → States** nach Quelle, Ziel und Port der Laborverbindung suchen. Bei Bedarf ausschließlich betroffene Verbindungen kontrolliert beenden. Kein globaler State-Flush. Für jedes neue Szenario mit frischen Verbindungen prüfen.
 

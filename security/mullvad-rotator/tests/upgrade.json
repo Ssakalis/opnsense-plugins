@@ -1,0 +1,392 @@
+{
+  "guard": {
+    "managed": {
+      "probe": "10.77.0.2"
+    },
+    "sources": [
+      "10.0.0.2"
+    ]
+  },
+  "pair": {
+    "journal": {
+      "digest": "448f0a513c1db891c3ee4a11c250025e7c19e3718f84e9c5b03eddafd41d27d7",
+      "payload": {
+        "before_mtu": 1280,
+        "catalog": "abc",
+        "current": [
+          "de-xxx-wg-002",
+          "ch-xxx-wg-003"
+        ],
+        "day": "2026-06-27",
+        "disable": false,
+        "fingerprint": "lab",
+        "id": "00000000-0000-4000-8000-000000000006",
+        "mtu": {
+          "configured": 1396,
+          "instance": 7,
+          "original": 1396,
+          "server": "00000000-0000-4000-8000-000000000001"
+        },
+        "new": [
+          "de-xxx-wg-001",
+          "fr-xxx-wg-006"
+        ],
+        "next_rev": "00000000000000000000000000000032",
+        "old": {
+          "pubkey": "GLrCvmOf9dJDUVp76hAwvsI1V8bix5HCMQn9FQqucCE=",
+          "serveraddress": "8.8.8.2",
+          "serverport": 3003
+        },
+        "phase": "prepared",
+        "protect": false,
+        "rev": "00000000000000000000000000000030",
+        "target": {
+          "pubkey": "vphAb8O95ys3qxLI/0IbUS3RmlUeojMCT0+wYaDaeF8=",
+          "serveraddress": "8.8.8.1",
+          "serverport": 3006
+        },
+        "time": 1782586800,
+        "trigger": "rotate"
+      }
+    },
+    "state": {
+      "commit": "00000000000000000000000000000030",
+      "good": {
+        "pubkey": "GLrCvmOf9dJDUVp76hAwvsI1V8bix5HCMQn9FQqucCE=",
+        "serveraddress": "8.8.8.2",
+        "serverport": 3003
+      },
+      "managed": {
+        "pubkey": "GLrCvmOf9dJDUVp76hAwvsI1V8bix5HCMQn9FQqucCE=",
+        "serveraddress": "8.8.8.2",
+        "serverport": 3003
+      },
+      "mtu": {
+        "configured": 1396,
+        "instance": 7,
+        "original": 1396,
+        "server": "00000000-0000-4000-8000-000000000001"
+      },
+      "success": [
+        {
+          "entry": "de-xxx-wg-002",
+          "exit": "ch-xxx-wg-003",
+          "ipv6": "block",
+          "jitter": 1,
+          "loss": 0,
+          "ms": 40,
+          "outer": 4,
+          "quantum": true,
+          "targets": [
+            "cloudflare",
+            "quad9"
+          ],
+          "time": 1782583200,
+          "wan": "wan"
+        }
+      ]
+    }
+  },
+  "plugin": {
+    "journal": {
+      "digest": "92c22ee0e23e2b68c0c4b760652f5c88756a1218bdcd7d560a3734b4e12ea030",
+      "payload": {
+        "catalog": "abc",
+        "current": [
+          "de-xxx-wg-002",
+          "ch-xxx-wg-003"
+        ],
+        "day": "2026-06-27",
+        "disable": false,
+        "fingerprint": "lab",
+        "id": "00000000-0000-4000-8000-000000000005",
+        "new": [
+          "de-xxx-wg-001",
+          "fr-xxx-wg-006"
+        ],
+        "next_rev": "0000000000000000000000000000002d",
+        "old": {
+          "pubkey": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
+          "serveraddress": "8.8.8.2",
+          "serverport": 3003
+        },
+        "phase": "prepared",
+        "protect": false,
+        "rev": "0000000000000000000000000000002b",
+        "target": {
+          "pubkey": "BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=",
+          "serveraddress": "8.8.8.1",
+          "serverport": 3006
+        },
+        "time": 1782586800,
+        "trigger": "rotate"
+      }
+    },
+    "state": {
+      "commit": "0000000000000000000000000000002b",
+      "good": {
+        "pubkey": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
+        "serveraddress": "8.8.8.2",
+        "serverport": 3003
+      },
+      "managed": {
+        "pubkey": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
+        "serveraddress": "8.8.8.2",
+        "serverport": 3003
+      },
+      "success": [
+        {
+          "entry": "de-xxx-wg-002",
+          "exit": "ch-xxx-wg-003",
+          "ipv6": "block",
+          "jitter": 1,
+          "loss": 0,
+          "ms": 40,
+          "outer": 4,
+          "quantum": false,
+          "targets": [
+            "cloudflare",
+            "quad9"
+          ],
+          "time": 1782583200,
+          "wan": "wan"
+        }
+      ]
+    }
+  },
+  "profile": {
+    "alias6": "",
+    "at": "05:15",
+    "attempts": 3,
+    "ban_minutes": 60,
+    "cooldown": 15,
+    "days": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "different_countries": true,
+    "different_providers": false,
+    "entry_cities": [],
+    "entry_countries": [
+      "AD",
+      "AL",
+      "AT",
+      "BA",
+      "BE",
+      "BG",
+      "BY",
+      "CH",
+      "CY",
+      "CZ",
+      "DE",
+      "DK",
+      "EE",
+      "ES",
+      "FI",
+      "FR",
+      "GB",
+      "GR",
+      "HR",
+      "HU",
+      "IE",
+      "IS",
+      "IT",
+      "LI",
+      "LT",
+      "LU",
+      "LV",
+      "MC",
+      "MD",
+      "ME",
+      "MK",
+      "MT",
+      "NL",
+      "NO",
+      "PL",
+      "PT",
+      "RO",
+      "RS",
+      "RU",
+      "SE",
+      "SI",
+      "SK",
+      "SM",
+      "UA",
+      "VA",
+      "XK"
+    ],
+    "entry_hosts": [],
+    "entry_mode": "include",
+    "entry_owned": "any",
+    "entry_providers": [],
+    "excluded_countries": [],
+    "excluded_providers": [],
+    "exit_cities": [],
+    "exit_countries": [
+      "AD",
+      "AL",
+      "AT",
+      "BA",
+      "BE",
+      "BG",
+      "BY",
+      "CH",
+      "CY",
+      "CZ",
+      "DE",
+      "DK",
+      "EE",
+      "ES",
+      "FI",
+      "FR",
+      "GB",
+      "GR",
+      "HR",
+      "HU",
+      "IE",
+      "IS",
+      "IT",
+      "LI",
+      "LT",
+      "LU",
+      "LV",
+      "MC",
+      "MD",
+      "ME",
+      "MK",
+      "MT",
+      "NL",
+      "NO",
+      "PL",
+      "PT",
+      "RO",
+      "RS",
+      "RU",
+      "SE",
+      "SI",
+      "SK",
+      "SM",
+      "UA",
+      "VA",
+      "XK"
+    ],
+    "exit_hosts": [],
+    "exit_mode": "include",
+    "exit_owned": "any",
+    "exit_providers": [],
+    "gateway4": "00000000-0000-4000-8000-000000000003",
+    "gateway6": "",
+    "grace": 120,
+    "instance": 7,
+    "interface": "opt7",
+    "interval": 5,
+    "ipv6": "block",
+    "limit": 3,
+    "local_alias": "LOCAL",
+    "multihop": true,
+    "name": "Büro",
+    "no_swap": true,
+    "notify_channels": [],
+    "notify_events": [
+      "problem",
+      "recovery"
+    ],
+    "notify_summary": "off",
+    "outer": 4,
+    "peer": "00000000-0000-4000-8000-000000000002",
+    "prefer_owned": false,
+    "preferred_cities": [],
+    "preferred_hosts": [],
+    "ram_only": false,
+    "refresh_at": "03:45",
+    "retention": 30,
+    "retries": 1,
+    "schedule": true,
+    "server": "00000000-0000-4000-8000-000000000001",
+    "source_alias": "CLIENTS",
+    "source_interfaces": [
+      "lan"
+    ],
+    "target_ms": 50,
+    "targets": [
+      "cloudflare",
+      "quad9"
+    ],
+    "threshold": 2,
+    "uplinks": [
+      "wan",
+      "wan2"
+    ],
+    "wan": "wan",
+    "watchdog": true
+  },
+  "state": {
+    "baseline": {
+      "pubkey": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+      "serveraddress": "8.8.8.1",
+      "serverport": 51820
+    },
+    "blocked": {},
+    "changed": 1782583200,
+    "critical": "",
+    "day": "2026-06-27",
+    "error": "",
+    "history": [
+      {
+        "decision": "confirmed",
+        "error": "",
+        "loss": 0,
+        "ms": 40,
+        "new": [
+          "de-xxx-wg-002",
+          "ch-xxx-wg-003"
+        ],
+        "old": [
+          "de-xxx-wg-001",
+          "de-xxx-wg-001"
+        ],
+        "rollback": "",
+        "time": 1782583200,
+        "trigger": "activate"
+      }
+    ],
+    "last_run": 1782583200,
+    "last_success": 1782583200,
+    "records": [
+      {
+        "delta": {},
+        "device": "admin",
+        "dns": false,
+        "family": 4,
+        "fingerprint": "lab",
+        "local": false,
+        "manual": true,
+        "policy_id": "lab",
+        "result": "passed",
+        "review_parts": {},
+        "scenario": "review",
+        "time": 1782583200
+      },
+      {
+        "delta": {},
+        "device": "admin",
+        "dns": false,
+        "family": 6,
+        "fingerprint": "lab",
+        "local": false,
+        "manual": true,
+        "policy_id": "lab",
+        "result": "passed",
+        "review_parts": {},
+        "scenario": "review",
+        "time": 1782583200
+      }
+    ],
+    "released": false
+  }
+}

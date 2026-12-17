@@ -30,6 +30,7 @@ class ProtectedOperations(unittest.TestCase):
         inv.update(routing_hash='b' * 64, ha=False, nat_mode='hybrid')
         self.enterContext(patch('routing.guard_loaded', partial(routing.guard_loaded, pf=self.shield.pf)))
         self.enterContext(patch('quantum.available', return_value=True))
+        self.helper = self.enterContext(patch('companion.status', return_value='verified'))
         self.enterContext(patch('quantum.connect', self.lab.connect))
         self.audit = partial(routing.audit, pf=self.shield.pf)
         self.service = Service(self.store, self.native, self.lab, self.lab, lambda: self.lab.now,
@@ -109,27 +110,84 @@ class ProtectedOperations(unittest.TestCase):
             old['records'] = []
         self.store.write(self.key, old)
 
+    def dashboard(self):
+        before = self.store.read(self.key)
+        runtime = dict(matches=True, quantum=True, quantum_suite='ML-KEM-1024 + HQC-256',
+                       loaded_endpoint='8.8.8.1:3015')
+        with patch.object(self.lab, 'snapshot', return_value=runtime):
+            item = self.service.request('dashboard', {})['profiles'][0]
+        self.assertEqual(self.store.read(self.key), before)
+        self.assertFalse({'protection_id', 'review_parts', 'proof', 'fingerprint'} & item.keys())
+        return item
+
     def reused(self):
         status = self.status()
         self.assertTrue(status['guard_loaded'])
         audit = status['audit']
         self.assertTrue(audit['verified'])
         self.assertEqual(audit['review_basis'], 'protection')
+        card = self.dashboard()
+        if card['pending']:
+            self.assertFalse(card['can_rotate'])
+            self.assertEqual(card['rotate_block'], 'draft_pending')
+        else:
+            self.assertTrue(card['can_rotate'], card)
         self.assertEqual(audit['review'], {'4': ['protected']})
         self.assertFalse({'protection_id', 'review_parts', 'migration_safe', 'standard_nat'} & audit.keys())
 
     def rejected(self):
         status = self.status()
         self.assertFalse(status['audit']['verified'])
+        card = self.dashboard()
+        self.assertFalse(card['can_rotate'])
+        self.assertEqual(card['rotate_block'], status['audit'].get('guard_error', 'manual_review_required'))
         for action in ('rotate', 'watchdog'):
             self.lab.fail = ['tunnel_unresponsive'] * 2
             result = self.job(action)
             self.assertEqual(result['status'], 'error', (action, result))
             self.assertIn(result['error'], ('routing_conflict', 'guard_scope', 'probe_path',
-                                            'manual_review_required', 'guard_required'))
+                                            'manual_review_required', 'guard_required', 'guard_rule_conflict',
+                                            'dns_native_required'))
             self.assertEqual(self.lab.values, self.before)
             self.assertFalse(self.lab.actions)
             self.assertFalse(self.lab.exchanges)
+
+    def test_widget_rejects_untrusted_pq_helper_even_with_matching_live_session(self):
+        for state in ('missing', 'incompatible', 'checking', 'unverified', 'failed'):
+            self.helper.return_value = state
+            card = self.dashboard()
+            self.assertFalse(card['can_rotate'])
+            self.assertEqual(card['rotate_block'], 'quantum_unavailable')
+        self.helper.return_value = 'manual'
+        self.assertTrue(self.dashboard()['can_rotate'])
+
+    def test_dashboard_blocks_removed_relay_changed_key_and_invalid_ownership(self):
+        state = self.store.read(self.key)
+        entry = state['relay_binding']['names'][0]
+        for reason in ('relay_removed', 'relay_identity_changed', 'ownership_unknown'):
+            with self.subTest(reason=reason):
+                catalog = self.lab.load(self.lab.now)
+                target = next(r for r in catalog['relays'] if r['hostname'] == entry)
+                if reason == 'relay_removed':
+                    catalog['relays'].remove(target)
+                elif reason == 'relay_identity_changed':
+                    target['pubkey'] = 'AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE='
+                else:
+                    state['relay_binding']['scope'] = 'b' * 64
+                    self.store.write(self.key, state)
+                with patch.object(self.lab, 'load', return_value=catalog):
+                    card = self.dashboard()
+                    self.assertFalse(card['can_rotate'])
+                    self.assertEqual(card['rotate_block'], reason)
+                    self.assertNotIn('relay_binding', card)
+                    self.assertNotIn('entry', card)
+                    self.assertFalse(self.lab.actions)
+
+    def test_widget_live_guard_even_for_an_exact_manual_record(self):
+        self.packet_filter.packets += 4321
+        self.assertTrue(self.dashboard()['can_rotate'])
+        with patch('routing.guard_loaded', return_value=False):
+            self.rejected()
 
     def test_rotate_now_after_cosmetic_reload(self):
         self.relabel()
@@ -448,6 +506,14 @@ class ProtectedOperations(unittest.TestCase):
         self.assertEqual(report['fingerprint'], self.original['fingerprint'])
         self.assertEqual(report['review'], {'4': ['untested']})
 
+    def test_missing_gateway_pass_blocks_without_blame_on_still_loaded_wan(self):
+        self.packet_filter.inv['skip_rules'] = True
+        self.packet_filter.inv['gateways'][0]['online'] = False
+        self.packet_filter.lines.remove(pf.PASS)
+        self.packet_filter.lines.remove(self.shield.policy)
+        self.assertEqual(self.status()['audit']['guard_error'], 'probe_path')
+        self.rejected()
+
     def test_unloaded_wan_guard_blocks_both(self):
         self.packet_filter.lines.remove(pf.WAN)
         self.assertFalse(self.loaded())
@@ -484,3 +550,18 @@ class ProtectedOperations(unittest.TestCase):
         self.packet_filter.lines.insert(0, 'pass out quick on igb0 inet all')
         self.assertFalse(self.loaded())
         self.rejected()
+
+    def test_legacy_reassignment_requires_review_of_same_owned_instance(self):
+        state = self.store.read(self.key)
+        state.pop('relay_binding')
+        self.store.write(self.key, state)
+        row = self.service.row(self.key)
+        self.assertIn('relay_binding', self.service.engine(row).state)
+        for key in ('peer', 'server', 'instance', 'interface'):
+            with self.subTest(key=key):
+                row = self.service.row(self.key)
+                row['active'][key] = {'instance': 14, 'interface': 'opt14'}.get(key, base.OTHER)
+                self.assertNotIn('relay_binding', self.service.engine(row).state)
+        state['records'][0]['time'] = state['last_success'] + 5
+        self.store.write(self.key, state)
+        self.assertNotIn('relay_binding', self.service.engine(self.service.row(self.key)).state)

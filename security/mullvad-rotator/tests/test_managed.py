@@ -42,6 +42,49 @@ class ManagedGuard(unittest.TestCase):
     def audit(self):
         return routing.audit(self.f.p, self.f.inv, self.pf)
 
+    def test_resolver_pass_never_extends_automatic_guard(self):
+        lines = self.f.lines.copy()
+        resolver = ('pass in quick on igb1 route-to (wg7 10.64.0.1) inet proto udp '
+                    'from <MULLVAD_CLIENTS:2> to 10.64.0.1 port = 53 tag ' + fixture.TAG)
+        for rule in (resolver, resolver.replace(fixture.TAG, 'OTHER'), resolver.split(' tag ')[0],
+                     resolver.replace('to 10.64.0.1', 'to 10.64.0.2')):
+            with self.subTest(rule=rule):
+                self.f.lines = [*lines[:4], rule, *lines[4:]]
+                self.assertFalse(self.loaded())
+                result = self.audit()
+                self.assertIsNone(result['guard_plan'])
+                self.assertIn(('dns_native_required', '@4'),
+                              [(f['code'], f['id']) for f in result['findings']])
+
+    def test_competing_pass_and_retag_include_only_pf_id(self):
+        lines = self.f.lines.copy()
+        for index, rule in (('@5', fixture.PASS), ('@4', 'match out on igb0 inet all tag OTHER label "UNTRUSTED"')):
+            self.f.lines = [*lines[:4], rule, *lines[4:]]
+            self.assertFalse(self.loaded())
+            result = self.audit()
+            self.assertIsNone(result['guard_plan'])
+            self.assertTrue(any(f['code'] == 'guard_rule_conflict' and f['id'].startswith(index)
+                                for f in result['findings']))
+            self.assertNotIn('UNTRUSTED', str(result))
+
+    def test_skip_rules_keeps_probe_and_client_blocks_but_loses_policy(self):
+        self.f.inv['skip_rules'] = True
+        lines = self.f.lines.copy()
+        self.f.inv['gateways'][0]['online'] = False
+        self.f.lines.remove(self.policy)
+        self.f.lines.remove(fixture.PASS)
+        self.assertFalse(self.loaded())
+        result = self.audit()
+        self.assertEqual(result['wan_guards'], [dict(family=4, uplink='wan', loaded=True, id='@1')])
+        self.assertEqual(result['probe_paths'], [dict(family=4, protected=True, routed=False)])
+        self.assertTrue(result['probe_safe'])
+        self.f.lines.remove(fixture.GUARD)
+        self.assertFalse(self.audit()['probe_paths'][0]['protected'])
+        self.f.inv['gateways'][0]['online'] = True
+        self.f.lines = lines
+        self.assertTrue(self.loaded())
+        self.assertTrue(self.audit()['probe_paths'][0]['routed'])
+
     def test_exact_pins_required_for_upgrade_and_reenable(self):
         f = self.f
         f.inv['guards'][fixture.LABEL] = self.base
@@ -84,6 +127,17 @@ class ManagedGuard(unittest.TestCase):
         self.assertIsNone(self.audit()['guard_plan'])
         f.inv['guards'].clear()
         self.assertFalse(self.audit()['probe_safe'])
+
+    def test_manual_policy_must_not_stand_in_for_owned_router_probe(self):
+        self.f.inv['skip_rules'] = True
+        self.f.lines[2] = fixture.POLICY  # same WG route, missing hook ownership
+        self.assertFalse(self.loaded())
+        self.assertFalse(self.audit()['probe_paths'][0]['routed'])
+        self.assertFalse(routing.probe_policy(self.f.p, self.f.inv, fixture.SRC, self.pf))
+        self.f.lines[2] = self.policy
+        self.f.nat.remove(fixture.NO_NAT)
+        self.assertFalse(self.audit()['probe_paths'][0]['protected'])
+        self.assertFalse(routing.probe_safe(self.f.p, self.f.inv, fixture.SRC, self.pf))
 
     def test_upnp_child_must_be_readable_and_empty_in_both_rulesets(self):
         self.f.lines.append('anchor "miniupnpd" all')

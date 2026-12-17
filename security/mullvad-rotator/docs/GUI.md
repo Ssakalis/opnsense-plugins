@@ -15,6 +15,20 @@ Auf kleinen Displays stehen die Bezeichnungen in der **Übersicht** und im Formu
 
 Beispiele mit Testdaten bei 320 Pixeln Breite zeigen die [Übersicht](https://github.com/Ssakalis/opnsense-plugins/blob/main/security/mullvad-rotator/docs/mobile/overview.png), die [Rotation](https://github.com/Ssakalis/opnsense-plugins/blob/main/security/mullvad-rotator/docs/mobile/actions.png) und die [Watchdog-Tabelle](https://github.com/Ssakalis/opnsense-plugins/blob/main/security/mullvad-rotator/docs/mobile/watchdog.png).
 
+## Profil auswählen und sicher wechseln
+
+Ab 0.6.5 bleiben das zuletzt geladene Formular und der dazugehörige Profilname beim Wechsel
+zusammen sichtbar. Bis der Rotator Profil, Serverliste und Verlauf für dieselbe Profilrevision
+geladen hat, sind die Aktionen gesperrt. Bei einem Ladefehler **Erneut laden** wählen, um
+dasselbe Ziel noch einmal abzurufen. **Neu laden** lädt die bisher angezeigte Auswahl.
+Ein gelöschtes Profil wird nicht automatisch durch ein anderes ersetzt. Bei ungespeicherten
+Eingaben das Verwerfen erst bestätigen, wenn die Änderungen entfallen dürfen.
+
+Vor einem Wechsel den Profilnamen und die WireGuard-Instanz im Dialog prüfen.
+Nach einem Profil- oder Reiterwechsel, einer Änderung des Ziels oder einem erneuten Laden
+gilt ein alter Dialog nicht mehr. Bei einer zwischenzeitlich geänderten Revision den neuen
+Stand prüfen und die gewünschte Aktion erneut auswählen.
+
 ## Vor dem ersten Entwurf
 
 * Unabhängigen Administrationszugang und eine verschlüsselte Sicherung bereithalten.
@@ -137,6 +151,11 @@ Auf demselben Weg lassen sich die bevorzugte Latenz, der Katalogabruf oder die W
 
 **Fehlt die Schaltfläche?** Alle Reiter und den gespeicherten Entwurf prüfen. Änderungen an Länderfiltern, Routing, Multihop oder Quantenresistenz erfordern weiterhin eine gesonderte Prüfung und Bestätigung. Solange die aktuelle Verbindung bestehen bleiben soll, **Übernehmen und wechseln** nicht bestätigen.
 
+Bei **Wartet auf Katalog** unter **Übersicht** den letzten erfolgreichen Katalogabruf, den
+nächsten Versuch und die letzte erfolgreiche Rotation getrennt prüfen. Ein ausstehender
+Abruf sperrt den Tageswechsel, solange kein verwendbarer Katalog vorliegt.
+Der Rotator berücksichtigt nur Termine des aktuellen lokalen Tages.
+
 ## Von der Serverliste zum ersten Wechsel
 
 1. **Server und Länder → Von Mullvad abrufen** aktualisiert den gemeinsamen Katalog.
@@ -190,9 +209,46 @@ Auf demselben Weg lassen sich die bevorzugte Latenz, der Katalogabruf oder die W
 4. Die Auswahl bestätigen. Die öffentliche IP kann sich ändern. Der Rotator prüft einen Ausfall zweimal. Bei unklarem WAN-Zustand, fehlendem Schutz oder einer laufenden Reparatursperre stoppt er. Pro manueller Reparatur wird nur ein Ersatzziel versucht. Der Auftrag lässt die WAN-Sperren auch während einer Rücknahme bestehen.
 5. Unter **Verlauf und Diagnose** den Abschluss prüfen. In der **Übersicht** geladenen Endpoint, frischen Handshake und bestätigten Exit vergleichen. Bei aktiver Quantenresistenz zusätzlich die neue Sitzung unter **Laufzeit und Prüfungen** kontrollieren. Danach neue Verbindungen des geschützten Geräts und des Kontrollgeräts testen.
 
-Für automatische Reparaturen **Watchdog → Watchdog unabhängig aktivieren** einschalten und die Einstellungen speichern. Nach bestätigter Störung versucht der Watchdog zuerst, den bisherigen Tunnel wiederherzustellen. Bleibt dieser Versuch erfolglos, kann er ein anderes zulässiges Ziel wählen. Das [Reparaturlimit](Health.md#manuelle-reparatur-bei-ausfall) gilt auch für manuelle Eingriffe. Allein eine geplante Rotation repariert keinen ausgefallenen Tunnel.
+**Benachrichtigungsentwurf offen?** Bei intaktem Tunnel bleibt **Jetzt rotieren** möglich.
+Stellt die Vorprüfung dabei einen Ausfall fest, bleibt die manuelle Reparatur gesperrt.
+Zuerst die Änderungen unter **Benachrichtigungen** prüfen und **Benachrichtigungen ohne
+Tunnelwechsel übernehmen** bestätigen. Bei zusätzlichen Einstellungsänderungen umfasst
+die Bestätigung beide Bereiche. Der Watchdog prüft weiterhin die aktive Konfiguration.
+
+Für automatische Reparaturen **Watchdog → Watchdog unabhängig aktivieren** einschalten und die Einstellungen speichern. Nach bestätigter Störung versucht der Watchdog zuerst, den bisherigen Tunnel wiederherzustellen. Ist das Paar vorübergehend gesperrt oder scheitert der Versuch nachweislich am Ziel, kann er ein anderes zulässiges Ziel wählen. **Nächste Reparatur frühestens** gibt die Wartezeit an. Das [Reparaturlimit](Health.md#manuelle-reparatur-bei-ausfall) gilt auch für manuelle Eingriffe. Allein eine geplante Rotation repariert keinen ausgefallenen Tunnel.
 
 Wenn die Sperre fehlt, die Konfiguration bewusst deaktiviert ist oder der Zustand unklar bleibt, keinen Wechsel erzwingen. Den [Prüfpfad](Health.md) und die [Wiederherstellung](Operations.md) kontrollieren. Für den [Praxistest](Lab.md#reparatur-bei-aktivem-kill-switch) einen isolierten Tunnel verwenden.
+
+## Schutz unbestätigt
+
+1. Die betroffenen Geräte offline lassen. Einen getrennten Verwaltungszugang verwenden.
+   Unter **Routing und Kill Switch** gespeicherte Sperre und geladenen Filter getrennt
+   prüfen. **A · Konfiguration prüfen** bleibt auch bei gesperrten Änderungen erreichbar.
+2. Uplinks und Quellen mit dem vorherigen Plan vergleichen. Vor jedem Neuladen der
+   Firewall ausstehende Regeländerungen prüfen. Nur bei eindeutig zugehörigem Ziel
+   **Schutz abgleichen** wählen und die genannte Reichweite bestätigen. Das kann die
+   Regeln aller Uplinks neu laden. Keine fremden LAN-Regeln korrigieren lassen.
+3. Fehlt der Abgleich oder bleibt der Zustand unbestätigt, die [manuelle Klärung](Operations.md)
+   nutzen. Keine Zustandsdateien löschen. Bei **Vorheriger Schutz wiederhergestellt** ist
+   das Abschalten fehlgeschlagen. Den bestätigten Stand und alle Uplinks erneut prüfen.
+   Ein notwendiger manueller Nachweis darf erst nach erneuter Prüfung abgegeben werden.
+   Vor Wiederfreigabe den tatsächlichen Clientweg und beide Ausfallszenarien prüfen.
+
+## Bisheriger Server entfallen
+
+Den gemeinsamen Katalog aktualisieren. Bei unklarer Zuordnung zuerst den nativen Peer mit
+der zuletzt gesicherten Konfiguration vergleichen. Ein fehlender Besitznachweis, ein
+unbekannter Peer oder eine widersprüchliche Laufzeitzuordnung sperrt den Wechsel.
+Geschützte Clients offline halten und den Kill Switch beibehalten. Das Löschen des
+Profils, des Verlaufs oder der Bindung ist kein Wiederherstellungsverfahren.
+
+Bei gesicherter Zuordnung unter **Rotation** das bisherige Ziel und den Modus prüfen.
+Einen zulässigen Ersatzserver bzw. **Entry** und **Exit** auswählen. **Ersatz verbindlich
+zuordnen** öffnet die Bestätigung mit Profil, Instanz, altem und neuem Ziel. Die öffentliche
+IP kann wechseln. Für ein entfallenes Ziel gibt es keine automatische Rücknahme. Bei
+fehlgeschlagener Verifikation bleibt der Eingriff gesperrt und erfordert manuelle Klärung.
+Eine vorhandene Pause bleibt bestehen. Vor **Wiederaufnehmen** den neuen Endpoint, den
+erwarteten Exit, die Schutzregeln und den Clientweg prüfen.
 
 ## Von Europa auf weltweite Server umstellen
 
@@ -214,6 +270,14 @@ Bis zur erfolgreichen Übernahme laufen geplante Wechsel mit den bisherigen Filt
 Nur für die experimentelle Quantenresistenz erforderlich. Der Helfer benötigt für den Schlüsselaustausch root-Rechte. [Zugriffe, Netzwerkverbindungen und Quellcode prüfen](Helper.md)
 
 Unter **VPN → Mullvad Rotator → Profile → Quantenresistenz** auf **Hilfsprogramm installieren** klicken und die Paketinstallation bestätigen. Der Rotator prüft anschließend, ob das Hilfsprogramm verfügbar ist. Ungespeicherte Eingaben bleiben erhalten. Die Installation speichert keinen Entwurf und löst keinen Tunnelwechsel aus.
+
+Ab 0.6.5 unterscheidet **Profile** zwischen manueller Laborinstallation, verifiziertem
+Paket und fehlendem, inkompatiblem oder noch ungeprüftem Hilfsprogramm. Nach
+**Paketprüfung fehlgeschlagen** oder einem abgebrochenen Vorgang Herkunft und Version des
+installierten Paketpaars prüfen. **Paket erneut prüfen** führt nach ausdrücklicher
+Bestätigung ausschließlich eine lokale Nachprüfung aus. Dafür sind dieselben Rechte wie
+für die Installation nötig. Der Helfer bleibt bis zum Erfolg gesperrt. Die Prüfung
+aktiviert die Quantenresistenz nicht und ändert kein laufendes Profil.
 
 **Die Schaltfläche fehlt?** Ist das Hilfsprogramm bereits verfügbar, wird die Installation nicht erneut angeboten. Andernfalls die folgenden Punkte prüfen.
 
@@ -277,7 +341,7 @@ und keine fremden Peer-Änderungen überschreiben.
 
 ## UI tests
 
-Run from the plugin directory. The optional DOM test dependency is outside the package.
+Use Node 24 from the plugin directory. The optional DOM test dependency is outside the package.
 Only the initial package download needs a registry connection.
 
 ```sh
@@ -289,6 +353,10 @@ for f in src/opnsense/www/js/mullvadrotator/*.js; do node --check "$f"; done
 The tests load the shipped scripts and the controls declared in the native XML form. Responses
 are synthetic. This checks both locales, text escaping, input handling, separate manual evidence,
 pagination, confirmation, job deduplication in the GUI and explicit measurement.
+The profile tests reorder replies and delay confirmations, reject timeouts, removed profiles
+and mixed revisions, and assert the profile UUID, revision and target of each POST.
+They also cover interrupted filter changes, blocked package helpers and explicit reassignment
+of a retired server while a profile is paused.
 
 For the native markup check, set `OPNSENSE_CORE` to an extracted CE source checkout, as in
 [Adapter.md](Adapter.md). Install PHP CLI with Phalcon, SimpleXML and gettext. This loads
@@ -302,7 +370,7 @@ MV_PAGE_FIXTURE=/tmp/mv-js/gui.html NODE_PATH=/tmp/mv-js/node_modules node --tes
 ```
 
 The native form rendered on both documented CE source revisions in the Linux test environment
-with PHP 8.4.28 and Phalcon 5.24.1. The updated suite includes twelve DOM tests.
+with PHP 8.4.28 and Phalcon 5.24.1.
 See [the test report](Tests.md) for the runs on each revision. Native theme interaction, session ACLs and CSRF enforcement
 still require the OPNsense VM. Verify all three roles, including denied paths, before deployment.
 

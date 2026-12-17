@@ -1,4 +1,4 @@
-"""Verify the deployed Pages feed in a disposable FreeBSD guest only."""
+"""Authenticate the deployed Pages feed. Native checks run only in a disposable guest."""
 import json
 import os
 from pathlib import Path
@@ -6,7 +6,8 @@ import re
 import sys
 import tempfile
 from unittest.mock import patch
-from urllib.request import build_opener, HTTPRedirectHandler
+from urllib.error import HTTPError
+from urllib.request import build_opener, HTTPRedirectHandler, Request
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'distribution'))
@@ -23,36 +24,80 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def download(url, path, limit):
-    with build_opener(NoRedirect).open(url + '/' + path.name, timeout=60) as response:
+    request = Request(url + '/' + path.name, headers={'Cache-Control': 'no-cache'})
+    with build_opener(NoRedirect).open(request, timeout=60) as response:
+        r.require(response.status == 200, 'Unexpected HTTPS status')
         data = response.read(limit + 1)
     r.require(0 < len(data) <= limit, 'Invalid HTTPS response size')
     with path.open('xb') as output:
         output.write(data)
 
 
-def snapshot(directory, channel, commit, fingerprint):
+def signed_snapshot(directory, channel, fingerprint, commit=None):
+    """Without an expected commit, discover the actual Pages state before promotion."""
     url = r.endpoint(BASE, channel)
-    r.require(re.fullmatch(r.REV, commit) and re.fullmatch(r.HEX, fingerprint),
+    r.require((commit is None or re.fullmatch(r.REV, commit)) and re.fullmatch(r.HEX, fingerprint),
               'Set both the Pages commit and public key fingerprint for this channel')
+    try:
+        download(url, directory / r.META, 65536)
+    except HTTPError as err:
+        if commit is not None or err.code != 404:
+            raise
+        # A missing manifest beside any remaining feed file is an error.
+        # Only explicit HTTPS 404s count as a new or intentionally disabled feed.
+        for name in (r.SIG, r.PUB, 'meta.conf', 'data.pkg', 'packagesite.pkg'):
+            try:
+                download(url, directory / name, r.MAX_FILE)
+            except HTTPError as missing:
+                if missing.code != 404:
+                    raise
+            else:
+                raise ValueError('Incomplete deployed feed')
+        return None
     public = directory / r.PUB
     download(url, public, 16384)
     r.require(r.sha(r.read(public)) == fingerprint, 'Unexpected signing key')
-    r.public_bytes(public)
-    download(url, directory / r.META, 65536)
     download(url, directory / r.SIG, 16384)
+    r.public_bytes(public, signature=directory / r.SIG)
     # Authenticate the inventory before following any filenames from the network.
     r.run('openssl', 'dgst', '-sha256', '-verify', public, '-signature', directory / r.SIG, directory / r.META)
     manifest = json.loads(r.read(directory / r.META))
-    target = r.identity(channel, manifest['version'], commit, manifest['tree'], companion=True)
+    if commit is None:
+        commit = manifest['commit']
+    target = r.identity(channel, manifest['version'], commit, manifest['tree'], companion=manifest['schema'] == 2)
     files = manifest['files']
-    r.require(len(files) <= 18 and manifest == dict(target, files=files), 'Unexpected signed release')
+    r.require(isinstance(files, dict) and len(files) <= 18 and manifest == dict(target, files=files),
+              'Unexpected signed release')
     packages = {r.filename(target, name) for name in r.packages(target)}
     for name in files.keys() - {r.PUB}:
         r.require(name in packages or r.CATALOG.fullmatch(name), 'Unexpected signed filename')
         download(url, directory / name, r.MAX_FILE)
     r.validate(directory, channel, commit, public=public)
+    return manifest
+
+
+def recheck(channel, previous):
+    """Match the final bytes to the authenticated manifest immediately before upload."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / r.META
+        try:
+            download(r.endpoint(BASE, channel), path, 65536)
+        except HTTPError as error:
+            if previous is None and error.code == 404:
+                return
+            raise
+        r.require(previous is not None and r.read(path) == r.encode(previous),
+                  'Deployed feed changed during validation')
+
+
+def snapshot(directory, channel, commit, fingerprint):
+    url = r.endpoint(BASE, channel)
+    r.require(re.fullmatch(r.REV, commit), 'Expected the pinned Pages commit')
+    manifest = signed_snapshot(directory, channel, fingerprint, commit)
+    r.require(manifest['schema'] == 2, 'Expected both packages')
+    target = {key: value for key, value in manifest.items() if key != 'files'}
     r.check_package(directory, target)
-    r.check_catalog(url, public, channel, target)
+    r.check_catalog(url, directory / r.PUB, channel, target)
     return url, target
 
 
@@ -76,7 +121,10 @@ def install(root, directory, url, target):
         return native(*args, **kwargs)
 
     with patch.object(companion, 'repository', return_value=feed), patch.object(companion, 'pkg', query):
-        companion.install()
+        store = companion.Store(root / 'config', root / 'runtime')
+        companion.install(store)
+        companion.recheck(store)
+        r.require(companion.status(store, execution=True) == 'verified', 'Companion verification failed')
 
 
 def main():

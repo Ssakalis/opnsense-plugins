@@ -103,7 +103,9 @@ function mullvadrotatorLanBindings(SimpleXMLElement $root, array $guard, string 
     foreach ($root->xpath('filter/rule') as $legacy) {
         if (
             (!isset($legacy->disabled) || (string)$legacy->disabled === '0') && (string)$legacy->interface === $lan &&
-            (string)$legacy->gateway === $gateway &&
+            ((string)$legacy->gateway === $gateway ||
+                ((string)$legacy->type === 'pass' && (string)$legacy->ipprotocol !== 'inet6' &&
+                    (string)$legacy->destination->port === '53')) &&
             in_array((string)$legacy->source->address, [$ip, $ip . '/32', $alias], true)
         ) {
             throw new RuntimeException('guard_scope');
@@ -142,7 +144,11 @@ function mullvadrotatorPrepareLan(array $guard, string $tag): callable
         }
         $dest = [(string)$rule->destination_net, (string)$rule->destination_not];
         $external = (string)$rule->ipprotocol !== 'inet6' && in_array($dest, $targets, true);
-        if ((string)$rule->action === 'pass' && ($external || (string)$rule->gateway === $gateway)) {
+        // A separate DNS pass would require a dedicated fallback block.
+        // Leave that native configuration untouched, even during gateway loss.
+        $resolver = (string)$rule->ipprotocol !== 'inet6' &&
+            in_array('53', explode(',', (string)$rule->destination_port), true);
+        if ((string)$rule->action === 'pass' && ($external || $resolver || (string)$rule->gateway === $gateway)) {
             if ($pass !== null) {
                 throw new RuntimeException('guard_scope');
             }

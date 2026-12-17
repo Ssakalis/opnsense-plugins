@@ -40,7 +40,7 @@ function lab({multi = false, de = false, secure = true, mutate = () => {}} = {})
     const digest = createHash('sha256').update((multi ? '2001:4860::1|3201|' : '8.8.8.1|51820|') + key).digest('hex');
     const peer = {uuid:uuid(2), name:'Mullvad', enabled:true,
         mullvad:{entry:a.hostname, exit:multi ? b.hostname : a.hostname, digest}};
-    const args = {inventory:{supported:true, enabled:true, servers:[server], clients:[peer],
+    const args = {confirm:prompt=>w.confirm(prompt),inventory:{supported:true, enabled:true, servers:[server], clients:[peer],
         interfaces:[{device:'wg7',id:'opt7', name:'VPN',enabled:true}]},
         catalog:{fetched:1499999, relays:[a,b]}, now:1500000, draft:{
             entry_mode:'include', entry_countries:['DE','FR'], exit_mode:'exclude', exit_countries:[],
@@ -113,6 +113,7 @@ test('Single-hop file matches only an existing peer. Confirmation fills an unsav
     assert.match(l.details[0].textContent,/de-xxx-wg-001/);
     assert.deepEqual(l.changed,{});
     l.apply().click();
+    await Promise.resolve();
     assert.deepEqual(l.changed, {server:uuid(1), peer:uuid(2), instance:7, interface:'opt7',
         outer:4, multihop:false, gateway4:'', gateway6:''});
     assert.equal(l.events[1],'redraw');
@@ -130,6 +131,7 @@ test('DE multihop import, expanded bracketed IPv6 and unbracketed wg-tools IPv6,
         assert.equal(limit.checked,false);
         limit.click();
         l.apply().click();
+        await Promise.resolve();
         assert.equal(l.changed.multihop,true);
         assert.equal(l.changed.outer,6);
         assert.deepEqual([...l.changed.entry_countries],['DE']);
@@ -144,6 +146,7 @@ test('Country restrictions cannot widen a draft exclusion. Cancelling leaves all
     await l.upload('[Peer]\nPublicKey=' + key + '\nEndpoint=8.8.8.1:51820');
     assert.equal(l.details[0].querySelector('input[type=checkbox]').disabled,true);
     l.apply().click();
+    await Promise.resolve();
     assert.deepEqual(l.changed,{});
     l.details[0].querySelector('button.btn-default').click();
     assert.equal(l.apply(),null);

@@ -71,6 +71,7 @@ foreach (['alias6' => 'CLIENTS6', 'gateway6' => $profile['id'], 'ipv6' => 'off']
     }
 }
 expect(profiles($req)['ok']);
+expect(guardRevision('a', 'b', 'c') === substr(hash('sha256', 'a:b:c'), 0, 32));
 expect(profiles($req)['error'] === 'revision_changed');
 $rows = profiles(['op' => 'list'])['profiles'];
 expect(count($rows) === 1 && $rows[0]['draft'] === $profile && $rows[0]['paused']);
@@ -98,7 +99,7 @@ $req['rev'] = $enable['next_rev'];
 $req['next_rev'] = bin2hex(random_bytes(16));
 expect(profiles(['op' => 'remove'] + $req)['error'] === 'guard_enabled');
 $retarget = ['sources' => ['192.0.2.11']] + $guard;
-expect(profiles(['op' => 'guard', 'guard' => $retarget] + $req)['error'] === 'guard_enabled');
+expect(profiles(['op' => 'guard', 'guard' => $retarget, 'routing_hash' => $enable['routing_hash']] + $req)['error'] === 'guard_enabled');
 foreach (['source_alias' => 'OTHER', 'source_interfaces' => ['opt3'], 'uplinks' => ['wan', 'wan2'],
     'alias6' => 'CLIENTS6', 'ipv6' => 'tunnel', 'interface' => 'opt8', 'wan' => 'wan2'] as $field => $value) {
     expect(profiles(['draft' => [$field => $value] + $profile] + $req)['error'] === 'guard_enabled');
@@ -121,6 +122,8 @@ expect(profiles(['guard' => null] + $req)['ok']);
 $saved = profiles(['op' => 'list'])['profiles'][0];
 expect($saved['active'] === $profile && $saved['guard'] === $guard);
 $disable = ['guard' => null, 'rev' => $req['next_rev'], 'next_rev' => bin2hex(random_bytes(16))] + $enable;
+expect(profiles(['routing_hash' => 'changed'] + $disable)['error'] === 'routing_changed');
+expect(profiles(['previous' => null] + $disable)['error'] === 'guard_scope');
 expect(profiles($disable)['ok']);
 expect(profiles(['op' => 'list'])['profiles'][0]['guard'] === null);
 $req['rev'] = $disable['next_rev'];
@@ -141,6 +144,8 @@ $restore = ['guard' => $guard + ['managed' => [
     'probe' => '10.91.0.2', 'next_hop' => '10.91.0.1',
 ]], 'rev' => $req['rev'], 'next_rev' => bin2hex(random_bytes(16)), 'routing_hash' => 'changed'] + $enable;
 expect(profiles($restore)['error'] === 'routing_changed');
+expect(profiles(['restore' => true] + $restore)['error'] === 'routing_changed');
+$restore['routing_hash'] = $enable['routing_hash'];
 expect(profiles(['restore' => true] + $restore)['ok']);
 expect(profiles(['restore' => true] + $restore)['error'] === 'revision_changed');
 expect(profiles(['op' => 'list'])['profiles'][0]['guard'] === $restore['guard']);

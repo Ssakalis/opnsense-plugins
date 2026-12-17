@@ -123,6 +123,10 @@ Filter im Entwurf anpassen, speichern und das Ergebnis erneut prüfen.
    haben hier keine Wirkung. Multihop verlangt verschiedene Relays und
    standardmäßig verschiedene Länder. Sind unterschiedliche Anbieter
    vorgeschrieben, müssen beide Namen bekannt sein und sich unterscheiden.
+   Seit 0.6.5 gelten für Betreiberfilter, Ausschlüsse, Trennung und Bewertung
+   dieselben Vergleichsregeln. Äußere Leerzeichen und Groß-/Kleinschreibung
+   entfallen beim Vergleich (`strip().casefold()`). Die Anzeige behält den
+   Originalnamen. Reine Leerzeichen ergeben keinen bekannten Betreiber.
    Für DE gelten dieselben Regeln wie für jedes andere Land.
 4. **Planmäßiger Wechsel**. Bei Single-Hop wechselt der Server. Bei Multihop
    wechseln beide Hosts. „Rollentausch verhindern“ entfernt dann beide
@@ -168,6 +172,17 @@ die Länder. Das Gesamtzeitbudget beträgt 45 Sekunden. Ein unbeantworteter
 Ping ergibt eine unbekannte RTT. Die Abwesenheit einer ICMP-Antwort allein
 belegt keinen WireGuard-Ausfall.
 
+Ab 0.6.5 füllt die Messung zuerst vollständige Länderrunden. Länder mit
+wenigen Servern scheiden für den Rest des Laufs aus, sobald alle ihre
+Server berücksichtigt sind. Die übrigen Plätze laufen in sortierter
+Länderreihenfolge weiter. Der nächste Host hängt von der Zahl der bisherigen
+Besuche seines Landes ab. Der Worker errechnet die Position für den
+aktuellen UTC-Tag aus dem **jetzt zulässigen** Pool und der sortierten
+Hostliste. Wiederholungen am selben Tag mit unverändertem Pool liefern
+dieselben Ziele. Die Reihenfolge der API-Antwort und Neustarts ändern die
+Auswahl nicht. In den synthetischen Testreihen mit 24, 25, 30 oder 50
+Ländern und je zehn Hosts werden binnen 30 Tagen alle Hosts ausgewählt.
+
 | Verfügbare Messung | Basiswert B in ms |
 | --- | --- |
 | Aktuelle vollständige Messung über den Tunnel | Median der gemessenen Antwortzeiten |
@@ -193,6 +208,16 @@ Der Verlust geht in Prozentpunkten ein, der Jitter als Median der absoluten
 Abweichungen vom Median in ms. Beide stammen aus der aktuellen Tunnelmessung
 oder, falls diese fehlt, aus der aktuellen Entry-Messung. Fehlende Werte
 bleiben in der Anzeige unbekannt und liefern keinen weiteren Aufschlag.
+Auch bei unbekannter RTT bleibt ein gemessener Verlust erhalten. Die
+Vorschau weist bei WAN und Tunnel Antworten / gesendete Proben sowie
+deren jeweiliges Alter aus. Bei der Standortschätzung steht das Alter der
+ältesten verwendeten Pfadprobe. Fehlt ein sicherer Weg oder läuft das
+Messbudget ab, wurde keine Probe gesendet. Ein lokaler Fehler lässt die
+Anzahl gesendeter Proben unbekannt. Beide Fälle liefern keinen Verlustwert.
+Antwortet nur TCP, belegt das keine ICMP-RTT. Die Wertung kann die
+Entry- oder Standortschätzung nutzen und berücksichtigt den gemessenen
+ICMP-Verlust des Tunneltests.
+
 Bei Multihop kostet ein gleicher oder unbekannter Provider fünf Punkte.
 Bei Single-Hop beträgt der Betreiberaufschlag null. Ein Zielwert
 von 50 ms ist voreingestellt. Ein gesunder langsamer Tunnel bleibt bestehen.
@@ -211,6 +236,13 @@ Mit bevorzugter eigener Hardware und genau einem gemieteten Relay kommen
 und 40 ms Standortwert lautet die reine Schätzung 67 ms und die Basis
 einschließlich Unsicherheit 77 ms.
 
+**Beispiel für ausbleibende Antworten.** Bei Single-Hop ohne Standortwert,
+Tunnelmessung oder Präferenzaufschläge und mit Zielwert 50 ms ergeben
+0/3 Antworten eine unbekannte RTT und 100 % Verlust. Die Wertung ist
+120 + 2 × 100 + 0,25 × 70 = 337,50. Eine Antwort mit 10 ms bei drei
+gesendeten Proben ergibt 66,67 % Verlust und eine Wertung von
+10 + 10 + 2 × 66,67 = 153,34. Das Ziel mit einer Antwort rangiert höher.
+
 Aus den besten fünf Kandidaten des gewählten Historienfensters wird mit
 Gewicht `1 / (1 + (Wertung − beste Wertung) / 10)` gezogen. Gleiche Werte
 werden zufällig gereiht. Liegt der beste Kandidat ohne aktuelle vollständige
@@ -218,6 +250,17 @@ Messung außerhalb dieser fünf, erhält er eine Erkundungschance von fünf
 Prozent. In diesem Fall ersetzt er den fünften Eintrag und wird zuerst
 versucht. Bei weniger Kandidaten bleibt die Gruppe entsprechend kleiner.
 Der Zufallsgeber ist in Tests ersetzbar.
+
+Nach einer bestätigten Störung am neuen Ziel und einer Rücknahme mit
+erneut bestätigtem Exit bewertet der Worker den gesamten zulässigen Pool
+neu. Bereits versuchte Paare entfallen. Innerhalb der besten verfügbaren
+Historienstufe bevorzugt er bei stummem Tunnel einen anderen Entry, bei
+falschem Exit einen anderen Exit. Auch ein Host außerhalb der ursprünglichen
+Top fünf kann so zum Zug kommen. Bei unterschiedlichen Fehlern hat der
+zuletzt gestörte Hop Vorrang. Alle harten Filter und das Versuchslimit
+bleiben bestehen. Eine explizite Serverwahl wird nie automatisch ersetzt.
+Ohne verifizierte Rücknahme, bei Änderung von Konfiguration, Katalog oder
+Schutz sowie bei Störung des Exit-Prüfdienstes entfällt der nächste Versuch.
 
 ## Reproduzierbare Prüfung
 
@@ -228,6 +271,8 @@ der Formatprüfung. Kein Offline-Test verbindet sich mit diesen Adressen.
 
 ```sh
 python3 -m unittest discover -s tests -p test_selection.py -v
+python3 -m unittest discover -s tests -p test_rotation_retry.py -v
+python3 -m unittest discover -s tests -p test_probes.py -v
 ```
 
 Der getrennte Online-Test sendet genau einen öffentlichen HTTPS-Abruf und

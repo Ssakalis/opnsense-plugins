@@ -135,7 +135,7 @@ jobs:
         with:
           name: signed-${{ github.run_id }}-${{ github.run_attempt }}
           path: signed/
-      - name: Verify the signed feed and create a new GitHub Release
+      - name: Verify signed channel history and publish only a newer package pair
         env:
           GH_TOKEN: ${{ github.token }}
           CHANNEL: ${{ inputs.channel }}

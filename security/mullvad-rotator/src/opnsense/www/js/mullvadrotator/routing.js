@@ -11,7 +11,7 @@ window.mvClientCommands = (windows, ipv4Only = false) => {
             'dig +time=3 +tries=1 "mv-$(date +%s)-$$.example.org." A'
     ].filter(Boolean).join('\n');
 };
-window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api, job, notify, setGuard}) {
+window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api, job, notify, setGuard, confirm, viewCurrent}) {
     const {el, table, selector, note, tools, button, reviewDetail, retainedReview} = window.mvUI;
     const tag = 'MV_NO_WAN_' + p.id.replaceAll('-', '').slice(0, 12).toUpperCase();
     const gateway = f => inv.gateways.find(g => g.uuid === p['gateway' + f]);
@@ -52,6 +52,10 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
         wan: t('Compare Block Quick OUT any to any and Match local tag here.', 'Hier Block Quick OUT any nach any mit Match local tag prüfen.'),
         nat: t('Verify effective first matching source NAT to the WG interface address.', 'Ersten wirksamen Source-NAT-Treffer zur WG-Interfaceadresse prüfen.'),
         nat_order: t('Earlier NAT may match. Inspect source and exceptions.', 'Früheres NAT könnte passen. Quelle und Ausnahmen prüfen.'),
+        guard_rule_conflict: window.mvUI.explain('guard_rule_conflict'),
+        dns_native_required: window.mvUI.explain('dns_native_required'),
+        dns_block: t('Check the resolver IP, TCP/UDP 53, WG gateway and tag. Put the matching fallback block directly below.',
+            'Resolver-IP, TCP/UDP 53, WG-Gateway und Tag prüfen. Passende Ausfallsperre direkt darunter setzen.'),
         probe: t('Router probe WAN guard. Verify unmodified source, rule priority and WG route.', 'WAN-Sperre der Routerprobe. Unveränderte Quelle, Priorität und WG-Pfad prüfen.'),
         manual: t('Review effective routes, local segmentation, DNS, existing states and all uplinks for each configured IP family.', 'Je konfigurierter IP-Familie wirksame Routen, lokale Segmentierung, DNS, States und alle Uplinks manuell prüfen.')
     };
@@ -115,11 +119,88 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
                     'WAN No NAT und Sperre nur für diese Probeadresse auf jedem aufgeführten Uplink. Globale Einstellungen bleiben unverändert.')
         ];
     }
+    const dnsMode = el('div');
+    function dnsAdvice(scope) {
+        const mode = scope?.managed ? t('Automatic single client', 'Automatischer Einzelclient') :
+            scope ? t('Basic protection with native routing', 'Basisschutz mit nativem Routing') :
+            t('Native rules for one or more clients', 'Native Regeln für ein oder mehrere Geräte');
+        dnsMode.replaceChildren(el('strong', mode),
+            para(t('Set DNS only on the protected devices. Use a confirmed WG resolver outside ',
+                'DNS nur auf den geschützten Geräten setzen. Einen geprüften WG-Resolver außerhalb von ') +
+                p.local_alias + t(' (e.g. 10.64.0.1 if available). Check the normal WG pass, fallback block, NAT and WAN guards.',
+                    ' verwenden (z. B. 10.64.0.1 falls verfügbar). Regulären WG-Pass, Ausfallsperre, NAT und WAN-Sperren prüfen.')));
+        if (scope) {
+            dnsMode.append(para(t('Do not add another DNS pass to this plan. A resolver inside local exceptions requires separate native protection. Keep all existing blocks until independently protected.',
+                'Keinen weiteren DNS-Pass zu diesem Plan hinzufügen. Ein Resolver innerhalb lokaler Ausnahmen erfordert eigenständigen nativen Schutz. Alle Sperren bis zur unabhängigen Absicherung beibehalten.')));
+        } else {
+            dnsMode.append(para(t('Native configuration only. For a resolver inside local exceptions, before local passes add Pass Quick IN TCP/UDP 53 from ',
+                'Nur für native Einrichtung. Bei einem Resolver innerhalb lokaler Ausnahmen vor lokalen Freigaben Pass Quick IN TCP/UDP 53 von ') +
+                p.source_alias + t(' to this one DNS address via ', ' zu genau dieser DNS-Adresse über ') +
+                (gateway(4)?.name || 'WG') + ' · Set ' + tag + '. ' +
+                t('Immediately follow with Block Quick IN for the same traffic without gateway or tag condition. Test both protocols on gateway failure.',
+                    'Direkt darunter Block Quick IN für denselben Verkehr ohne Gateway oder Tag-Bedingung. Beide Protokolle bei Gateway-Ausfall testen.')));
+        }
+    }
+    function diagnostics(current) {
+        if (!current) return;
+        for (const row of current.wan_guards || []) {
+            guard.append(para(['WAN', 'IPv' + row.family, row.uplink,
+                row.loaded ? t('loaded', 'geladen') : t('unconfirmed', 'unbestätigt'), row.id].filter(Boolean).join(' · ')));
+        }
+        for (const path of current.probe_paths || []) {
+            guard.append(para(['IPv' + path.family, t('Probe WAN block', 'WAN-Sperre der Probe'),
+                path.protected ? t('confirmed', 'bestätigt') : t('unconfirmed', 'unbestätigt'),
+                path.routed ? t('WG policy loaded', 'WG-Regel geladen') : t('WG policy unconfirmed', 'WG-Regel unbestätigt')
+            ].join(' · ')));
+        }
+        const check = status.state.last_check;
+        if (check?.time) {
+            guard.append(para(t('Last active check', 'Letzte aktive Prüfung') + ' · ' +
+                new Date(check.time * 1000).toLocaleString()));
+            for (const family of [4, 6]) {
+                const outcome = check.families?.[family];
+                if (!outcome) continue;
+                const verified = check.verified === true && ['ok','partial_loss','icmp_filtered'].includes(outcome);
+                guard.append(para(['IPv' + family, 'WG', verified ? t('verified at that time', 'damals bestätigt') :
+                    t('unconfirmed', 'unbestätigt')].join(' · ')));
+            }
+        }
+        if (current.wan_guards || current.probe_paths) {
+            guard.append(para(t('Loaded rules alone do not prove a working path. Use Check only and test on the client.',
+                'Geladene Regeln allein belegen keinen funktionierenden Datenweg. „Nur prüfen“ nutzen und am Gerät testen.')));
+            const reason = current.guard_error || (status.guard && current.guard_loaded === false && 'guard_unloaded') ||
+                (current.errors && 'routing_conflict') ||
+                (current.probe_safe === false && 'probe_path') || (!current.verified && 'manual_review_required');
+            guard.append(para(t('Routing approval', 'Routing-Freigabe') + ' · ' +
+                (reason ? t('Changes blocked', 'Eingriffe gesperrt') + ' · ' + window.mvUI.explain(reason) :
+                    t('verified', 'bestätigt'))));
+        }
+    }
     function renderGuard(report) {
+        dnsAdvice(status.guard || report?.guard_plan);
+        if (status.state.guard_status === 'unconfirmed') {
+            const intended = status.state.guard_target;
+            guard.replaceChildren(note(window.mvUI.explain('guard_unconfirmed'), 'danger'),
+                para(status.guard ? t('Saved guard enabled', 'Gespeicherte Sperre aktiv') :
+                    t('No guard currently saved', 'Derzeit keine Sperre gespeichert')),
+                para(t('Running filter unconfirmed. Verify every uplink from a separate management device.',
+                    'Geladene Regeln unbestätigt. Jeden Uplink über einen getrennten Verwaltungszugang prüfen.')));
+            if (intended) {
+                const scope = [intended.lan, ...intended.sources, ...intended.uplinks].join(' · ');
+                guard.append(para(scope), button(t('Reconcile protection', 'Schutz abgleichen'), async () => {
+                    if (await confirm([scope, t('Restore only this protection and reload the firewall? Check pending changes first.',
+                        'Nur diesen Schutz wiederherstellen und die Firewall neu laden? Ausstehende Änderungen vorher prüfen.')].join('\n'))) {
+                        return setGuard(true, intended);
+                    }
+                }, 'primary'));
+            }
+            return;
+        }
         const saved = status.guard;
         const plan = report?.guard_plan;
         const scope = saved || plan;
-        const loaded = status.state.guard_loaded === true;
+        const current = report || status.state.audit;
+        const loaded = (current?.guard_loaded ?? status.state.guard_loaded) === true;
         const list = values => Array.isArray(values) && values.length && values.every(v => typeof v === 'string' && v.trim());
         const full = plan?.sources?.length === 1 && list(plan.sources) && !plan.sources[0].includes(':') &&
             list(['alias','local','probe','gateway','device','next_hop'].map(key => plan.managed?.[key]));
@@ -127,12 +208,16 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
             && (!!saved || !plan.managed || full);
         let state = t('Not configured', 'Nicht eingerichtet');
         if (saved) state = loaded ? t('Rules loaded', 'Regeln geladen') :
-            status.state.audit?.guard_error === 'guard_scope' ? t('Saved, check scope and rules', 'Gespeichert, Umfang und Regeln prüfen') :
+            current?.guard_error ? t('Saved, check scope and rules', 'Gespeichert, Umfang und Regeln prüfen') :
             t('Saved, rules not loaded', 'Gespeichert, Regeln nicht geladen');
         else if (report) state = valid ? t('Preview', 'Vorschau') : t('No compatible scope', 'Kein passender Bereich');
         guard.replaceChildren(el('h4', 'Kill Switch · ' + state),
             para(t('When enabled, the kill switch blocks new direct connections over the listed uplinks. Test from the client.',
                 'Der eingeschaltete Kill Switch sperrt neue direkte Verbindungen über die aufgeführten Uplinks. Vom Gerät aus testen.')));
+        if (status.state.guard_status === 'restored') {
+            guard.append(note(window.mvUI.explain('guard_restored'), 'warning'));
+        }
+        diagnostics(current);
         if (!valid) {
             guard.append(para(t('Use a host alias for one device with fixed addresses, one LAN and all direct uplinks.',
                 'Host-Alias für ein Gerät mit festen Adressen, ein LAN und alle direkten Uplinks wählen.')), tools(preview));
@@ -148,7 +233,7 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
         else guard.append(para(t('Basic protection only. VPN routing requires separate configuration.',
             'Nur Basisschutz. VPN-Routing separat einrichten.')));
         const action = (label, enabled, selected = scope) => {
-            const control = button(label, () => {
+            const control = button(label, async () => {
                 const impact = enabled ? t('Block direct connections. Internet access may stop without working VPN routing.',
                     'Direkte Verbindungen sperren. Ohne funktionierendes VPN-Routing kann der Internetzugang ausfallen.') :
                     selected.managed ? t('Remove the uplink protection and router probe rules. Direct internet access may be possible again.',
@@ -159,7 +244,7 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
                     'Reloading the firewall may apply other pending firewall changes. Existing connections may continue. Rotation and watchdog settings stay unchanged.',
                     'Beim Neuladen können weitere ausstehende Firewall-Änderungen wirksam werden. Bestehende Verbindungen können offen bleiben. Rotation und Watchdog bleiben unverändert.');
                 const prompt = [label + '?', target, ipv4, ...managedDetails(selected), impact, caution].filter(Boolean).join('\n\n');
-                if (control.isConnected && window.confirm(prompt)) return setGuard(enabled, enabled ? selected : null);
+                if (control.isConnected && await confirm(prompt) && control.isConnected) return setGuard(enabled, enabled ? selected : null);
             }, enabled ? 'primary' : 'danger');
             return control;
         };
@@ -211,8 +296,9 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
             'Disable Routes einschalten. Allowed IPs 0.0.0.0/0 und optional ::/0 erlauben Peer-Verkehr bei unveränderten Systemrouten. Eigenes Gateway je Familie, Far Gateway nur außerhalb des Subnetzes. Monitor-Hostrouten prüfen. Ein Provider-Gateway muss nicht antworten.')));
     step(t('3 · DNS and local exceptions', '3 · DNS und lokale Ausnahmen'),
         link('Unbound', '/ui/unbound/general'),
-        para(t('For A/B only, use a VPN resolver reachable over WG. For a private resolver, e.g. 10.64.0.1 if available, put TCP/UDP 53 Pass via WG with the tag and its own fallback Block before local exceptions. Block other direct DNS and DoT (853) as needed. DoH can look like HTTPS. Shared Unbound may resolve over WAN.',
-            'Nur für A/B einen per WG erreichbaren VPN-Resolver nutzen. Bei privater Adresse, z. B. 10.64.0.1 falls verfügbar, TCP/UDP 53 Pass via WG mit Tag und eigener Ausfallsperre vor lokale Ausnahmen setzen. Sonstiges direktes DNS und DoT (853) bei Bedarf sperren. DoH kann wie HTTPS aussehen. Gemeinsames Unbound kann über WAN auflösen.')));
+        dnsMode,
+        para(t('Block unwanted DNS and DoT (853) as needed. DoH can look like HTTPS. Shared Unbound may resolve over WAN. Leave global DNS and the control device unchanged.',
+            'Unerwünschtes DNS und DoT (853) bei Bedarf sperren. DoH kann wie HTTPS aussehen. Gemeinsames Unbound kann über WAN auflösen. Globales DNS und Kontrollgerät unverändert lassen.')));
     const rows = [];
     for (const f of families) {
         const vpn = f === 4 || p.ipv6 === 'tunnel';
@@ -269,7 +355,12 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
     reviewLine.setAttribute('aria-live', 'polite');
     const formatDelta = delta => Object.entries(delta || {}).map(([id, n]) => id + ' +' + n).join(', ') || '—';
     async function readLog() {
-        const data = await api('status/history/' + p.id);
+        if (!viewCurrent()) return;
+        const data = await api('status/history/' + p.id).catch(error => {
+            if (viewCurrent()) throw error;
+        });
+        if (!viewCurrent()) return;
+        if (data.id !== p.id || data.rev !== p.rev) throw new Error(window.mvUI.explain('revision_changed'));
         history.replaceChildren(table([t('Manual · browser time', 'Manuell · Browserzeit'), t('Scenario', 'Szenario'), 'IP',
             t('Device', 'Gerät'), t('Result', 'Befund'), t('Local / DNS', 'Lokal / DNS'), 'Δ PF', t('Rule snapshot', 'Regelstand')],
             (data.records || []).slice().reverse().map(r => [new Date(1000 * r.time).toLocaleString(), nameOf(scenarioNames, r.scenario),
@@ -316,7 +407,7 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
     async function save() {
         if (!audit || Date.now() > start + 600000) return notify(t('Start a new window in A.', 'Neues Fenster in A starten.'), true);
         const manual = scenario.value === 'review';
-        if (manual && result.value === 'passed' && !window.confirm(t('Manually verified all unresolved configuration findings for this family? This is not a client test.',
+        if (manual && result.value === 'passed' && !await confirm(t('Manually verified all unresolved configuration findings for this family? This is not a client test.',
             'Alle offenen Konfigurationsbefunde dieser Familie manuell verifiziert? Dies ist kein Client-Test.'))) return;
         const report = await job('record', {record: {fingerprint:audit.fingerprint, counters:audit.counters, scenario:scenario.value,
             family:Number(family.value), device:manual ? 'admin' : device.value, result:result.value, dns:dns.box.checked, local:local.box.checked}});

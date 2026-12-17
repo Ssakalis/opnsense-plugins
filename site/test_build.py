@@ -101,6 +101,23 @@ class Documentation(unittest.TestCase):
         with self.assertRaises(ValueError):
             read(alias)
 
+    def test_source_and_verified_stable_are_separate_in_both_languages(self):
+        for name, value in (('offline', None), ('off', ''), ('available', '1.2.3')):
+            output = self.root / name
+            if value is None:
+                build(output)
+            else:
+                build(output, stable_version=value)
+            for filename, source, instruction in [('index.html', 'Quellversion', 'Aus Stable installieren'),
+                                                  ('en.html', 'Source version', 'Install from Stable')]:
+                main = (output / filename).read_text().split('<main id="main">', 1)[1]
+                self.assertIn(source, main)
+                self.assertIn('Stable', main)
+                self.assertEqual('1.2.3' in main, bool(value))
+                self.assertEqual(instruction in main, bool(value))
+        with self.assertRaises(ValueError):
+            build(self.root / 'bad', stable_version='<img onerror=alert()>')
+
     def test_untrusted_markup_is_text(self):
         paths = {'docs/a.md': 'a.html', 'README.md': 'collection.html'}
         for target in ('javascript:alert', '//other.example', 'http://example.test', 'file:///etc',

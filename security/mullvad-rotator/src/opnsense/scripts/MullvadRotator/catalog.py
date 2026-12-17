@@ -15,6 +15,7 @@ import time
 import urllib.error
 import urllib.request
 import zlib
+from contextlib import nullcontext
 from pathlib import Path
 
 URL = 'https://api.mullvad.net/www/relays/all'
@@ -201,12 +202,19 @@ def _version(rows):
 
 
 class Catalog:
-    def __init__(self, directory, opener=None):
+    def __init__(self, directory, opener=None, *, publish=nullcontext):
         self.directory = Path(directory)
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.cache = self.directory / 'relays.json'
         self.backoff = self.directory / 'retry'
         self.opener = opener
+        self.publish = publish
+
+    def retry_after(self):
+        try:
+            return int(self.backoff.read_text())
+        except FileNotFoundError:
+            return 0
 
     def load(self, now, allow_stale=False):
         try:
@@ -253,7 +261,7 @@ class Catalog:
     def refresh(self, now):
         with (self.directory / 'catalog.lock').open('a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            if self.backoff.exists() and int(self.backoff.read_text()) > now:
+            if self.retry_after() > now:
                 raise ValueError('catalog_rate_limit')
             rows = self._download(now)
             active = [r for r in rows if not r['errors'] and r['active']]
@@ -278,5 +286,8 @@ class Catalog:
                         if after < 0.8 * before:
                             raise ValueError('catalog_shrunk')
             result = {'fetched': int(now), 'version': _version(rows), 'rejected': rejected, 'relays': rows}
-            _atomic(self.cache, json.dumps(result).encode())
+            # Never block native transactions during the network fetch.
+            content = json.dumps(result).encode()
+            with self.publish():
+                _atomic(self.cache, content)
             return result

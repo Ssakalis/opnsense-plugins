@@ -185,7 +185,7 @@ window.mvTunnelSetup = function (context) {
         notify('');
     };
 
-    const create = button(t('Create disabled','Deaktiviert anlegen'), () => {
+    const create = button(t('Create disabled','Deaktiviert anlegen'), async () => {
         if (!panel.open || !panel.isConnected) return;
         const label = name.value.trim();
         const peerName = label + '_peer';
@@ -214,13 +214,15 @@ window.mvTunnelSetup = function (context) {
                 'Freie private oder CGNAT-IPv4-Adresse wählen, die sich von Tunnel und öffentlichem Endpoint unterscheidet.'),true);
             return;
         }
-        if (!window.confirm([t('Save a disabled instance and peer in WireGuard?', 'Deaktivierte Instanz und Peer in WireGuard speichern?'),
+        const question = [t('Save a disabled instance and peer in WireGuard?', 'Deaktivierte Instanz und Peer in WireGuard speichern?'),
             label + ' · ' + peerName + ' · ' + endpoint.value, data.hosts.join(', ') + ' · AllowedIPs ' + data.allowed,
             'WireGuard · Gateway ' + (gateway || '—') + ' · Keepalive ' + (interval ? interval + ' s' : t('off','aus')),
             t('The private key goes to the native WireGuard API on this firewall and will be included in configuration backups. No service changes.',
-                'Der private Schlüssel geht an die native WireGuard-API dieser Firewall und ist in Konfigurationssicherungen enthalten. Keine Dienständerung.')].join('\n'))) return;
-        return exclusive(async () => {
-            const secret = privateKey.value, pub = publicKey.value;
+                'Der private Schlüssel geht an die native WireGuard-API dieser Firewall und ist in Konfigurationssicherungen enthalten. Keine Dienständerung.')].join('\n');
+        const secret = privateKey.value, pub = publicKey.value;
+        if (!await context.confirm(question)) return;
+        if (!panel.isConnected || !panel.open || secret !== privateKey.value || pub !== publicKey.value) return;
+        return exclusive(async valid => {
             clear();
             let local;
             try {
@@ -238,15 +240,17 @@ window.mvTunnelSetup = function (context) {
             }
             let peer, server, updated;
             try {
+                if (!valid() || !panel.isConnected) return;
                 peer = await add('client',{enabled:'0',name:peerName,pubkey:pub,tunneladdress:data.allowed,
                     serveraddress:data.ip,serverport:data.port,...(interval ? {keepalive:interval} : {})});
-                if (peer && !inventory.clients.some(c => c.uuid === peer)) {
+                if (peer && valid() && panel.isConnected && !inventory.clients.some(c => c.uuid === peer)) {
                     server = await add('server',{enabled:'0',name:label,privkey:secret,pubkey:local,disableroutes:'1',
                         tunneladdress:data.hosts.join(','),peers:peer,...(gateway ? {gateway} : {})});
                 }
             } catch { /* A timeout can follow a successful write. Never retry or delete automatically. */ }
+            if (!panel.isConnected) return;
             try {
-                updated = await reload();
+                if (valid()) updated = await reload();
             } catch { /* Treat a failed read-back as unverified. */ }
             const instance = updated?.servers.find(s=>s.uuid===server);
             const client = updated?.clients.find(c=>c.uuid===peer);
@@ -345,19 +349,20 @@ window.mvGatewaySetup = function (panel,context) {
         return current;
     }
     let submitted = false;
-    const create = button(t('Create IPv4 gateway','IPv4-Gateway anlegen'), () => exclusive(async () => {
-        if (submitted || !create.isConnected) return;
+    const create = button(t('Create IPv4 gateway','IPv4-Gateway anlegen'), () => exclusive(async valid => {
+        if (submitted || !valid() || !create.isConnected) return;
         try {
             const current = await defaultGateway();
             if (!current || !eligible(await read())) return notify(conflict,true);
-            if (!create.isConnected || !window.confirm([
+            if (!valid() || !create.isConnected || !await context.confirm([
                 t('Save a new IPv4 gateway in OPNsense?', 'Neues IPv4-Gateway in OPNsense speichern?'),summary,
                 t('Keep default gateway ', 'Standard-Gateway beibehalten · ') + current.name + ' (' + current.gateway + ').',
                 t('Only save. Review and apply under System → Gateways. The profile remains unsaved.',
                     'Nur speichern. Unter System → Gateways prüfen und anwenden. Das Profil bleibt ungespeichert.')
             ].join('\n'))) return;
             const sameDefault = g => g?.name===current.name && g.gateway===current.gateway && g.interface===current.interface;
-            if (!eligible(await read()) || !sameDefault(await defaultGateway())) return notify(conflict,true);
+            if (!valid() || !eligible(await read()) || !valid() || !sameDefault(await defaultGateway()) || !valid() ||
+                !create.isConnected) return notify(conflict,true);
             submitted = true;
             const id = await add('gateway_item',item);
             const fresh = await read();
@@ -365,7 +370,7 @@ window.mvGatewaySetup = function (panel,context) {
             if (!id || saved?.uuid !== id || saved.name !== name || saved.gateway !== gateway || !saved.enabled ||
                 saved.default !== false || !saved.far || !saved.monitor_disabled || !saved.monitor_noroute ||
                 !eligible({...fresh,gateways:fresh.gateways.filter(g=>g!==saved)}) ||
-                !sameDefault(await defaultGateway(id)) || !create.isConnected) {
+                !valid() || !sameDefault(await defaultGateway(id)) || !valid() || !create.isConnected) {
                 return notify(unverified,true);
             }
             select(saved);

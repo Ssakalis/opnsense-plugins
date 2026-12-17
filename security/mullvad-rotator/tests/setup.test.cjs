@@ -37,7 +37,9 @@ function lab({url = 'https://test.invalid/', fail = '', confirm = true} = {}) {
     };
     const inventory = {supported:true,enabled:true,servers:[{name:'Existing',uuid:'old',tunneladdress:['10.0.0.1/24']}], clients:[]};
     let running;
-    const panel = w.mvTunnelSetup({inventory, exclusive:work => (running=work()), select:(s,c)=>selections.push([s.uuid,c.uuid]), reload:async () => {
+    const valid = () => fail !== 'stale-before-peer' && !(fail === 'stale-after-peer' && posts.length);
+    const panel = w.mvTunnelSetup({inventory,confirm:prompt=>w.confirm(prompt),
+        exclusive:work => (running=work(valid)), select:(s,c)=>selections.push([s.uuid,c.uuid]), reload:async () => {
         reloads.push(true);
         const s = posts[1]?.body.server, c = posts[0].body.client;
         return {servers:[{uuid:server,enabled:fail === 'verify',peers:[peer],gateway:s?.gateway || '',name:s?.name,
@@ -56,6 +58,7 @@ function lab({url = 'https://test.invalid/', fail = '', confirm = true} = {}) {
     async function submit() {
         panel.querySelector('button').click();
         panel.querySelector('button')?.click();
+        await Promise.resolve();
         await running;
         await tick();
         assert.ok(!JSON.stringify({messages,reloads,html:d.body.innerHTML}).includes(key));
@@ -229,5 +232,20 @@ test('Ambiguous responses and partial creation stop without leaking keys or dele
         assert.equal(l.reloads.length,1);
         assert.deepEqual(l.selections,[]);
         l.w.close();
+    }
+});
+
+test('Native creation checks the same view before either POST and cannot reload it after invalidation',async t=>{
+    for (const fail of ['stale-before-peer','stale-after-peer']) {
+        const l=lab({fail});
+        t.after(()=>l.w.close());
+        l.field('Instance name').value='New';
+        await l.upload(config);
+        await l.submit();
+        assert.equal(l.posts.length,fail==='stale-before-peer'?0:1);
+        assert.equal(l.field('Private key').value,'');
+        assert.equal(l.reloads.length,0);
+        assert.deepEqual(l.selections,[]);
+        if (l.posts.length) assert.match(l.d.getElementById('mv_msg').textContent,/Check WireGuard/);
     }
 });

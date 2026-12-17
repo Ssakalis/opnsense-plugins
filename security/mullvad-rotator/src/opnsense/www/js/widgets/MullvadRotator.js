@@ -28,8 +28,34 @@ const labels = {
 const errors = {
     busy: t('A job is already running.', 'Ein Auftrag läuft bereits.'),
     revision_changed: t('Profile changed. Review the current settings.', 'Profil geändert. Aktuelle Einstellungen prüfen.'),
-    routing_conflict: t('Review the routing checks.', 'Routing-Prüfung kontrollieren.'),
-    probe_path: t('Probe path not protected.', 'Prüfpfad fehlt.'),
+    routing_conflict: t('Rule conflict or failed client test. See Routing.', 'Regelkonflikt oder Client-Test fehlgeschlagen. Routing prüfen.'),
+    probe_path: t('Missing probe path', 'Prüfpfad fehlt'),
+    guard_rule_conflict: t('Check conflicting rules or tags under Routing → A. Keep the existing blocks.',
+        'Konkurrierende Regeln oder Tags unter Routing → A prüfen. Bestehende Sperren beibehalten.'),
+    dns_native_required: t('Additional DNS pass. Use a resolver outside local exceptions or configure DNS with native rules. See Routing → 3.',
+        'Zusätzlicher DNS-Pass. Resolver außerhalb lokaler Ausnahmen nutzen oder DNS nativ einrichten. Siehe Routing → 3.'),
+    quantum_unavailable: t('Verify the FreeBSD helper for quantum resistance.', 'FreeBSD-Hilfsprogramm für Quantenresistenz prüfen.'),
+    guard_scope: t('Check the fixed host addresses, LAN and direct uplinks. Repeat the kill switch preview.',
+        'Feste Geräteadressen, LAN und direkte Uplinks prüfen. Kill Switch erneut prüfen.'),
+    guard_unconfirmed: t('Protection unconfirmed. Reconcile under Routing.', 'Schutz unbestätigt. Unter Routing abgleichen.'),
+    manual_review_required: t('Check Routing and kill switch → A, then save the manual review under Local manual evidence.',
+        'Unter Routing und Kill Switch → A die Regeln prüfen. Unter Lokale manuelle Nachweise die manuelle Konfigurationsprüfung speichern.'),
+    manual_required: t('Check the native peer and recovery status.', 'Nativen Peer und Wiederherstellung prüfen.'),
+    relay_removed: t('Managed relay removed. Choose an authorized replacement under Rotation.',
+        'Verwalteter Server entfallen. Unter Rotation einen zulässigen Ersatz auswählen.'),
+    relay_identity_changed: t('Relay identity changed. Verify the catalogue and native peer before replacement.',
+        'Serveridentität geändert. Vor der Ersatzauswahl Katalog und nativen Peer prüfen.'),
+    ownership_unknown: t('Ownership unproven. Check the saved binding and keep the kill switch enabled.',
+        'Besitz nicht belegt. Gespeicherte Zuordnung prüfen und Kill Switch eingeschaltet lassen.'),
+    catalog_ambiguous: t('Ambiguous relay identity. Refresh the catalogue and check WireGuard.',
+        'Serveridentität mehrdeutig. Katalog aktualisieren und WireGuard prüfen.'),
+    external_change: t('Native peer changed. Check WireGuard.', 'Nativer Peer geändert. WireGuard prüfen.'),
+    unknown_peer: t('Cannot verify Mullvad IP, port and key', 'Mullvad-IP, Port und Schlüssel nicht zuordenbar'),
+    runtime_peer: t('Check the loaded peer and session.', 'Geladenen Peer und Sitzung prüfen.'),
+    inactive: t('Profile paused or inactive.', 'Profil pausiert oder inaktiv.'),
+    draft_pending: t('Apply or revert the draft before selecting a server', 'Vor der Serverwahl den Entwurf anwenden oder zurücknehmen'),
+    catalog_stale: t('Refresh the relay catalog.', 'Serverkatalog aktualisieren.'),
+    excluded_current: t('Current target excluded.', 'Aktuelles Ziel ausgeschlossen.'),
     preflight_failed: t('Preflight failed. Check the tunnel.', 'Vorprüfung fehlgeschlagen. Tunnel prüfen.'),
     forbidden: t('Operation not permitted.', 'Berechtigung fehlt.')
 };
@@ -278,7 +304,13 @@ export default class MullvadRotator extends BaseWidget {
             [labels[proof?.result] || unknown, ...detail].join(' · '), proof?.result === 'conflict' ? 'text-danger' : '');
         line('Watchdog', labels[row.watchdog] || unknown);
         line(t('Last rotation', 'Letzter Wechsel'), timestamp(row.last_success,row.timezone));
-        line(t('Next rotation', 'Nächster Wechsel'), timestamp(row.next_run,row.timezone));
+        if (row.schedule_status === 'waiting_catalog') {
+            line(t('Waiting for catalog', 'Wartet auf Katalog'), timestamp(row.next_run,row.timezone));
+        } else {
+            const next = row.schedule_status === 'retry' ? t('Next attempt', 'Nächster Versuch') :
+                t('Next rotation', 'Nächster Wechsel');
+            line(next, timestamp(row.next_run,row.timezone));
+        }
 
         const actions = element('div');
         actions.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:8px';
@@ -297,6 +329,10 @@ export default class MullvadRotator extends BaseWidget {
             if (row.can_rotate) act('rotate',t('Rotate now','Jetzt wechseln'));
             if (row.can_check) act('check',t('Check only','Nur prüfen'));
         }
+        if (!row.can_rotate || this.data.can_operate !== true) {
+            const reason = this.data.can_operate === true ? row.rotate_block : 'forbidden';
+            line(t('Rotation blocked', 'Rotation gesperrt'), errors[reason] || labels.manual, 'text-warning');
+        }
         if (controls.childElementCount) actions.append(controls);
         links.append(this.link('Details', row), this.link('Rotation', row,'rotation'));
         actions.append(links);
@@ -310,11 +346,16 @@ export default class MullvadRotator extends BaseWidget {
     }
 
     async run(action, row) {
-        if (this.closed || this.busy || this.data.can_operate !== true || row.id !== this.selected ||
-            !this.data.profiles.includes(row) || !(action === 'check' ? row.can_check : action === 'rotate' && row.can_rotate)) return;
-        if (action === 'rotate' && !window.confirm(row.name + ' · ' +
+        const {id:profile,rev,name,instance} = row;
+        const stale = () => this.closed || this.busy || this.data.can_operate !== true ||
+            row.id !== profile || row.rev !== rev || row.name !== name || row.instance !== instance ||
+            profile !== this.selected ||
+            !this.data.profiles.includes(row) || !(action === 'check' ? row.can_check : action === 'rotate' && row.can_rotate);
+        if (stale()) return;
+        if (action === 'rotate' && !window.confirm(name + ' · wg' + instance + ' · ' +
             t('The new public IP may interrupt connections. Rotate now?',
                 'Die neue öffentliche IP kann Verbindungen unterbrechen. Jetzt wechseln?'))) return;
+        if (stale()) return;
         this.busy = true;
         this.reading = null; // A dashboard response from before the job is stale.
         this.notice = t('Submitting job…', 'Auftrag wird übermittelt…');

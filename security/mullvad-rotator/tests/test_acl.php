@@ -141,7 +141,7 @@ namespace {
         'config' => [
             'settings', ['save', 'activate', 'pause', 'resume', 'remove', 'release', 'baseline', 'clear', 'record', 'notifytest', 'guard', 'installhelper']
         ],
-        'operate' => ['service', ['rotate', 'manual', 'restore', 'check', 'measure', 'refresh']]
+        'operate' => ['service', ['rotate', 'manual', 'reassign', 'restore', 'check', 'measure', 'refresh']]
     ];
 
     function verify($ok)
@@ -213,6 +213,7 @@ namespace {
                     verify(Backend::$action === $expect);
                     if ($expect === 'index') {
                         verify($decoded['quantum_installable'] === ($role === 'all'));
+                        verify($decoded['quantum_verifiable'] === ($role === 'all'));
                     }
                     if ($expect === 'dashboard') {
                         verify($decoded['can_operate'] === ($role === 'all'));

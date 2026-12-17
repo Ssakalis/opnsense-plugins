@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.5 · protection recovery and reliable rotation
+
+- Journal filter changes separately from WireGuard. Recheck loaded protection on each uplink after a failed change. Block dependent operations until an uncertain result is reconciled. Preserve valid evidence after a proven refusal without changes.
+- Keep the selected profile, form and revision together. Confirm the tunnel identity before writing. Explain which saved drafts block repair and offer a separate notification update.
+- Count repair cycles immediately before the first possible intervention. If the current pair is blocked after a failed quantum session, recheck the outage and use only an eligible replacement. Block a failed or incomplete helper installation pending authorized verification.
+- Offer an explicit replacement for a removed relay only with proof of the managed identity and active protection. Verify the replacement path and exit.
+- Coordinate shared catalogue updates with daily rotations. Retry transient preflight failures within the same local day. Reserve the day before the first possible mutation.
+- Apply consistent rotation checks on the dashboard and main page. Distinguish WAN blocks, protected probes and confirmed paths. Clarify DNS requirements for each supported routing setup.
+- Prefer independent alternatives after a confirmed rollback. Normalize provider comparisons, rotate measurement samples fairly across countries and keep measured losses when no replies arrive.
+- Check authenticated channel versions before promotion. Report the source version separately from the verified stable feed. Preserve the native model format and existing profile state.
+
 ## 0.6.4 · reuse routing reviews for unchanged protection
 
 - Manual rotation, explicit server selection and watchdog recovery can use an existing review when the Rotator verifies the same protection and the saved kill switch is active.

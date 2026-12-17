@@ -45,6 +45,10 @@ class Lab:
         return dict(fingerprint=self.fingerprint, probe_safe=True, errors=False, counters={},
                     sources=['10.0.0.2/32', 'fe80::2/128'])
 
+    def refresh(self, now):
+        self.stale = False
+        return self.load(now)
+
     def load(self, now, allow_stale=False):
         if self.stale and not allow_stale:
             raise ValueError('catalog_stale')
@@ -159,6 +163,9 @@ class Transaction(unittest.TestCase):
         self.activate()
         self.lab.now += 86400
         self.service.tick()
+        self.assertEqual(self.service.job(self.jobs[0])['action'], 'refresh')
+        self.service.worker(self.jobs[0])
+        self.service.tick()
         job = self.jobs[-1]
         self.assertEqual(self.service.job(job)['action'], 'scheduled')
         self.act('preview')
@@ -190,6 +197,7 @@ class Transaction(unittest.TestCase):
         self.restart()
         self.service.tick()
         self.assertEqual([self.service.job(j)['action'] for j in self.jobs], ['refresh'])
+        self.service.worker(self.jobs[0])
         self.assertGreater(self.service.index()['profiles'][0]['state']['next_run'], self.lab.now)
         self.save_settings(at='21:00')
         self.assertEqual(self.service.index()['profiles'][0]['state']['next_run'], self.lab.now + 3600)
@@ -340,6 +348,37 @@ class Transaction(unittest.TestCase):
         self.lab.values['pubkey'] = 'unknown'
         self.assertEqual(self.service.index()['inventory']['clients'], [dict(uuid=PEER, default4=False, keepalive='25')])
 
+    def test_guard_restore_reloads_both_uplinks_after_lost_reply(self):
+        plan = dict(sources=['10.0.0.2', 'fe80::2'], lan='lan', uplinks=['wan', 'wan2'])
+        row = self.lab.rows[self.key]
+        row['guard'] = plan
+        loaded = dict.fromkeys(plan['uplinks'], plan)
+        reloads = []
+
+        def native(op, **args):
+            if op == 'check':
+                return dict(supported=True, ha=False, revision='wg', routing_hash='test',
+                            guards={self.key: row.get('guard')})
+            if op == 'guard':
+                self.assertEqual(row['rev'], args['rev'])
+                row.update(guard=args['guard'], rev=args['next_rev'])
+                return {}
+            if op == 'reload_guard':
+                loaded.update(dict.fromkeys(plan['uplinks'], row['guard']))
+                reloads.append(row['guard'])
+                if len(reloads) == 1:
+                    raise TimeoutError
+                return {}
+            return self.lab.native(op, **args)
+        self.service.native = native
+        self.service.kwargs['audit'] = lambda p, inv: dict(self.lab.audit(p, inv), guard_plan=plan)
+        with patch('routing.guard_loaded', side_effect=lambda k, expected, inv: all(x == expected for x in loaded.values())):
+            with self.assertRaises(ValueError):
+                self.act('guard', enabled=False, plan=None)
+        self.assertEqual(row['guard'], plan)
+        self.assertEqual(loaded, dict.fromkeys(plan['uplinks'], plan))
+        self.assertEqual(reloads, [None, plan])
+
     def test_guard_upgrade_requires_fresh_inventory_and_identical_pins(self):
         base = dict(sources=['192.0.2.10'], lan='lan', uplinks=['wan'])
         plan = dict(base, managed=dict(probe='10.1.1.1'))
@@ -375,9 +414,11 @@ class Transaction(unittest.TestCase):
         self.assertEqual(calls, [plan])
         self.assertTrue(self.eng().row['paused'])
         with patch('routing.guard_loaded', return_value=False), patch.object(self.service, 'native', wraps=guarded) as native:
-            with self.assertRaisesRegex(ValueError, 'guard_reload'):
+            with self.assertRaisesRegex(ValueError, 'guard_unconfirmed'):
                 self.act('guard', enabled=False, plan=None)
             self.assertEqual([c.kwargs['restore'] for c in native.call_args_list if c.args[0] == 'guard'], [False, True])
+            self.assertEqual(sum(c.args[0] == 'reload_guard' for c in native.call_args_list), 2)
+            self.assertTrue(self.eng().guard_pending())
         self.assertEqual(self.eng().row['guard'], plan)
 
     def test_guard_is_separate_from_activation_and_never_takes_a_client_from_the_request(self):
@@ -414,22 +455,22 @@ class Transaction(unittest.TestCase):
         with patch('routing.guard_loaded', return_value=False):
             job = self.service.request('guard', dict(id=self.key, rev=rev, enabled=True, plan=plan))['job']
             self.service.worker(job)
-            self.assertEqual(self.service.job(job)['error'], 'guard_reload')
+            self.assertEqual(self.service.job(job)['error'], 'guard_unconfirmed')
             self.assertEqual(self.eng().row['guard'], plan)
             self.assertNotIn('audit', self.eng().live)
             with patch.object(self.store, 'write', side_effect=OSError('full')):
                 with self.assertRaises(OSError):
-                    self.act('guard', enabled=False, plan=None)
+                    self.act('guard', enabled=True, plan=plan)
             self.assertEqual(self.eng().row['guard'], plan)
             with self.assertRaisesRegex(ValueError, 'revision_changed'):
                 self.service.request('guard', dict(id=self.key, rev=rev, enabled=False, plan=None))
-            with self.assertRaisesRegex(ValueError, 'guard_reload'):
+            with self.assertRaisesRegex(ValueError, 'guard_unconfirmed'):
                 self.act('guard', enabled=False, plan=None)
             self.assertEqual(self.eng().row['guard'], plan)
         with patch('routing.guard_loaded', return_value=True):
             self.assertTrue(self.act('guard', enabled=True, plan=plan)['enabled'])
             self.assertFalse(self.act('guard', enabled=False, plan=None)['enabled'])
-        self.assertEqual(calls, [plan, 'reload', None, 'reload', plan, 'reload', None, 'reload'])
+        self.assertEqual(calls, [plan, 'reload', 'reload', None, 'reload'])
         self.assertIsNone(self.eng().row['guard'])
         self.assertTrue(self.eng().row['paused'])
         self.assertIsNone(self.eng().row['active'])
@@ -831,7 +872,11 @@ class Transaction(unittest.TestCase):
         self.lab.now += 86400
         self.service.tick()
         self.service.tick()
-        self.assertEqual(len(self.jobs), 2)  # refresh and scheduled
+        self.assertEqual(len(self.jobs), 1)
+        self.service.worker(self.jobs[0])
+        self.service.tick()
+        self.service.tick()
+        self.assertEqual(len(self.jobs), 2)  # refresh, then scheduled
         args = dict(id=self.key, rev=self.eng().row['rev'])
         with self.assertRaisesRegex(ValueError, 'busy'):
             self.service.request('rotate', args)

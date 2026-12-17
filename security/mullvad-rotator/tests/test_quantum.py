@@ -468,6 +468,25 @@ class ProtectedRotation(unittest.TestCase):
         self.assertTrue(self.engine().state['quantum_pending'])
         self.assertEqual(self.store.read('pq-' + self.key, True), {})
 
+    def test_failed_watchdog_helper_does_not_try_another_relay_or_drop_pq(self):
+        self.assertTrue(self.edit(watchdog=True, threshold=1)['ok'])
+        self.review()
+        self.act('activate')
+        before = self.lab.values.copy()
+        self.lab.now += 600
+        self.lab.actions.clear()
+        self.lab.fail = ['tunnel_unresponsive', 'tunnel_unresponsive']
+        with patch('quantum.connect', side_effect=ValueError('quantum_failed')) as helper:
+            with self.assertRaisesRegex(ValueError, 'quantum_failed'):
+                self.act('watchdog')
+            self.assertEqual(helper.call_count, 1)
+        self.assertEqual(self.lab.actions, ['repair', 'repair'])
+        self.assertEqual(self.engine().state['backoff']['repairs'], [self.lab.now])
+        self.assertEqual(self.lab.values, before)
+        self.assertTrue(self.engine().p['quantum'])
+        self.assertEqual(self.engine().state['blocked'], {})
+        self.assertFalse(self.clear.called)
+
     def test_rekey_verification_failure_rearms_native_marker(self):
         self.review()
         self.act('activate')

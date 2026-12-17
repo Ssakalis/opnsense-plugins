@@ -27,7 +27,10 @@ TITLES = {
 }
 # Restrict outgoing data to this fixed vocabulary even on unexpected worker errors.
 REASONS = {
-    'guard_required', 'guard_scope', 'rescue_limit', 'rescue_cooldown', 'outage_unconfirmed',
+    'guard_required', 'guard_scope', 'guard_unconfirmed', 'guard_restored', 'reassign_failed',
+    'relay_removed', 'relay_identity_changed', 'ownership_unknown', 'catalog_ambiguous',
+    'dns_native_required', 'guard_rule_conflict', 'quantum_verify',
+    'rescue_limit', 'rescue_cooldown', 'outage_unconfirmed',
     'manual_review_required', 'recovery_target',
     'manual', 'failed', 'degraded', 'unverifiable', 'cooldown', 'repair_limit', 'repair_cooldown',
     'tunnel_unresponsive', 'interface_down', 'inert_peer', 'probe_path', 'entry_route', 'wan_unknown',
@@ -239,7 +242,8 @@ def _summary(eng, zone, state, p):
 
 def _transition(eng, action, error, state):
     """Inspect final state only, after commit/rollback. Ignore stale job attempts."""
-    if action not in ('watchdog', 'activate', 'rotate', 'scheduled', 'manual', 'restore', 'recover'):
+    if action not in ('watchdog', 'activate', 'rotate', 'scheduled', 'manual', 'restore', 'recover',
+                      'reassign', 'guard', 'guard_recover'):
         return None
     watch = eng.live.get('watchdog', {}) if action == 'watchdog' else {}
     reason = eng.state.get('critical') or error

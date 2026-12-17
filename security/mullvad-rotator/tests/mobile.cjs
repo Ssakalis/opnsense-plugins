@@ -49,9 +49,9 @@ function responses(verified) {
     return {
         index:{inventory:inv,profiles:[row],defaults:profile,catalog:{fetched:time},now:time+5,
             quantum_available:true,notify_available:['native']},
-        catalog:{fetched:time,relays,summary:{countries:{DE:{total:27,entry:27,exit:0,pairs:702},
+        catalog:{id:row.id,rev:row.rev,fetched:time,relays,summary:{countries:{DE:{total:27,entry:27,exit:0,pairs:702},
             FR:{total:26,entry:0,exit:26,pairs:0}},eu:['DE','FR'],europe:['DE','FR','CH'],pairs:702}},
-        history:{history:[{time,trigger:'manual',old:current,new:current,decision:'rollback',error:'probe_path'}],
+        history:{id:row.id,rev:row.rev,history:[{time,trigger:'manual',old:current,new:current,decision:'rollback',error:'probe_path'}],
             checks:Array.from({length:20},(_,i) => ({...check,time:time-(19-i)*300})),
             records:[{time,family:4,device:'A',scenario:'down',result:'passed',delta:{17:5}}]},
         audit:{job:uuid(20)},job:{status:'done',progress:100,result:audit}

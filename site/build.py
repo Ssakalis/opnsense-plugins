@@ -87,7 +87,7 @@ def layout(lang, active, body, title, source=''):
                                source=tr('Quelle auf GitHub', 'Source on GitHub'))
 
 
-def landing(lang, version):
+def landing(lang, version, stable_version=None):
     def tr(de, en):
         return de if lang == 'de' else en
 
@@ -106,6 +106,15 @@ def landing(lang, version):
     info = tr('Die Auswahl im Plugin routet keine Geräte. Richte Schutzregeln in OPNsense ein und prüfe sie mit echten Clients im isolierten Labor.',
               'Choosing a profile leaves client routing unchanged. Configure protection in OPNsense and test it with real clients in an isolated lab.')
     stable = tr('mullvad.html#installation-aus-dem-stable-kanal', 'distribution.html#stable-channel-installation')
+    if stable_version:
+        if not re.fullmatch(r'[0-9]{1,5}(?:\.[0-9]{1,5}){2}', stable_version):
+            raise ValueError('Invalid Stable version')
+        availability = tr('Stable zur Installation', 'Installable Stable version') + ' · ' + stable_version
+        action = tr('Aus Stable installieren', 'Install from Stable')
+    else:
+        availability = (tr('Stable-Kanal deaktiviert', 'Stable channel disabled') if stable_version == ''
+                        else tr('Stable-Verfügbarkeit ungeprüft', 'Stable availability not checked'))
+        action = tr('Anleitung für Stable', 'Stable installation guide')
     helper = tr('helper.html', 'helper-en.html')
     release = tr('Prüfe den Fingerabdruck des öffentlichen Schlüssels über einen unabhängigen Kontakt, bevor du die '
                  'Paketquelle SsakalisPlugins auf deiner Firewall aktivierst. Die experimentelle Quantenresistenz bleibt standardmäßig aus.',
@@ -113,7 +122,7 @@ def landing(lang, version):
                  'Experimental quantum resistance is off by default.')
     return f"""
     <section class="feature">
-      <div class="eyebrow">OPNsense CE 26.7 <span>·</span> amd64 <span>·</span> {version}</div>
+      <div class="eyebrow">OPNsense CE 26.7 <span>·</span> amd64 <span>·</span> {tr('Quellversion', 'Source version')} {version}</div>
       <h1>Mullvad Rotator</h1>
       <p>{intro}</p>
       <div class="actions">
@@ -136,14 +145,15 @@ def landing(lang, version):
       <a href="{helper}">{tr('Zugriffsrechte und Quellcode', 'Permissions and source code')} →</a></p>
     <section class="feeds">
       <h2>{tr('Paketquellen', 'Package feeds')}</h2>
+      <p><strong>{availability}</strong></p>
       <p>{release}</p>
-      <div class="actions"><a class="primary" href="{stable}">{tr('Aus Stable installieren', 'Install from Stable')} →</a>
+      <div class="actions"><a class="primary" href="{stable}">{action} →</a>
         <a href="{REPOSITORY}/releases">GitHub Releases</a>
         <a href="build.html">{tr('Paket lokal bauen', 'Build locally')}</a></div>
     </section>"""
 
 
-def build(output):
+def build(output, *, stable_version=None):
     if output.exists() and (not output.is_dir() or any(output.iterdir())):
         raise ValueError('Use a new or empty output directory')
     paths = {source: name + '.html' for source, name, _, _ in PAGES}
@@ -168,7 +178,7 @@ def build(output):
     if not version:
         raise ValueError('Missing numeric plugin version')
     for lang, file in [('de', 'index.html'), ('en', 'en.html')]:
-        files[file] = layout(lang, '', landing(lang, version[1]), 'OPNsense Community Plugins')
+        files[file] = layout(lang, '', landing(lang, version[1], stable_version), 'OPNsense Community Plugins')
     serialized = json.dumps(index, ensure_ascii=True, separators=(',', ':')).replace('<', '\\u003c')
     files['index.js'] = 'window.docsIndex=' + serialized + ';\n'
     for asset in ('search.js', 'docs.css', 'route.svg'):

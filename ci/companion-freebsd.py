@@ -54,7 +54,10 @@ def main():
             return native(*args, **kwargs)
 
         with patch.object(companion, 'repository', return_value=feed), patch.object(companion, 'pkg', query):
-            companion.install()
+            store = companion.Store(base / 'config', base / 'runtime')
+            companion.install(store)
+            companion.recheck(store)
+            release.require(companion.status(store, execution=True) == 'verified', 'Companion verification failed')
         helper = companion.quantum.HELPER
         release.require(release.sha(helper.read_bytes()) == Path('SHA256').read_text().strip(),
                         'Installed helper digest mismatch')

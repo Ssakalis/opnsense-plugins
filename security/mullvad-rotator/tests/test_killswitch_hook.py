@@ -85,6 +85,14 @@ class KillSwitchHook(unittest.TestCase):
         rows.append((PROFILE, dict(DUAL, managed=MANAGED)))
         self.assertEqual(self.render(rows), self.render([(PROFILE, GUARD)] * len(bad) + [(PROFILE, DUAL)]))
 
+    def test_skip_rules_keeps_client_and_router_blocks_on_both_uplinks(self):
+        guard = dict(GUARD, managed=MANAGED, uplinks=['wan', 'opt1'])
+        rules = [r for _, r in self.render([(PROFILE, guard)]) if not r.get('skip_rules_gw_down')]
+        for uplink in guard['uplinks']:
+            blocks = [r for r in rules if r['interface'] == uplink and r.get('type') == 'block']
+            self.assertEqual({r['from'] for r in blocks}, {'any', MANAGED['probe']})
+            self.assertTrue(all('gateway' not in r and r['quick'] for r in blocks))
+
     def test_probe_registration_is_per_uplink_and_skip_is_local_to_the_pass(self):
         guard = dict(GUARD, uplinks=['wan', 'opt1'])
         rules = self.render([(PROFILE, dict(guard, managed=MANAGED))])

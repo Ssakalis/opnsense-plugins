@@ -65,12 +65,14 @@ async function page(lang = 'en-US', fresh = false, draft = false, variant = 'mul
         if (endpoint === 'status/index') return {ok:true,inventory:inv,notify_available:['native'],profiles:fresh ? [] : [status],
             settings_fields:['schedule','watchdog','target_ms','retention','preferred_hosts'],
             defaults:{...profile,multihop:false},catalog:{fetched:fresh ? 0 : 1000}, now:2000,...structuredClone(fixture)};
-        if (endpoint.startsWith('status/catalog')) return {ok:true,fetched:fresh ? 0 : 1000,relays:fresh ? [] :
+        const bound = (fixture.profiles || [status]).find(p=>p.id===endpoint.split('/')[2]);
+        const scope = bound ? {id:bound.id,rev:bound.rev} : {};
+        if (endpoint.startsWith('status/catalog')) return {ok:true,...scope,version:fixture.catalog?.version,fetched:fresh ? 0 : 1000,relays:fresh ? [] :
             Array.from({length:53},(_,n)=>relay(n,n%2?'FR':'DE')),summary:{
                 countries:{DE:{total:27,entry:27,exit:0,pairs:702},FR:{total:26,entry:0,exit:26,pairs:0}},
                 eu:['DE','FR'],europe:['DE','FR','CH'],pairs:status.draft.multihop === false ? 27 : 702
             }};
-        if (endpoint.startsWith('status/history')) return {ok:true,history:[],records:[],checks:[]};
+        if (endpoint.startsWith('status/history')) return {ok:true,...scope,history:[],records:[],checks:[]};
         if (endpoint === 'settings/installhelper') return {ok:true,job:uuid(26)};
         if (endpoint === 'settings/save') return saveError || {ok:true,id:profile.id};
         if (endpoint === 'status/job/' + uuid(17) && saveError) return {ok:true,status:'error',result:saveError};
@@ -97,7 +99,7 @@ async function page(lang = 'en-US', fresh = false, draft = false, variant = 'mul
             result = {decision:'rescued'};
             return {ok:true,job:uuid(17)};
         }
-        if (endpoint === 'service/manual' || endpoint === 'settings/activate') return {ok:true,job:uuid(15)};
+        if (['service/manual','service/reassign','settings/activate','service/refresh'].includes(endpoint)) return {ok:true,job:uuid(15)};
         if (endpoint === 'status/preview') return {ok:true,job:uuid(12)};
         throw new Error('Unexpected request');
     }};
@@ -115,6 +117,263 @@ async function page(lang = 'en-US', fresh = false, draft = false, variant = 'mul
     return {get,d,button,requests,submit,w, error:e => {saveError=e;}};
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+function profileSet() {
+    return ['Haus','Büro','Studio'].map((name,n) => {
+        const p = {...profile,id:uuid(41+n),name,instance:[7,12,16][n],server:uuid([2,8,18][n]),
+            peer:uuid([3,9,19][n]),interface:'opt'+[7,12,16][n]};
+        return {id:p.id,rev:'revision-'+n,draft:p,active:p,guard:fullPlan,
+            state:{managed:true,guard_loaded:true,audit:{verified:true,probe_safe:true}}};
+    });
+}
+
+async function switchPage(t, lang='en', profiles=profileSet()) {
+    const inventory = {...inv,servers:[...inv.servers,server(16,18,19)]};
+    const ui = await page(lang,false,false,'multi',{profiles,inventory,catalog:{fetched:1000,version:'a'.repeat(64)}});
+    t.after(() => ui.w.close());
+    const picker = () => ui.get('toolbar').querySelector('select');
+    const select = id => {
+        const box = picker();
+        box.value = id;
+        box.dispatchEvent(new ui.w.Event('change',{bubbles:true}));
+    };
+    const posts = () => ui.requests.filter(req=>req.method==='POST');
+    const rotate = () => ui.button(lang==='de'?'Jetzt rotieren':'Rotate now');
+    const mock = ui.w.$.ajax;
+    const intercept = handler => {ui.w.$.ajax = async req => handler(req.url.split('/mullvadrotator/')[1],await mock(req));};
+    return {...ui,profiles,picker,select,posts,rotate,intercept};
+}
+
+for (const source of ['index','catalog','history']) {
+    for (const failed of ['503','timeout']) {
+        test('Profile switch fails closed on '+source+' '+failed,async t => {
+            const {profiles:[a,b],w,picker,select,posts,rotate,intercept,get,button} = await switchPage(t);
+            const pending = Promise.withResolvers();
+            const failure = 'status/'+source+(source==='index'?'':'/'+b.id);
+            let block = true;
+            intercept((path,reply)=>block && path===failure ? pending.promise : reply);
+            const previous = rotate();
+            select(b.id);
+            await tick();
+            previous.click();
+            get('read_rules').dispatchEvent(new w.MouseEvent('click',{bubbles:true}));
+            button('Save draft').dispatchEvent(new w.MouseEvent('click',{bubbles:true}));
+            await tick();
+            assert.deepEqual(posts(),[]);
+            pending.reject(failed==='503'?{status:503}:{status:0,statusText:'timeout'});
+            await tick();
+            assert.equal(picker().value,a.id);
+            assert.equal(get('name').value,a.draft.name);
+            assert.ok(button('Retry loading'));
+            previous.click();
+            get('review').click();
+            await tick();
+            assert.deepEqual(posts(),[]);
+            block=false;
+            button('Retry loading').click();
+            await tick();
+            assert.equal(picker().value,b.id);
+            assert.equal(get('name').value,b.draft.name);
+            const confirmations = [];
+            w.confirm = prompt=>{confirmations.push(prompt);return true;};
+            previous.click();
+            rotate().click();
+            rotate().click();
+            await tick();
+            assert.equal(confirmations.length,1);
+            assert.match(confirmations[0],/Büro.*wg12/);
+            assert.deepEqual(posts(),[{endpoint:'service/rotate',method:'POST',body:{id:b.id,rev:b.rev}}]);
+        });
+    }
+}
+
+test('A to B to C ignores older history success and late errors',async t=>{
+    for (const fail of [true,false]) {
+        const {profiles:[,b,c],picker,select,posts,rotate,intercept,get} = await switchPage(t,'de');
+        const pending = Promise.withResolvers();
+        let reply;
+        intercept((path,data)=>{
+            if (path !== 'status/history/'+b.id) return data;
+            reply = data;
+            return pending.promise;
+        });
+        select(b.id);
+        await tick();
+        assert.ok(reply);
+        select(c.id);
+        await tick();
+        assert.equal(get('name').value,c.draft.name);
+        if (fail) pending.reject({status:503});
+        else pending.resolve(reply);
+        await tick();
+        assert.equal(get('msg').textContent,'');
+        assert.equal(picker().value,c.id);
+        assert.equal(get('name').value,c.draft.name);
+        rotate().click();
+        await tick();
+        assert.deepEqual(posts().map(r=>r.body),[{id:c.id,rev:c.rev}]);
+    }
+});
+
+test('Removed profiles and mixed read revisions cannot bind another tunnel',async t=>{
+    for (const cause of ['removed','history','catalog']) {
+        const {profiles,picker,select,posts,rotate,intercept,get,button} = await switchPage(t,'de');
+        const [a,b] = profiles;
+        if (cause === 'removed') profiles.splice(1,1);
+        else intercept((path,reply)=>path===('status/'+cause+'/'+b.id)?{...reply,rev:'changed'}:reply);
+        select(b.id);
+        await tick();
+        assert.equal(picker().value,a.id);
+        assert.equal(get('name').value,a.draft.name);
+        assert.ok(button('Erneut laden'));
+        assert.match(get('msg').textContent,cause==='removed'?/existiert nicht/:/geändert/i);
+        rotate().click();
+        await tick();
+        assert.deepEqual(posts(),[]);
+    }
+});
+
+test('Old confirmations cannot target another profile, revision or view',async t=>{
+    for (const scenario of ['profile','reload','section','external']) {
+        const {profiles:[a,b],w,get,posts,rotate,select,button} = await switchPage(t,'de');
+        const answer = Promise.withResolvers();
+        let prompt;
+        w.confirm = value=>{prompt=value;return answer.promise;};
+        rotate().click();
+        assert.match(prompt,/Haus.*wg7/);
+        if (scenario==='profile') select(b.id);
+        if (scenario==='reload') button('Neu laden').click();
+        if (scenario==='section') get('link_profiles').click();
+        if (scenario==='external') a.rev = 'new-revision';
+        await tick();
+        answer.resolve(true);
+        await tick();
+        assert.deepEqual(posts(),[],scenario);
+    }
+});
+
+test('Switch cancellation keeps unsaved changes and successful switch needs explicit discard',async t=>{
+    const {w,get,select,picker,profiles:[a,b],posts} = await switchPage(t);
+    get('name').value = 'edited';
+    get('name').dispatchEvent(new w.Event('input'));
+    w.confirm=()=>false;
+    select(b.id);
+    await tick();
+    assert.equal(picker().value,a.id);
+    assert.equal(get('name').value,'edited');
+    w.confirm=()=>true;
+    select(b.id);
+    await tick();
+    assert.equal(picker().value,b.id);
+    assert.equal(get('name').value,'Büro');
+    assert.deepEqual(posts(),[]);
+});
+
+test('Pending notifications allow healthy rotation but explain the repair block and safe apply',async t=>{
+    for (const lang of ['de','en']) {
+        const rows=profileSet();
+        const a=rows[0];
+        a.draft={...a.active,notify_channels:['native']};
+        Object.assign(a.state,{notifications_only:true,pending:true});
+        const {w,get,rotate,posts}=await switchPage(t,lang,rows);
+        const reason=lang==='de'?/Reparatur.*Entwurf/i:/repair.*draft/i;
+        assert.match(get('switch_status').textContent,reason);
+        assert.doesNotMatch(get('switch_status').textContent,/also repairs|wird der Tunnel/);
+        assert.match(get('rotation').textContent,lang==='de'?/Benachrichtigungen ohne Tunnelwechsel übernehmen/:/Apply notifications without changing the tunnel/);
+        let prompt;
+        w.confirm = value=>{prompt=value;return true;};
+        rotate().click();
+        await tick();
+        assert.match(prompt,reason);
+        assert.deepEqual(posts().map(r=>r.endpoint),['service/rotate']);
+    }
+});
+
+test('History 503 never leaves B selected with A controls and a writable Rotate button', async t=>{
+    const {w,get,profiles:[a,b],select,picker,posts,rotate,intercept}=await switchPage(t,'de');
+    intercept((path,reply)=>path==='status/history/'+b.id ? Promise.reject({status:503}) : reply);
+    select(b.id);
+    await tick();
+    const selected = picker().value;
+    rotate().click();
+    await tick();
+    assert.deepEqual({selected,name:get('name').value,writes:posts()},
+        {selected:a.id,name:a.active.name,writes:[]});
+    assert.match(get('msg').textContent,/Anfrage fehlgeschlagen/);
+});
+
+test('Pending guard recovery permits an audit but no rotation or profile writes', async t=>{
+    const rows = profileSet();
+    rows[0].state.guard_status = 'unconfirmed';
+    const {get,button,rotate,posts}=await switchPage(t,'en',rows);
+    rotate()?.click();
+    await tick();
+    button('Pause').click();
+    await tick();
+    get('read_rules').click();
+    await tick();
+    get('schedule').click();
+    button('Save draft')?.click();
+    await tick();
+    assert.deepEqual(posts().map(r=>r.endpoint),['status/audit']);
+});
+
+test('Explicit reassignment shows all consequences and posts a single confirmed catalog-bound target',async t=>{
+    for (const [lang,multihop] of [['de',true],['en',false]]) {
+        const rows=profileSet(), row=rows[0];
+        row.active.multihop=multihop;
+        row.state.issues=['relay_removed'];
+        row.state.reassignment={allowed:true,reason:'relay_removed',catalog:'a'.repeat(64),previous:['old-entry','old-exit']};
+        const {w,get,posts,button}=await switchPage(t,lang,rows);
+        const confirm=button(lang==='de'?'Ersatz verbindlich zuordnen':'Confirm replacement');
+        assert.ok(confirm);
+        const [entry,exit]=get('rotation').querySelectorAll('select[aria-label]');
+        entry.value='test-wg-002';
+        if (multihop) exit.value='test-wg-003';
+        let message;
+        w.confirm=prompt=>{message=prompt;return false;};
+        confirm.click();
+        await tick();
+        assert.match(message,/Haus.*wg7/);
+        assert.match(message,/old-entry/);
+        assert.match(message,/test-wg-002/);
+        assert.match(message,lang==='de'?/keine automatische Rücknahme/i:/no automatic rollback/i);
+        assert.deepEqual(posts(),[]);
+        w.confirm=()=>true;
+        confirm.click();
+        confirm.click();
+        await tick();
+        assert.deepEqual(posts(),[{method:'POST',endpoint:'service/reassign',body:{
+            id:row.id,rev:row.rev,entry:'test-wg-002',...(multihop?{exit:'test-wg-003'}:{}),
+            catalog:'a'.repeat(64),confirm:true}}]);
+    }
+});
+
+test('Unproven ownership or changed catalog blocks reassignment without regular rotation fallback',async t=>{
+    for (const cause of ['ownership_unknown','guard','changed']) {
+        const rows=profileSet(), row=rows[0];
+        row.state.reassignment={allowed:cause!=='ownership_unknown',
+            reason:cause==='ownership_unknown'?cause:'relay_identity_changed',catalog:'a'.repeat(64),previous:['old-entry','old-exit']};
+        if (cause==='guard') row.state.guard_loaded=false;
+        const {w,get,posts,button,rotate}=await switchPage(t,'en',rows);
+        const ctl=button('Confirm replacement');
+        if (cause==='changed') {
+            assert.ok(ctl);
+            const [entry,exit]=get('rotation').querySelectorAll('select[aria-label]');
+            entry.value='test-wg-002';
+            exit.value='test-wg-003';
+            w.confirm=()=>{row.state.reassignment.catalog='b'.repeat(64);return true;};
+            ctl.click();
+            await tick();
+        } else {
+            assert.ok(!ctl || ctl.disabled);
+            assert.match(get('rotation').textContent,cause==='guard'?/kill switch/i:/ownership/i);
+        }
+        rotate()?.click();
+        await tick();
+        assert.deepEqual(posts(),[]);
+    }
+});
 
 test('English UI, initial passive page, no refresh or job on load',async () => {
     const {get,requests,d,w} = await page('en-US',true);
@@ -373,6 +632,7 @@ test('Worldwide saves both roles, checks the saved revision and waits for explic
     assert.equal(get('dirty').textContent,'');
     w.confirm = () => true;
     button('Weltweit').click();
+    await tick();
     assert.equal(button('Speichern und prüfen').disabled,false);
     const save = button('Speichern und prüfen');
     save.click();
@@ -627,7 +887,9 @@ test('Preset requires confirmation and copy preserves the chosen countries',asyn
     assert.equal(get('dirty').textContent,'');
     w.confirm = () => true;
     entryEurope.click();
+    await tick();
     button('Copy entry selection').click();
+    await tick();
     button('Save draft').click();
     await tick();
     const {profile} = requests.find(r=>r.endpoint==='settings/save').body;
@@ -1600,7 +1862,7 @@ test('Kill switch preview reads rules and enabling requires confirmation of the 
     await tick();
     assert.deepEqual(posts().map(r=>r.endpoint),['status/audit','settings/guard']);
     assert.deepEqual(posts()[1].body,{id:profile.id,rev:'v1',enabled:true,plan:guardPlan});
-    assert.equal(requests.filter(r=>r.endpoint === 'status/index').length,2);
+    assert.equal(requests.filter(r=>r.endpoint === 'status/index').length,3);
     w.close();
 });
 
@@ -1717,4 +1979,377 @@ test('A failed kill switch removal warns that the previous firewall rules may re
     assert.match(get('msg').textContent,/Old rules may still be active/);
     assert.match(get('guard').textContent,/Rules loaded/);
     w.close();
+});
+
+test('Managed DNS and missing WG probe path do not claim missing WAN protection, DE/EN',async () => {
+    for (const [lang, via, path, dns] of [
+        ['en-US','WAN · IPv4 · wan2 · loaded','Missing probe path','Automatic single client'],
+        ['de-DE','WAN · IPv4 · wan2 · geladen','Prüfpfad fehlt','Automatischer Einzelclient']
+    ]) {
+        const audit = {verified:false,probe_safe:true,guard_loaded:false,guard_error:'probe_path',
+            wan_guards:[{family:4,uplink:'wan2',loaded:true,id:'@12'}],
+            probe_paths:[{family:4,protected:true,routed:false}]};
+        const row = {id:profile.id,rev:'v1',draft:profile,active:profile,guard:fullPlan,
+            state:{managed:true,guard_loaded:false,audit,last_check:{
+                verified:true,time:1234,families:{'4':'ok'}
+            }}};
+        const {get,w,requests}=await page(lang,false,true,'fullGuard',{profiles:[row]});
+        assert.ok(get('guard').textContent.includes(via));
+        assert.ok(get('overview').textContent.includes(w.mvUI.explain('probe_path')));
+        assert.ok(get('guard').textContent.includes(path));
+        assert.match(get('guard').textContent,/@12/);
+        assert.match(get('guard').textContent,/IPv4 · WG · (verified at that time|damals bestätigt)/);
+        assert.ok(w.document.body.textContent.includes(dns));
+        assert.doesNotMatch(w.document.body.textContent,/For a private resolver|Bei privater Adresse/);
+        assert.ok(!requests.some(r=>r.method==='POST'));
+        w.close();
+    }
+});
+
+test('Known package errors offer only a confirmed helper recheck, preserving unsaved edits', async t=>{
+    for (const [lang,code] of [['de','checking'],['de','failed'],['en','unverified'],['en','incompatible']]) {
+        const fixture = {quantum_helper:code,quantum_available:false,quantum_installable:true,quantum_verifiable:true};
+        const {button,get,requests,w} = await page(lang,false,false,'multi',fixture);
+        t.after(()=>w.close());
+        const recheck=button(lang==='de'?'Paket erneut prüfen':'Recheck package');
+        assert.ok(recheck);
+        assert.equal(button(lang==='de'?'Hilfsprogramm installieren':'Install helper'),undefined);
+        assert.equal(get('quantum').disabled,true);
+        const posts=()=>requests.filter(r=>r.method==='POST');
+        get('name').value='Keep edit';
+        get('name').dispatchEvent(new w.Event('input'));
+        w.confirm=()=>false;
+        recheck.click();
+        await tick();
+        assert.deepEqual(posts(),[]);
+        w.confirm=()=>{
+            Object.assign(fixture,{quantum_available:true,quantum_helper:'verified'});
+            return true;
+        };
+        recheck.click();
+        recheck.click();
+        await tick();
+        assert.deepEqual(posts(),[{endpoint:'settings/installhelper',method:'POST',body:{confirm:true,verify_only:true}}]);
+        assert.equal(get('name').value,'Keep edit');
+        assert.equal(get('quantum').disabled,false);
+        assert.equal(get('quantum').checked,false);
+        assert.match(get('quantum_hint').textContent,lang==='de'?/Paket verifiziert/:/Package verified/);
+    }
+});
+
+test('The profile explicitly distinguishes a manual PQ installation and a verified package', async t=>{
+    for (const helper of ['manual','verified']) {
+        const {get,requests,w}=await page('en',false,false,'multi',{quantum_available:true,quantum_helper:helper});
+        t.after(()=>w.close());
+        assert.match(get('quantum_hint').textContent,helper==='manual'?/Manual installation/:/Package verified/);
+        assert.equal(get('quantum').disabled,false);
+        assert.equal(get('quantum').checked,false);
+        assert.deepEqual(requests.filter(r=>r.method==='POST'),[]);
+    }
+});
+
+test('Calendar shows catalogue wait, next attempt and last successful refresh in English and German', async t => {
+    for (const [lang,waiting,next,success] of [
+        ['en','Waiting for catalogue','Next attempt','Last successful catalogue update'],
+        ['de','Wartet auf Katalog','Nächster Versuch','Letzte erfolgreiche Katalogaktualisierung']
+    ]) {
+        const [row] = profileSet();
+        Object.assign(row.state,{schedule_status:'waiting_catalog',retry_at:2200,next_run:2200});
+        const catalog = {fetched:1000,refresh_status:'failed',last_success:1000,retry_at:2200};
+        const {get,w,requests} = await page(lang,false,false,'multi',{profiles:[row],catalog});
+        t.after(() => w.close());
+        const panel = get('overview');
+        assert.ok(panel.textContent.includes(waiting), lang);
+        const value = label => [...panel.querySelectorAll('dt')].find(el => el.textContent===label).nextElementSibling.textContent;
+        assert.match(value(next),/1970/);
+        assert.match(value(success),/1970/);
+        assert.notEqual(value(next),value(success));
+        assert.equal([...panel.querySelectorAll('dd')].filter(el=>el.textContent===value(next)).length,1);
+        assert.deepEqual(requests.filter(r=>r.method==='POST'),[]);
+    }
+});
+
+test('A delayed native tunnel confirmation cannot post from a detached new profile',async t=>{
+    const fixture=detectedTunnel();
+    const rows=profileSet();
+    fixture.profiles=rows;
+    const {w,get,button,requests}=await page('en',false,false,'multi',fixture);
+    t.after(()=>w.close());
+    Object.defineProperty(w,'crypto',{value:require('node:crypto').webcrypto});
+    button('Create tunnel').click();
+    await tick();
+    const panel=get('tunnel_setup');
+    const fill=(name,value)=>{[...panel.querySelectorAll('input')].find(input=>input.labels[0].textContent===name).value=value;};
+    fill('Instance name','New');
+    fill('Private key',Buffer.alloc(32, 1).toString('base64'));
+    fill('Peer public key',Buffer.alloc(32, 2).toString('base64'));
+    fill('Tunnel addresses','10.2.3.4/32');
+    fill('Endpoint (IPv4:port)','198.51.100.10:51820');
+    let writes=0, question;
+    w.$.ajaxSettings={beforeSend:xhr=>xhr.setRequestHeader('X-CSRFToken','fixture')};
+    w.fetch=async()=>{writes++;throw new Error('unexpected write');};
+    const answer=Promise.withResolvers();
+    w.confirm=value=>{question=value;return answer.promise;};
+    panel.querySelector('button').click();
+    assert.match(question,/New_peer/);
+    const picker=get('toolbar').querySelector('select');
+    picker.value=rows[1].id;
+    picker.dispatchEvent(new w.Event('change',{bubbles:true}));
+    await tick();
+    answer.resolve(true);
+    await tick();
+    assert.equal(get('name').value,rows[1].active.name);
+    assert.equal(writes,0);
+    assert.deepEqual(requests.filter(r=>r.method==='POST'),[]);
+});
+
+test('Switch while an edited draft is loading blocks keyboard save and keeps edits on error',async t=>{
+    const {w,get,button,select,profiles:[,b],posts,intercept}=await switchPage(t);
+    get('name').value='Keep draft';
+    get('name').dispatchEvent(new w.Event('input'));
+    const delayed=Promise.withResolvers();
+    intercept((path,reply)=>path==='status/history/'+b.id?delayed.promise:reply);
+    select(b.id);
+    await tick();
+    const save=button('Save draft');
+    save.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+    save.click();
+    await tick();
+    delayed.reject({status:503});
+    await tick();
+    get('profile_form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+    save.click();
+    await tick();
+    assert.deepEqual(posts(),[]);
+    assert.equal(get('name').value,'Keep draft');
+    assert.match(get('dirty').textContent,/Unsaved/);
+});
+
+test('WAN replies, tunnel replies, ages and retry deadline are labelled in both languages', async () => {
+    for (const de of [true,false]) {
+        const row = {id:profile.id,rev:'v1',draft:profile,active:profile,state:{
+            watchdog:{status:'manual',reason:'blocked',next_check:2060,retry_after:2300},
+            preview:{ranked:[
+                {entry:'test-wg-000',exit:'test-wg-001',entry_ms:null,entry_time:1970,entry_sent:3,
+                    entry_received:0,time:1940,sent:6,received:5,source:'tunnel',e2e_ms:24},
+                {entry:'test-wg-001',exit:'test-wg-002',entry_status:'error',entry_time:1980},
+                {entry:'test-wg-002',exit:'test-wg-003',entry_status:'skipped',entry_time:1990}
+            ]}
+        }};
+        const {get,w} = await page(de?'de':'en',false,false,'multi',{profiles:[row]});
+        assert.match(get('overview').textContent,de ? /Nächste Reparatur frühestens/ : /Next repair attempt at earliest/);
+        get('link_rotation').click();
+        const text = get('rotation').textContent;
+        assert.match(text,/0\/3.*30 s/);
+        assert.match(text,/24 ms.*5\/6.*1 min/);
+        assert.match(text,de ? /Lokaler Messfehler/ : /Local measurement error/);
+        assert.match(text,de ? /Keine Probe gesendet/ : /No probe sent/);
+        w.close();
+    }
+});
+
+test('Delayed catalogue and kill switch confirmations cannot leak into a later profile view',async t=>{
+    for (const kind of ['countries','guard']) {
+        const {w,get,profiles:[,b],select,posts,button}=await switchPage(t);
+        const answer=Promise.withResolvers();
+        let prompt;
+        w.confirm=value=>{prompt=value;return answer.promise;};
+        if (kind==='guard') button('Disable kill switch').click();
+        else button('Worldwide').click();
+        assert.match(prompt,/Haus.*wg7/);
+        select(b.id);
+        await tick();
+        answer.resolve(true);
+        await tick();
+        assert.equal(get('name').value,b.active.name);
+        assert.equal(get('dirty').textContent,'');
+        assert.deepEqual(posts(),[]);
+    }
+});
+
+test('Failed installation switches to verification only and keeps the unsaved draft',async t=>{
+    const fixture={quantum_installable:true,quantum_verifiable:true,quantum_available:false,quantum_helper:'missing'};
+    const {w,get,requests,button}=await page('en',false,false,'multi',fixture);
+    t.after(()=>w.close());
+    const ajax=w.$.ajax;
+    w.$.ajax=async req=>{
+        const reply=await ajax(req);
+        if (!req.url.endsWith('/status/job/'+uuid(26))) return reply;
+        fixture.quantum_helper='failed';
+        return {ok:true,status:'error',error:'quantum_verify'};
+    };
+    get('name').value='Keep draft';
+    get('name').dispatchEvent(new w.Event('input'));
+    button('Install helper').click();
+    await tick();
+    assert.equal(get('name').value,'Keep draft');
+    assert.match(get('msg').textContent,/verification failed/);
+    assert.ok(button('Recheck package'));
+    assert.equal(button('Install helper'),undefined);
+    assert.equal(get('quantum').disabled,true);
+    assert.equal(requests.filter(r=>r.method==='POST').length,1);
+});
+
+test('A status-only user cannot start package verification',async t=>{
+    const fixture={quantum_verifiable:false,quantum_installable:false,quantum_available:false,quantum_helper:'failed'};
+    const {w,get,requests,button}=await page('en',false,false,'multi',fixture);
+    t.after(()=>w.close());
+    assert.match(get('quantum_hint').textContent,/verification failed/);
+    assert.equal(button('Recheck package'),undefined);
+    assert.equal(button('Install helper'),undefined);
+    assert.deepEqual(requests.filter(r=>r.method==='POST'),[]);
+});
+
+test('Unconfirmed guard reconciles only the saved recovery target after an interrupted enable or disable',async t=>{
+    for (const [lang,saved,plan] of [['de',true,fullPlan],['en',false,guardPlan]]) {
+        const rows=profileSet(), row=rows[0];
+        row.guard=saved?plan:null;
+        Object.assign(row.state,{guard_status:'unconfirmed',guard_loaded:false,critical:'guard_unconfirmed',guard_target:plan});
+        const {w,get,posts,button}=await switchPage(t,lang,rows);
+        const guard=get('guard').textContent;
+        assert.match(guard,saved?/Gespeicherte Sperre aktiv/:/No guard currently saved/);
+        assert.match(guard,saved?/Geladene Regeln unbestätigt/:/Running filter unconfirmed/);
+        assert.doesNotMatch(get('overview').textContent,/Rules loaded|Regeln geladen/);
+        assert.equal(button(saved?'Kill Switch ausschalten':'Disable kill switch'),undefined);
+        const reconcile=button(saved?'Schutz abgleichen':'Reconcile protection');
+        let question;
+        w.confirm=prompt=>{question=prompt;return false;};
+        reconcile.click();
+        await tick();
+        assert.match(question,/Haus.*wg7/);
+        assert.match(question,/192\.0\.2\.10.*wan2/);
+        assert.deepEqual(posts(),[]);
+        w.confirm=()=>true;
+        reconcile.click();
+        reconcile.click();
+        await tick();
+        assert.deepEqual(posts(),[{method:'POST',endpoint:'settings/guard',body:{
+            id:row.id,rev:row.rev,enabled:true,plan}}]);
+    }
+});
+
+test('A changed, cleared or corrupt recovery target cannot reuse an old confirmation',async t=>{
+    for (const cause of ['changed','cleared','corrupt']) {
+        const rows=profileSet(), row=rows[0];
+        Object.assign(row.state,{guard_status:'unconfirmed',guard_loaded:false,critical:'guard_unconfirmed'});
+        if (cause!=='corrupt') row.state.guard_target=fullPlan;
+        const {w,posts,button}=await switchPage(t,'en',rows);
+        const reconcile=button('Reconcile protection');
+        if (cause==='corrupt') assert.equal(reconcile,undefined);
+        else {
+            w.confirm=()=>{
+                if (cause==='changed') row.state.guard_target={...fullPlan,uplinks:['wan']};
+                else {
+                    row.state.guard_status='restored';
+                    delete row.state.guard_target;
+                }
+                return true;
+            };
+            reconcile.click();
+            await tick();
+        }
+        assert.deepEqual(posts(),[],cause);
+    }
+});
+
+test('Basic protection and native multi-device DNS use different instructions',async () => {
+    for (const guard of [guardPlan,null]) {
+        const row = {id:profile.id,rev:'v1',draft:profile,guard,state:{guard_loaded:!!guard}};
+        const {w}=await page('en-US',false,true,'multi',{profiles:[row]});
+        const text = w.document.body.textContent;
+        if (guard) {
+            assert.match(text,/Basic protection with native routing/);
+            assert.doesNotMatch(text,/Pass Quick IN TCP\/UDP 53/);
+        } else {
+            assert.match(text,/Native rules for one or more clients/);
+            assert.match(text,/Pass Quick IN TCP\/UDP 53.*Block Quick IN/);
+        }
+        w.close();
+    }
+});
+
+test('A replacement target changed while the confirmation is open is not submitted',async t=>{
+    const rows=profileSet(), row=rows[0];
+    row.state.reassignment={allowed:true,reason:'relay_removed',catalog:'a'.repeat(64),previous:['old-entry','old-exit']};
+    const {w,get,posts,button}=await switchPage(t,'en',rows);
+    const [entry,exit]=get('rotation').querySelectorAll('select[aria-label]');
+    entry.value='test-wg-002';
+    exit.value='test-wg-003';
+    const answer=Promise.withResolvers();
+    w.confirm=()=>answer.promise;
+    button('Confirm replacement').click();
+    entry.value='test-wg-004';
+    entry.dispatchEvent(new w.Event('change',{bubbles:true}));
+    answer.resolve(true);
+    await tick();
+    assert.deepEqual(posts(),[]);
+});
+
+test('New profile saves and global refreshes send no identity from a previous profile',async t=>{
+    const {w,get,button,posts}=await switchPage(t);
+    button('Fetch from Mullvad').click();
+    await tick();
+    button('New profile').click();
+    await tick();
+    get('name').value='New';
+    get('name').dispatchEvent(new w.Event('input'));
+    button('Save draft').click();
+    await tick();
+    assert.deepEqual(posts().map(r=>r.endpoint),['service/refresh','settings/save']);
+    assert.deepEqual(posts()[0].body,{});
+    const saved=posts()[1].body.profile;
+    assert.equal(saved.name,'New');
+    assert.equal('id' in saved || 'rev' in saved,false);
+});
+
+test('A paused retired profile permits only a named replacement and keeps automation paused', async t=>{
+    for (const lang of ['en','de']) {
+        const rows=profileSet(), row=rows[0];
+        row.paused=true;
+        row.state.reassignment={allowed:true,reason:'relay_removed',catalog:'a'.repeat(64),previous:['retired','old-exit']};
+        assert.equal(row.state.current,undefined);
+        const {w,get,posts,button,rotate}=await switchPage(t,lang,rows);
+        const hint=lang==='de'?/bleibt pausiert/:/remains paused/;
+        assert.match(get('rotation').textContent,hint);
+        const replacement=button(lang==='de'?'Ersatz verbindlich zuordnen':'Confirm replacement');
+        assert.equal(replacement.disabled,false);
+        assert.equal(rotate(),undefined);
+        assert.equal(button(lang==='de'?'Letztes funktionierendes Paar wiederherstellen':'Restore last working pair'),undefined);
+        assert.equal(button(lang==='de'?'Auf dieses Paar wechseln':'Switch to this pair'),undefined);
+        const [entry,exit]=get('rotation').querySelectorAll('select[aria-label]');
+        entry.value='test-wg-002';
+        exit.value='test-wg-003';
+        let message;
+        w.confirm=prompt=>{message=prompt;return true;};
+        replacement.click();
+        await tick();
+        assert.match(message,hint);
+        assert.deepEqual(posts().map(r=>r.endpoint),['service/reassign']);
+        assert.equal('resume' in posts()[0].body,false);
+        assert.match(get('toolbar').textContent,lang==='de'?/Profil pausiert/:/Profile paused/);
+    }
+});
+
+test('A mixed form UUID, catalogue version or incomplete history never becomes writable',async t=>{
+    for (const mismatch of ['draft','active','duplicate','version','records']) {
+        const {profiles:[a,b],select,picker,get,posts,rotate,intercept,button}=await switchPage(t);
+        intercept((path,reply)=>{
+            if (path==='status/index') {
+                const row=reply.profiles.find(p=>p.id===b.id);
+                if (['active','draft'].includes(mismatch)) row[mismatch]={...row[mismatch],id:a.id};
+                if (mismatch==='duplicate') reply.profiles.push(row);
+            }
+            if (mismatch==='version' && path==='status/catalog/'+b.id) reply.version='c'.repeat(64);
+            if (mismatch==='records' && path==='status/history/'+b.id) delete reply.records;
+            return reply;
+        });
+        select(b.id);
+        await tick();
+        assert.equal(picker().value,a.id,mismatch);
+        assert.equal(get('name').value,a.active.name);
+        assert.ok(button('Retry loading'));
+        rotate().click();
+        await tick();
+        assert.deepEqual(posts(),[]);
+    }
 });

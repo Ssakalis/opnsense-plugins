@@ -21,9 +21,9 @@ class StatusController extends BridgeController
     {
         $result = $this->dispatchRequest('index', []);
         if (!empty($result['ok'])) {
-            $result['quantum_installable'] = !empty($result['quantum_installable'])
-                && $this->mayInstallHelper()
+            $result['quantum_verifiable'] = $this->mayInstallHelper()
                 && !(new \OPNsense\Core\ACL())->hasPrivilege($this->getUserName(), 'user-config-readonly');
+            $result['quantum_installable'] = !empty($result['quantum_installable']) && $result['quantum_verifiable'];
         }
         return $result;
     }

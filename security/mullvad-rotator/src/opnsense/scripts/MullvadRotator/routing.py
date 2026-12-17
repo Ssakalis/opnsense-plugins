@@ -139,8 +139,8 @@ def _retags(rules, tag, sources):
     for r in rules:
         if r.value('tag') not in ('', tag) and (r.kind != 'match' or any(
                 _contains(r.src, ipaddress.ip_address(s)) for s in sources)):
-            return True
-    return False
+            return r
+    return None
 
 
 def _managed(p, inv, tables, client):
@@ -179,7 +179,7 @@ def _managed(p, inv, tables, client):
                 gateway=gw['name'], device=dev, next_hop=str(hop))
 
 
-def _guard_plan(p, inv, tables, snapshot, tag):
+def _guard_plan(p, inv, tables, snapshot, tag, report):
     """Pin only an unambiguous static client, never a subnet or a changing alias."""
     enabled, rules, nat, nat_ok = snapshot
     lans, uplinks = p['source_interfaces'], p['uplinks']
@@ -229,9 +229,17 @@ def _guard_plan(p, inv, tables, snapshot, tag):
             return None
     if saved and 'managed' in saved and saved != plan:
         return None
-    if any(tag in r.words for r in nat) or _retags(rules + nat, tag, sources.values()):
-        return None
     lan = interfaces[lans[0]]['device']
+    if 'managed' in plan:
+        conflict = _managed_conflict(rules, plan['managed'], lan, tag, sources[4])
+        if conflict:
+            code = 'dns_native_required' if _dns(conflict) else 'guard_rule_conflict'
+            report('error' if saved and saved.get('managed') else 'unknown', code, lans[0], conflict)
+            return None
+    conflict = _retags(rules + nat, tag, sources.values()) or next((r for r in nat if tag in r.words), None)
+    if conflict:
+        report('error' if saved else 'unknown', 'guard_rule_conflict', lans[0], conflict)
+        return None
     for r in rules:
         if tag not in r.words:
             continue
@@ -254,6 +262,7 @@ def _guard_plan(p, inv, tables, snapshot, tag):
                              _index(inv['gateways']).get(p.get('gateway%d' % family), {}).get('gateway'))
                 for family in sources if family == 4 or p['ipv6'] == 'tunnel'):
             continue
+        report('error' if saved else 'unknown', 'dns_native_required' if _dns(r) else 'guard_rule_conflict', lans[0], r)
         return None
     return plan
 
@@ -264,6 +273,96 @@ def _lan_rule(rule, managed, lan, tag, kind):
             and rule.src == "<%s>" % managed['alias'] and rule.dst == "!<%s>" % managed['local']
             and (not rule.value('tag') if kind == 'block' else
                  rule.value('tag') == tag and rule.routes(managed['device'], managed['next_hop'])))
+
+
+def _dns(rule):
+    return bool(re.search(r' to [^ ]+ port (?:= )?(?:53|domain)(?: |$)', rule.text))
+
+
+def _managed_conflict(rules, managed, lan, tag, source):
+    """Like the native LAN transaction, accept only one client gateway pass."""
+    seen = False
+    for rule in rules:
+        if rule.kind != 'pass' or 'out' in rule.words or rule.family == 6 or rule.device not in ('', lan):
+            continue
+        if _lan_rule(rule, managed, lan, tag, 'pass'):
+            if seen:
+                return rule
+            seen = True
+            continue
+        explicit = rule.src in ('<%s>' % managed['alias'], source, source + '/32')
+        if not explicit and not _contains(rule.src, ipaddress.ip_address(source)):
+            continue
+        if _dns(rule) or rule.value('tag') == tag:
+            return rule
+        # The operator's one all-protocol pass to any may still be untagged
+        # before initial setup. Other passes to this gateway are ambiguous.
+        gateway = rule.routes(managed['device'], managed['next_hop'])
+        if gateway or (explicit and rule.dst in ('any', '!<%s>' % managed['local'])):
+            if seen or not explicit or not rule.broad or rule.dst not in ('any', '!<%s>' % managed['local']):
+                return rule
+            seen = True
+    return None
+
+
+def _first_guard(rules, tag, direction, device, family, source):
+    for rule in rules:
+        if rule.family not in (0, family) or rule.device not in ('', device):
+            continue
+        if ('out' if direction == 'in' else 'in') in rule.words:
+            continue
+        if rule.kind == 'pass' and 'quick' in rule.words:
+            # Even a protocol-specific pass can bypass the mark. On egress
+            # the source may already have been translated.
+            if direction == 'out' or _contains(rule.src, ipaddress.ip_address(source)):
+                return None, rule
+        if not (rule.broad and rule.covers(direction, device, family) and rule.dst == 'any'):
+            continue
+        if direction == 'in':
+            if rule.kind == 'match' and rule.src == source and rule.value('tag') == tag:
+                return rule, None
+        elif (rule.kind == 'block' and rule.src == 'any' and 'quick' in rule.words
+              and rule.value('tagged') == tag):
+            return rule, None
+    return None, None
+
+
+def _native_dns_conflict(rules, dev, family, src, tag, wg, gateway, local, networks):
+    """Check only the native DNS exception described in the wizard.
+
+    CE expands TCP/UDP into separate PF records. Require two matching passes
+    immediately followed by the two unconditional fallback blocks. A broad
+    local pass above those rules can route a private resolver outside WG.
+    """
+    local_pass = None
+    checked = 0
+    for pos, rule in enumerate(rules):
+        if pos < checked or rule.kind != 'pass' or not rule.covers('in', dev, family):
+            continue
+        if (rule.src in (src, 'any', f'({dev}:network)') and rule.dst == f'<{local}>'
+                and 'quick' in rule.words and (rule.broad or _dns(rule))):
+            local_pass = rule
+        if rule.src != src or not _dns(rule):
+            continue
+        try:
+            address = ipaddress.ip_address(rule.dst)
+        except ValueError:
+            return rule
+        if local_pass and any(address in net for net in networks):
+            return local_pass
+        group = rules[pos:pos + 4]
+        if (address.version != family or address.is_multicast or address.is_unspecified or len(group) < 4
+                or any({r.value('proto') for r in pair} != {'tcp', 'udp'} for pair in (group[:2], group[2:]))):
+            return rule
+        for index, r in enumerate(group):
+            if (not r.covers('in', dev, family) or r.family != family or 'quick' not in r.words
+                    or r.src != src or r.dst != rule.dst or not _dns(r) or 'tagged' in r.words
+                    or r.words.count('port') != 1
+                    or (index < 2 and (r.kind != 'pass' or r.value('tag') != tag or not r.routes(wg, gateway)))
+                    or (index >= 2 and (r.kind != 'block' or 'tag' in r.words or 'route-to' in r.words))):
+                return rule
+        checked = pos + 4
+    return None
 
 
 def guard_loaded(profile_id, plan, inv, pf=_pf):
@@ -281,39 +380,20 @@ def guard_loaded(profile_id, plan, inv, pf=_pf):
     interfaces = _index(inv['interfaces'], 'id')
     lan = interfaces.get(plan['lan'], {}).get('device')
 
-    def first_guard(direction, device, family, source):
-        for rule in rules:
-            if rule.family not in (0, family) or rule.device not in ('', device):
-                continue
-            if ('out' if direction == 'in' else 'in') in rule.words:
-                continue
-            if rule.kind == 'pass' and 'quick' in rule.words:
-                # Even a protocol-specific pass can bypass the mark. On egress
-                # the source may already have been translated.
-                if direction == 'out' or _contains(rule.src, ipaddress.ip_address(source)):
-                    return False
-            if not (rule.broad and rule.covers(direction, device, family) and rule.dst == 'any'):
-                continue
-            if direction == 'in':
-                if rule.kind == 'match' and rule.src == source and rule.value('tag') == tag:
-                    return True
-            elif (rule.kind == 'block' and rule.src == 'any' and 'quick' in rule.words
-                  and rule.value('tagged') == tag):
-                return True
-        return False
-
     for source in plan['sources']:
         family = ipaddress.ip_address(source).version
-        if not lan or not first_guard('in', lan, family, source):
+        if not lan or not _first_guard(rules, tag, 'in', lan, family, source)[0]:
             return False
         for name in plan['uplinks']:
             dev = interfaces.get(name, {}).get('device')
-            if not dev or not first_guard('out', dev, family, source):
+            if not dev or not _first_guard(rules, tag, 'out', dev, family, source)[0]:
                 return False
     if 'managed' in plan:
         m = plan['managed']
         if (inv.get('guards', {}).get(profile_id) != plan
                 or _table(m['alias'], pf) != [ipaddress.ip_network(plan['sources'][0])]):
+            return False
+        if _managed_conflict(rules, m, lan, tag, plan['sources'][0]):
             return False
         if not any(_lan_rule(a, m, lan, tag, 'pass') and _lan_rule(b, m, lan, tag, 'block')
                    for a, b in zip(rules, rules[1:])):
@@ -342,6 +422,10 @@ def _probe_path(p, inv, source, snapshot, managed=None):
     known_devices = {i['device'] for i in inv['interfaces']}
     saved = inv.get('guards', {}).get(p.get('id'), {})
     m = saved.get('managed', {})
+    # A probe owned by the managed plan needs the same source, exact No NAT
+    # and hook proof during diagnosis and live checks as at activation.
+    if managed is None and m and family == 4:
+        managed = m
     owned = (m and m.get('probe') == source and m.get('device') == wg
              and m.get('gateway') == gw.get('name') and m.get('next_hop') == gw.get('gateway')
              and saved.get('uplinks') == p['uplinks'])
@@ -417,6 +501,11 @@ def probe_policy(profile, inventory, source, pf=_pf):
 
 def _digest(value):
     return hashlib.sha256(json.dumps(value, default=str, sort_keys=True).encode()).hexdigest()
+
+
+def review_profile(p):
+    return {k: p.get(k) for k in ('id', 'server', 'peer', 'interface', 'wan', 'uplinks',
+            'source_interfaces', 'source_alias', 'alias6', 'local_alias', 'gateway4', 'gateway6', 'ipv6')}
 
 
 def _review_parts(relevant, inv, server, tables, rules, nat):
@@ -576,6 +665,7 @@ def audit(profile, inventory, pf=_pf):
     snapshot = _snapshot(pf)
     enabled, rules, nat, nat_ok = snapshot
     findings, counters, sources = [], {}, []
+    wan_guards, probe_paths = [], []
     migration_safe = True
     standard_nat = True
 
@@ -670,6 +760,11 @@ def audit(profile, inventory, pf=_pf):
             if not dev or source_if in p['uplinks'] or dev == wg or not ifaces[source_if]['enabled']:
                 report('error', 'binding', path)
                 continue
+            if tunnel:
+                conflict = _native_dns_conflict(rules, dev, family, src, tag, wg, gateway.get('gateway'),
+                                                local, tables[local])
+                if conflict:
+                    report('error', 'dns_block', path, conflict)
             incoming = [r for r in rules if r.covers('in', dev, family) and r.broad
                         and 'quick' in r.words and r.dst == dst and r.src == src
                         and 'tagged' not in r.words]
@@ -701,29 +796,27 @@ def audit(profile, inventory, pf=_pf):
                         and earlier.dst in (dst, 'any')):
                     report('error' if earlier.broad else 'unknown', 'shadow', path, earlier)
                     break
+        saved = inv.get('guards', {}).get(p['id'])
+        if tunnel or (saved and any(ipaddress.ip_address(ip).version == family for ip in saved['sources'])):
+            for uplink in p['uplinks']:
+                dev = ifaces.get(uplink, {}).get('device')
+                path = context + ' · ' + uplink
+                valid = bool(enabled and dev and dev != wg and ifaces[uplink]['enabled'])
+                found, shadow = _first_guard(rules, tag, 'out', dev, family, None) if valid else (None, None)
+                wan_guards.append(dict(family=family, uplink=uplink, loaded=bool(found), id=found.id if found else ''))
+                if not valid:
+                    report('error', 'uplink', path)
+                    continue
+                if shadow:
+                    report('error', 'shadow', path, shadow)
+                for r in rules:
+                    if ('in' not in r.words and r.device in ('', dev) and r.family in (0, family)
+                            and r.value('tag') not in ('', tag)):
+                        report('unknown', 'retag', path, r)
+                        break
+                report('plausible' if found else 'error', 'wan', path, found)
         if not tunnel:
             continue
-        for uplink in p['uplinks']:
-            dev = ifaces.get(uplink, {}).get('device')
-            path = context + ' · ' + uplink
-            if not dev or dev == wg or not ifaces[uplink]['enabled']:
-                report('error', 'uplink', path)
-                continue
-            found = None
-            for r in rules:
-                if (r.kind == 'block' and r.covers('out', dev, family) and r.broad
-                        and r.src == r.dst == 'any' and 'quick' in r.words and r.value('tagged') == tag):
-                    found = r
-                    break
-                if 'in' in r.words or r.device not in ('', dev) or r.family not in (0, family):
-                    continue
-                if r.value('tag') and r.value('tag') != tag:
-                    report('unknown', 'retag', path, r)
-                if (r.kind == 'pass' and 'quick' in r.words and r.broad and r.src == r.dst == 'any'
-                        and r.value('tagged') in ('', tag)):
-                    report('error', 'shadow', path, r)
-                    break
-            report('plausible' if found else 'error', 'wan', path, found)
         matched, ambiguous = None, False
         paths = {'', wg, *(ifaces.get(k, {}).get('device') for k in p['source_interfaces'])}
         if any(r.device in paths and r.family in (0, family)
@@ -762,12 +855,12 @@ def audit(profile, inventory, pf=_pf):
             continue
         if ip.version == 4 or p['ipv6'] == 'tunnel':
             ok, policy = _probe_path(p, inv, str(ip), snapshot)
+            probe_paths.append(dict(family=ip.version, protected=ok, routed=policy))
             proof[str(ip)] = ok
             policies[str(ip)] = policy
             report('plausible' if ok else 'unknown', 'probe', str(ip))
     report('unknown', 'manual')
-    relevant = {k: p.get(k) for k in ('id', 'server', 'peer', 'interface', 'wan', 'uplinks',
-                'source_interfaces', 'source_alias', 'alias6', 'local_alias', 'gateway4', 'gateway6', 'ipv6')}
+    relevant = review_profile(p)
     # Do not invalidate evidence on a probe, carrier failure, rename or rotation.
     # The native hash still invalidates it on changes to configured objects.
     assignment = [{k: row[k] for k in ('id', 'device', 'addresses', 'enabled') if k in row}
@@ -779,11 +872,12 @@ def audit(profile, inventory, pf=_pf):
     legacy_policy_id = _digest(signature)
     signature.append([(r.id, r.text) for r in rules + nat])
     parts, policy_id, protection_id = _review_parts(relevant, inv, server, tables, rules, nat)
+    plan = None if mixed_scope else _guard_plan(p, inv, tables, snapshot, tag, report)
     return dict(fingerprint=_digest(parts), policy_id=policy_id, review_parts=parts, protection_id=protection_id,
                 migration_safe=migration_safe, standard_nat=standard_nat,
                 legacy_fingerprint=_digest(signature), legacy_policy_id=legacy_policy_id,
                 errors=any(f['status'] == 'error' for f in findings),
-                ipv4_only=ipv4_only, guard_plan=None if mixed_scope else _guard_plan(p, inv, tables, snapshot, tag),
+                ipv4_only=ipv4_only, guard_plan=plan, wan_guards=wan_guards, probe_paths=probe_paths,
                 unknown=True, findings=findings, counters=counters, tag=tag, sources=sources,
                 probe_safe=bool(proof) and all(proof.values()), policy=policies)
 

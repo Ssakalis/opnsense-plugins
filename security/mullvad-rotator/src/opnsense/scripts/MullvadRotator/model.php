@@ -61,6 +61,13 @@ function guardAllowsPolicy(array $row, array $policy): bool
         validGuard($policy, $row['guard']) && count($row['guard']['sources']) === 1;
 }
 
+// Bind a managed LAN edit to the random transaction nonce. The worker
+// can verify its exact post-image even if this PHP process loses its reply.
+function guardRevision(string $nonce, string $routingHash, string $revision): string
+{
+    return substr(hash('sha256', $nonce . ':' . $routingHash . ':' . $revision), 0, 32);
+}
+
 function profiles(array $req): array
 {
     $write = in_array($req['op'], ['put', 'remove', 'guard'], true);
@@ -132,6 +139,17 @@ function profiles(array $req): array
                 return ['ok' => false, 'error' => 'invalid_request'];
             }
             $guard = $req['guard'];
+            require_once __DIR__ . '/native.php';
+            $root = $config->object();
+            $hash = MullvadRotator\routingHash($root);
+            $peer = $rows[$id]['draft']['peer'];
+            if (array_key_exists('previous', $req) && $req['previous'] != $rows[$id]['guard']) {
+                return ['ok' => false, 'error' => 'guard_scope'];
+            }
+            if ($hash !== ($req['routing_hash'] ?? null) ||
+                (isset($req['revision']) && MullvadRotator\revision($root, $hash, $peer) !== $req['revision'])) {
+                return ['ok' => false, 'error' => 'routing_changed'];
+            }
             if ($guard !== null) {
                 if (!validGuard($rows[$id]['draft'], $guard)) {
                     return ['ok' => false, 'error' => 'invalid_request'];
@@ -142,15 +160,9 @@ function profiles(array $req): array
                 if ($previous !== null && $previous !== $guard && !(isset($guard['managed']) && $base == $previous)) {
                     return ['ok' => false, 'error' => 'guard_enabled'];
                 }
-                require_once __DIR__ . '/native.php';
-                $root = $config->object();
-                $hash = MullvadRotator\routingHash($root);
                 // Only the root worker can request a rollback of its own just-cleared revision.
                 // Restore the stored pins only. Never replay a LAN edit during recovery.
                 $restoring = $previous === null && ($req['restore'] ?? false) === true;
-                if (!$restoring && $hash !== ($req['routing_hash'] ?? null)) {
-                    return ['ok' => false, 'error' => 'routing_changed'];
-                }
                 if (!$restoring && isset($guard['managed'])) {
                     $draft = $rows[$id]['draft'];
                     if (MullvadRotator\revision($root, $hash, $draft['peer']) !== ($req['revision'] ?? null)) {
@@ -198,18 +210,26 @@ function profiles(array $req): array
         if (count($model->validate(null, '', true))) {
             return ['ok' => false, 'error' => 'model_validation'];
         }
-        $model->serializeToConfig();
         if (isset($applyLan)) {
             try {
                 $applyLan();
+                $post = MullvadRotator\routingHash($root);
+                if ($post !== $hash) {
+                    $row->revision = guardRevision($req['next_rev'], $post, MullvadRotator\revision($root, $post, $peer));
+                }
             } catch (Throwable $e) {
                 return ['ok' => false, 'error' => 'guard_lan'];
             }
         }
+        $model->serializeToConfig();
         if ($config->hasChanged() || $snapshot !== hash_file('sha256', $path)) {
             return ['ok' => false, 'error' => 'revision_changed'];
         }
         $config->save(['description' => 'Mullvad Rotator profile']);
+        if ($req['op'] === 'guard') {
+            $hash = MullvadRotator\routingHash($root);
+            return ['ok' => true, 'routing_hash' => $hash, 'revision' => MullvadRotator\revision($root, $hash, $peer)];
+        }
         return ['ok' => true];
     } finally {
         if ($write) {

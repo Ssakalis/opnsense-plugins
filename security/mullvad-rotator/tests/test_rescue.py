@@ -365,6 +365,85 @@ class Rescue(unittest.TestCase):
                     self.assertFalse({'guard', 'reload_guard', 'remove', 'put'} & set(self.native_ops))
                     self.doCleanups()
 
+    def test_repair_and_replacement_share_one_charge(self):
+        self.start(watchdog=True, threshold=1, limit=1)
+        self.lab.fail = ['tunnel_unresponsive']
+        self.act('watchdog')
+        self.assertEqual(self.lab.actions, ['repair', 'write', 'apply'])
+        self.assertEqual(self.engine().state['backoff']['repairs'], [self.lab.now])
+
+    def test_local_and_unverifiable_errors_do_not_trigger_replacement(self):
+        for reason in ('interface_down', 'runtime_peer', 'exit_unavailable', 'quantum_failed'):
+            with self.subTest(reason=reason):
+                self.start(watchdog=True, threshold=1, quantum=True)
+                self.lab.fail = [reason]
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.act('watchdog')
+                self.assertEqual(self.lab.actions, ['repair', 'repair'])
+                self.assertEqual(self.engine().state['backoff']['repairs'], [self.lab.now])
+                self.assertEqual(self.lab.values, self.before)
+                self.doCleanups()
+
+    def test_budget_boundary_after_guard_and_before_first_native_action(self):
+        for action in ('watchdog', 'rotate'):
+            with self.subTest(action=action):
+                self.start(watchdog=True, threshold=1)
+                eng = self.engine()
+                original = eng.install_peer
+
+                def lose_guard(*args, **kwargs):
+                    self.loaded.return_value = False
+                    return original(*args, **kwargs)
+
+                with patch.object(eng, 'install_peer', side_effect=lose_guard):
+                    with self.assertRaisesRegex(ValueError, 'guard_scope'):
+                        eng.run(action, self.args)
+                self.unchanged()
+                self.assertNotIn('backoff', self.engine().state)
+                self.doCleanups()
+
+    def test_crash_after_prepare_before_charge_never_rearms_a_peer(self):
+        self.start(watchdog=True, threshold=1, quantum=True)
+        eng = self.engine()
+        with patch.object(eng, 'install_peer', side_effect=base.Crash):
+            with self.assertRaises(base.Crash):
+                eng.run('watchdog', self.args)
+        self.assertEqual(eng.store.read(eng.journal)['payload']['phase'], 'prepared')
+        self.engine().recover()
+        self.unchanged()
+        self.assertNotIn('backoff', self.engine().state)
+
+    def test_interrupted_native_call_remains_charged_once_after_recovery(self):
+        self.start(watchdog=True, threshold=1, limit=1)
+        self.lab.crash = 'repair'
+        with self.assertRaises(base.Crash):
+            self.act('watchdog')
+        eng = self.engine()
+        self.assertEqual(eng.state['backoff']['repairs'], [self.lab.now])
+        journal = eng.store.read(eng.journal)['payload']
+        self.assertEqual(journal.get('repair_cycle'), eng.state['repair_cycle'])
+        self.lab.crash = None
+        self.engine().recover()
+        self.outcomes = [('failed', 'tunnel_unresponsive')] * 2
+        with self.assertRaisesRegex(ValueError, 'rescue_limit'):
+            self.act('rotate')
+        self.assertEqual(self.engine().state['backoff']['repairs'], [self.lab.now])
+        self.assertEqual(self.lab.actions, ['repair'])
+
+    def test_conflicting_charge_after_interruption_keeps_journal_locked(self):
+        self.start(watchdog=True, threshold=1)
+        self.lab.crash = 'repair'
+        with self.assertRaises(base.Crash):
+            self.act('watchdog')
+        eng = self.engine()
+        eng.state['repair_cycle'] = 'f' * 32
+        eng.persist()
+        with self.assertRaisesRegex(ValueError, 'invalid_journal'):
+            self.engine().recover()
+        self.assertEqual(self.lab.actions, ['repair'])
+        self.assertTrue(eng.store.path(eng.journal, False).exists())
+        self.assertEqual(self.engine().state['backoff']['repairs'], [self.lab.now])
+
     def test_interrupted_after_write_recovers_with_original_guard(self):
         self.start()
         self.lab.crash = 'write'

@@ -1,5 +1,42 @@
 # Testbericht für Mullvad Rotator
 
+## 0.6.5 · lokale Freigabeprüfung
+
+Ausgangspunkt war `main` mit `e60c11530a743b4a1873f14e178ed426a2258d36` (0.6.4). Die zusätzlich geprüften Altzustände stammen aus `e6f7135bbf35fd0e6f7fe5d5b0ae099288d4191f` (0.6.3). Die Haken bezeichnen lokal ausführbare Regressionen. Die [Betriebsabnahme](Lab.md) bleibt gesondert offen.
+
+- [x] **01** `test_guard_transaction.py` und `test_engine.py` trennen gespeicherten Plan und geladenen Filter. Verlorene Antwort, fünf offene Phasen, bestätigte Entfernung, zwei Uplinks, Teilfehler und Speicherfehler geprüft.
+- [x] **A** `test_refused_save_preserves_exact_current_proof_only` und `test_leak_and_explicit_revocation_survive_restart` unterscheiden Ablehnung, Widerruf und ungeklärte Zwischenzustände.
+- [x] **09** `ui.test.cjs` prüft HTTP 503 und Timeout für alle drei Teilantworten, vertauschte Reihenfolgen, Dialoge, Tastatur, gelöschte Profile sowie die tatsächliche Zahl und Zuordnung der POSTs.
+- [x] **B** `test_draft.py` prüft gesunde Rotation, gesperrte manuelle Rettung und Watchdog beim Benachrichtigungsentwurf.
+- [x] **02** `test_recovery_binding.py` und `test_rescue.py` prüfen inaktive PQ-Platzhalter, gesperrte Paare, begrenzte Ersatzwahl, Wiederanlauf und die dauerhafte Buchung vor der ersten Änderung.
+- [x] **03** `test_reassign.py`, `test_protected_operations.py` und `test_acl.php` prüfen Single-Hop, Multihop, PQ, alte Eigentumsnachweise, Pause, Zielverlust, fremde Änderung, Abbruch, Exit-Fehler und native Rechte.
+- [x] **04** `test_schedule.py` prüft beide Reihenfolgen nach vier Ausfalltagen, 429, Zeitumstellung, konkurrierende Arbeiter, mehrere Profile, Tageswechsel und Abbruch vor oder nach der Buchung.
+- [x] **05** `test_dashboard.py`, `test_protected_operations.py` und `widget.test.cjs` vergleichen Freigabe, aktive Regeln und Worker mit geänderten PF-Labels, fehlender Sperre und Widerruf.
+- [x] **06** `test_lan.php`, `test_managed.py`, `test_killswitch_hook.py` und `test_routing.py` trennen die native DNS-Variante, WAN-Sperren und fehlende WG-Policy beim Gateway-Ausfall.
+- [x] **07** `test_failed_entry_or_exit_reranks_all_18_pairs` und `test_provider_identity_shared_by_preview_manual_restore_and_penalty` prüfen Ersatz außerhalb der ersten fünf und konsistente Betreiberidentität.
+- [x] **08** `test_daily_country_visits_cover_every_host_in_30_days` erreicht alle 240, 250, 300 und 500 Hosts. `test_full_loss_keeps_count_and_does_not_win_over_partial_reply` prüft 0/3 und 1/3.
+- [x] **C** `ci/test_github_feed.py`, `ci/test_verify_feed.py`, `distribution/tests/test_distribution.py` und `site/test_build.py` prüfen getrennte Kanäle, Rückschritte, Fehler, gleichzeitig geänderte Stände und dokumentierte Verfügbarkeit.
+- [x] **D** `test_bad_checksum_survives_restart_before_even_version_can_run`, `test_pending_marker_precedes_pkg_and_survives_aborted_install` und Nachprüfungstests sperren den Helfer vor Ausführung.
+- [x] **E** `ci/test_php_runtime.py`, `test_package.py`, `test_upgrade.py` und der native Paketvergleich prüfen Versionen, Paketpläne und erhaltene Altzustände.
+
+### Ausgeführte Matrix auf Linux
+
+| Geprüfter Core-Commit | PHP | Phalcon | Bestanden | Fehler | Offline ausgelassen |
+|---|---|---|---:|---:|---:|
+| 26.7.11 `92892df20aa292957c5609b75c0d7c2bfd29ada6` | 8.4.28 | 5.24.1 | 624 | 0 | 2 |
+| 26.7.11 `92892df20aa292957c5609b75c0d7c2bfd29ada6` | 8.5.14 | 5.24.1 | 624 | 0 | 2 |
+| stable/26.7 `532c909592b6baa3dc690ca6c2f8fcdbdf91862b` | 8.4.28 | 5.24.1 | 624 | 0 | 2 |
+| stable/26.7 `532c909592b6baa3dc690ca6c2f8fcdbdf91862b` | 8.5.14 | 5.24.1 | 624 | 0 | 2 |
+
+Vor jedem Lauf Core-SHA per `git -C "$OPNSENSE_CORE" rev-parse HEAD` verglichen. PHP mit `php ci/php_runtime.php "$PHP_BRANCH" 5.24.1` einschließlich phalcon, dom, simplexml, gettext, ctype, posix und pdo geprüft. Beide PHP-Laufzeiten nutzten getrennte Erweiterungsverzeichnisse. Anschließend `OPNSENSE_CORE="$core" bash ci/check.sh` gemäß [Build](Build.md) mit Python 3.13.5, Node 24.22.3, PowerShell und JS-Abhängigkeiten aus `npm ci --prefix ci --ignore-scripts --no-audit --no-fund`. Das enthaltene `sh security/mullvad-rotator/tools/check.sh` prüft Syntax und verwendet die native Volt-Ausgabe.
+
+Je Kombination bestanden 423 Plugin-Tests unter Python, 129 JavaScript-Tests, 51 CI-, 15 Distributions-, vier Website- und zwei Suchtests. Gegenüber dem Vergleichswert 452 sind 171 Tests hinzugekommen. Zusätzlich wurde der optionale Pakettest mit `PKG_TEST_BINARY` ausgeführt. Die zwei öffentlichen Leseprüfungen liefen einmal separat mit `MULLVAD_ONLINE=1 python3 -B -m unittest discover -s tests -p '*_live.py' -v` im Plugin-Verzeichnis. Beide bestanden mit temporärem Cache. Der Katalog enthielt zum Prüfzeitpunkt 563 WireGuard-Relays, 522 aktiv, in 50 Ländern. Der Exit-Dienst lieferte HTTP 200 und das erwartete boolesche Feld ohne Hostnamen. Kein Tunnel wurde dazu verwendet oder bewertet.
+
+- Die mobile Prüfung `tests/mobile.cjs` mit Playwright 1.62.1 und Chromium 156.0.8078.79 bestand 24 Szenarien je Kombination (DE/EN, hell/dunkel, 320 bis 812 Pixel Breite, beide Schutzstände, acht Reiter und elf Tabellen). Die API-Antworten waren synthetisch. Kein physisches Telefon wurde geprüft.
+- Go 1.27.5 unter Linux amd64 bestand `go mod verify`, `go vet -mod=readonly ./...` und `go test -mod=readonly -race -count=3 ./...` in `pq/`. Die Moduldateien blieben unverändert.
+- Der Linux-Build von `pkg` 2.9.99.3 bestätigte Versionsreihenfolge und alle vier Upgrade-Pläne über `pkg upgrade -n -U`. Lokale Archive ohne Installationsskripte, temporäre Datenbanken, nur temporäre Signaturschlüssel. Kein produktiver Feed. Die 16 Zustandskombinationen aus `tests/upgrade.json` basieren auf dem alten Testmodell beider Git-Stände, unter anderem mit offenem Journal und ursprünglicher MTU 1396.
+- Die Prüfung des realen FreeBSD-Paketbaus, der Paketinstallation auf CE 26.7 amd64 und des Verkehrs im [isolierten Labor](Lab.md) ist von dieser Linux-Matrix getrennt. Es liegt kein Nachweis zur Leak-Freiheit eines Installationsnetzes vor.
+
 ## Rotation, Watchdog und mobile Bedienung mit 0.6.4
 
 Am 17. Dezember 2026 bestanden unter Linux beide Läufe von `bash ci/check.sh` mit CE 26.7.11 (`92892df20aa2`) und stable/26.7 (`532c909592b6`). Pro Lauf bestanden 306 Python-Tests des Plugins, 94 JavaScript-Tests und 53 Prüfungen für CI, Paketverteilung und Dokumentation. Verwendet wurden PHP 8.4.28, Phalcon 5.24.1, Python 3.13.5 und Node 24.22.3.
