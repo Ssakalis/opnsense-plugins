@@ -1,5 +1,8 @@
 """Offline tests for the GitHub runner's FreeBSD artifact boundary."""
+import os
 from pathlib import Path
+import subprocess
+import textwrap
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -21,10 +24,27 @@ class UnsignedPair(unittest.TestCase):
     def test_lab_upload_uses_both_verified_filenames_on_the_allowed_push_only(self):
         root = Path(__file__).resolve().parents[1]
         workflow = (root / '.github/workflows/quantum.yml').read_text()
-        branch = "if: github.event_name == 'push' && github.ref == 'refs/heads/test/mullvad-rotator-0.6.7'"
+        branch = "if: github.event_name == 'push' && github.ref == 'refs/heads/test/mullvad-rotator-0.6.8'"
         self.assertEqual(workflow.count(branch), 3)
-        for upload in workflow.split(branch)[1:3]:
+        steps = workflow.split('      - name: ')[1:]
+        lab = [step for step in steps if branch in step]
+        self.assertEqual([step.splitlines()[0] for step in lab], [
+            'Upload the tested plugin for seven days',
+            'Upload the matching optional PQ package for seven days',
+            'Verify the two lab downloads against the tested packages'])
+        self.assertEqual(workflow.count('permissions:'), 1)
+        self.assertIn('permissions:\n  contents: read\n\njobs:', workflow)
+        self.assertIn("Upload the unsigned pair for signing\n        if: inputs.channel != ''\n", workflow)
+        for step in lab:
+            self.assertEqual([line.strip() for line in step.splitlines() if line.strip().startswith('if:')], [branch])
+        for upload, name in zip(lab[:2], ('lab_plugin', 'lab_pq')):
+            self.assertIn('id: ' + name, upload)
+            self.assertIn('uses: actions/upload-artifact@', upload)
             self.assertEqual(upload.count('retention-days: 7'), 1)
+            self.assertIn('if-no-files-found: error', upload)
+            self.assertIn('archive: false', upload)
+        self.assertIn('PLUGIN_HASH: ${{ steps.lab_plugin.outputs.artifact-digest }}', lab[2])
+        self.assertIn('PQ_HASH: ${{ steps.lab_pq.outputs.artifact-digest }}', lab[2])
         self.assertEqual(workflow.count('steps.verify.outputs.version'), 3)
         makefile = (root / r.SOURCE / 'Makefile').read_text()
         source = f'{self.commit} {self.tree} 1800000001'
@@ -78,3 +98,37 @@ class UnsignedPair(unittest.TestCase):
             out, digest = self.pair(dict(target, **change))
             with self.subTest(change=change), self.assertRaises(ValueError):
                 unsigned.verify(out, target, digest)
+
+    def test_lab_summary_executes_both_digest_checks_offline(self):
+        workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/quantum.yml').read_text()
+        step = workflow.split('Verify the two lab downloads against the tested packages\n')[1].split('      - name: ')[0]
+        script = textwrap.dedent(step.split('run: |\n')[1])
+        target = self.target()
+        out, digest = self.pair(target)
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / 'out').symlink_to(out, target_is_directory=True)
+        plugin, pq = (out / r.filename(target, name) for name in (r.PACKAGE, r.PQ))
+        summary = root / 'summary'
+        env = dict(os.environ, GITHUB_STEP_SUMMARY=str(summary), GITHUB_SHA=self.commit,
+                   PLUGIN_URL='https://example.invalid/plugin', PQ_URL='https://example.invalid/pq',
+                   LAB_VERSION=target['version'], PLUGIN_HASH='sha256:' + r.sha(plugin.read_bytes()),
+                   PQ_HASH=r.sha(pq.read_bytes()))
+
+        def run(**changes):
+            return subprocess.run(['bash', '-e', '-c', script], env=env | changes, cwd=root,
+                                  capture_output=True, text=True).returncode
+
+        self.assertEqual(run(), 0)
+        for package in (plugin, pq):
+            self.assertIn(package.name, summary.read_text())
+            self.assertIn(r.sha(package.read_bytes()), summary.read_text())
+        for field in ('PLUGIN_HASH', 'PQ_HASH'):
+            with self.subTest(field=field):
+                self.assertNotEqual(run(**{field: '0' * 64}), 0)
+        pq.unlink()
+        self.assertNotEqual(run(), 0)
+        with self.assertRaises(ValueError):
+            unsigned.verify(out, target, digest)
+        (out / r.filename(dict(target, version='1.2.2'), r.PQ)).write_bytes(b'old helper')
+        with self.assertRaises(ValueError):
+            unsigned.verify(out, target, digest)

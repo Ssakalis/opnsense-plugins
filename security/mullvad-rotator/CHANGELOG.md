@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.8 · interrupted peer rollback and independent catalogue recovery
+
+- Check the saved peer and the running session separately after a rollback. Block the affected client while a return remains unsafe and verify the selected recovery before reopening traffic.
+- Keep watchdog checks running when the catalogue status cannot be saved. Count relative HTTP 429 delays from response receipt.
+- Rebuild local catalogue and protection alerts independently without repeating external delivery.
+- Keep WAN measurements visible only for the matching profile, revision and relay catalogue.
+
 ## 0.6.7 · client checks, recovery and package maintenance
 
 - Keep unresolved client checks across cosmetic changes. Recheck uncertain legacy evidence and validate filtering on each uplink before modifying client states.

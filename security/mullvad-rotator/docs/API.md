@@ -1,4 +1,4 @@
-# HTTP API 0.6.7
+# HTTP API 0.6.8
 
 Alle Pfade beginnen mit `/api/mullvadrotator/`. Der native OPNsense-Controller authentifiziert die Websitzung. POST erfordert im Browser das gültige Sitzungstoken im Header `X-CSRFToken`. Die native Oberfläche setzt es über den OPNsense-AJAX-Hook. Ein bereits eingerichteter externer OPNsense-API-Client kann die native Authentifizierung nutzen. Das Plugin benötigt keinen eigenen API-Schlüssel. Kein Schlüssel gehört in Anfragekörper, Browsercode, Screenshots oder URLs. TLS-Zertifikate prüfen.
 
@@ -42,12 +42,20 @@ POST nutzt `Content-Type: application/json` und echte JSON-Zahlen und boolesche 
 | POST settings/remove | K | P | Job löscht einen unverwalteten Entwurf und seine lokalen Daten |
 | POST settings/clear | K | P | Job löscht Verlauf, Proben und manuelle Belege. Neue Verifikation erforderlich. |
 | POST service/refresh | B | `{}` | Job für gemeinsamen öffentlichen Katalog. Ergebnis fetched, version und rejected |
-| POST service/measure | B | P | Job mit WAN-Entry-Proben nach Entwurf, Ergebnis nach Host gruppiert |
+| POST service/measure | B | P, ab 0.6.8 optional `catalog` | Job mit WAN-Entry-Proben nach Entwurf, Ergebnis nach Host gruppiert |
 | POST service/check | B | P | Job prüft die Verbindung einschließlich Ausgangsserver. Keine Reparatur. |
 | POST service/rotate | B | P | Job wechselt nach aktiven Regeln einen Server oder beide Hops, bei bestätigtem Ausfall mit [Reparatur](#reparatur-mit-serverwechsel) |
 | POST service/manual | B | P und `entry`, bei Multihop zusätzlich `exit` (Katalog-Hostnamen) | Job prüft die aktive Richtlinie und übernimmt auch bei [Reparatur](#reparatur-mit-serverwechsel) ausschließlich das angeforderte Ziel |
 | POST service/reassign | B | P, `entry`, bei Multihop `exit`, `catalog` und `confirm=true` | Ausschließlich das angegebene zulässige Ersatzziel übernehmen, eine Pause bleibt bestehen. |
 | POST service/restore | B | P | Job für die letzte andere bestätigte, weiterhin zulässige Kombination |
+
+Die Oberfläche sendet bei `service/measure` zusätzlich die `version` aus
+`GET status/catalog/{id}` als `catalog` (64 Hex-Zeichen aus `0–9` und `a–f`,
+identisch mit `catalog.version` aus `GET status/index`). Weicht die Version zu
+Messbeginn ab, meldet der Worker `catalog_changed` und sendet keine Proben.
+Ohne dieses Feld gilt
+wie bisher der beim Worker-Start geladene Katalog. Das Ergebnisformat bleibt
+gleich. Vor der Anzeige Profil-ID, Revision und Katalogversion erneut prüfen.
 
 ## Aktive Freigabe und Diagnose ab 0.6.6
 

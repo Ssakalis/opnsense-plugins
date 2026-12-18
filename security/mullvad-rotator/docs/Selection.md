@@ -217,6 +217,14 @@ Befehle enden. Der Worker startet keine weiteren Befehle mit alten Zielen
 und verwirft alle neuen Ergebnisse dieses Laufs. Vor dem Speichern prüft
 er die Version erneut. Die letzte gültige Stichprobe bleibt erhalten.
 
+Ab 0.6.8 bindet die Oberfläche den [Messauftrag](API.md) an die angezeigte
+Katalogversion. Dieser Fingerabdruck umfasst auch die öffentlichen Schlüssel.
+Hat sich der Katalog bis zum Start des Workers geändert, entfällt die Messung.
+Nach dem Auftrag prüft die Oberfläche Profil, Revision, Katalogversion und
+die WAN-Adresse des weiterhin zulässigen Entry. Sie verwirft nicht mehr
+passende Tabellenwerte. Der Messspeicher für die Vorschau und die
+Nutzungshistorie folgen weiterhin ihren eigenen Regeln.
+
 | Verfügbare Messung | Basiswert B in ms |
 | --- | --- |
 | Aktuelle vollständige Messung über den Tunnel | Median der gemessenen Antwortzeiten |
@@ -331,6 +339,14 @@ an IPv6 entry. Legacy results without a matching fingerprint remain in the
 usage history. After confirmed rollback, retries rank the entire eligible
 pool again, avoiding both failed roles when possible. All attempts share
 one daily reservation.
+
+## WAN results in 0.6.8
+
+The GUI supplies the displayed catalogue digest with each
+explicit WAN measurement. The worker checks it before probing. The active
+table requires the same profile revision and digest, which covers relay keys,
+and matches each eligible entry by hostname and WAN address. Discarding a
+table row leaves the selection cache, tunnel measurements and history intact.
 
 ## Reproduzierbare Prüfung
 

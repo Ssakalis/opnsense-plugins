@@ -6,7 +6,7 @@
 
 The community repository `SsakalisPlugins` targets **OPNsense CE 26.7 amd64**. Start in an isolated lab with independent console access and an encrypted backup. Check the [test report](../security/mullvad-rotator/docs/Tests.md) for the versions and scenarios exercised on OPNsense.
 
-1. Check the [public stable manifest](https://ssakalis.github.io/opnsense-plugins/26.7/amd64/stable/release.json) for the actual deployed version and commit. In [Ssakalis/opnsense-plugins Releases](https://github.com/Ssakalis/opnsense-plugins/releases), locate the stable release tagged `opnsense-stable-<40-character-commit>` matching that commit. For a deployed 0.6.7 build, the archive would be `os-mullvad-rotator-0.6.7.pkg`. Download `public.pem` and the tagged source archive. Review `distribution/release.py` from that exact revision. Transfer the reviewed script and the public key to the appliance as `/root/release.py` and `/root/public.pem`.
+1. Check the [public stable manifest](https://ssakalis.github.io/opnsense-plugins/26.7/amd64/stable/release.json) for the actual deployed version and commit. In [Ssakalis/opnsense-plugins Releases](https://github.com/Ssakalis/opnsense-plugins/releases), locate the stable release tagged `opnsense-stable-<40-character-commit>` matching that commit. For a deployed 0.6.8 build, the archive would be `os-mullvad-rotator-0.6.8.pkg`. Download `public.pem` and the tagged source archive. Review `distribution/release.py` from that exact revision. Transfer the reviewed script and the public key to the appliance as `/root/release.py` and `/root/public.pem`.
 2. Obtain the SHA-256 fingerprint of the exact public PEM through an independent trusted contact with the maintainer. Never use a private signing key on a client. Stop if the release, trusted fingerprint or signed feed is unavailable.
 3. In a root `sh` shell replace the placeholder below with the independently confirmed 64 lowercase hexadecimal characters. The tool appends the channel path to the project URL. The complete stable feed URL is `https://ssakalis.github.io/opnsense-plugins/26.7/amd64/stable/`.
 
@@ -63,16 +63,18 @@ sha256 -q public.pem
 
 The fingerprint is the lowercase 64-digit SHA-256 of the exact public PEM file including its final newline. The public key must use the canonical OpenSSL RSA public PEM format and at least 3072 bits. For stable releases repeat the process in a separate account and directory. Install an audited read-only copy of `release.py` at `/opt/opnsense-plugins/distribution/release.py` on both signer and origin. Prevent the automation account from replacing this script or its parent directories.
 
+Version 0.6.8 is a test build. These examples describe the ordering before any release decision.
+
 | Channel | Package version example | Intended use |
 | --- | --- | --- |
-| development | `0.6.7.a1780000000` | Lab builds. The suffix uses the source commit's Unix timestamp. |
-| stable | `0.6.7` | Reviewed, separately built and signed release from an approved commit. Test on the target appliance before relying on automation. |
+| development | `0.6.8.a1780000000` | Lab builds. The suffix uses the source commit's Unix timestamp. |
+| stable | `0.6.8` | Reviewed, separately built and signed release from an approved commit. Test on the target appliance before relying on automation. |
 
 Both channels use the same package name. The hosted version check supports three decimal components and an optional `.a` followed by a 9 or 10 digit positive Unix timestamp. It compares all components numerically, with alpha builds before the stable version of the same base. Verify the following examples using FreeBSD pkg. Expect `<` on all three lines.
 
 ```sh
-pkg version -t 0.6.6 0.6.7.a1780000000
-pkg version -t 0.6.7.a1780000000 0.6.7
+pkg version -t 0.6.7 0.6.8.a1780000000
+pkg version -t 0.6.8.a1780000000 0.6.8
 pkg version -t 0.6.9 0.6.10
 ```
 
@@ -163,7 +165,7 @@ For upgrades, pause automation, keep the kill switch enabled, finish jobs and re
 
 **Release available but the update is missing?** Compare the version and commit in the [public stable manifest](https://ssakalis.github.io/opnsense-plugins/26.7/amd64/stable/release.json) with the signed GitHub release. The [maintainer publishes the package channel separately](../ci/README.md#signed-package-channels-on-github-pages). If it still lists an older version, wait for that deployment. Keep the existing key and kill switch in place.
 
-If the optional helper is installed, preview both packages together with `pkg upgrade -n -r SsakalisPlugins os-mullvad-rotator mullvad-rotator-pq`. Confirm that both come from the same release. A 0.5.x session needs a fresh [key exchange](../security/mullvad-rotator/README.en.md#experimental-quantum-resistance) to use the hybrid mode in 0.6.7.
+If the optional helper is installed, preview both packages together with `pkg upgrade -n -r SsakalisPlugins os-mullvad-rotator mullvad-rotator-pq`. Confirm that both come from the same release. A 0.5.x session needs a fresh [key exchange](../security/mullvad-rotator/README.en.md#experimental-quantum-resistance) to use the hybrid mode in 0.6.8.
 
 After upgrading both packages, compare their installed versions, ABI and source annotations using `pkg query '%n %v %q %At=%Av' os-mullvad-rotator mullvad-rotator-pq`. Confirm that `product_hash` and `product_tree` agree with the signed release. If verification is pending, use **VPN → Mullvad Rotator → Profiles → Quantum resistance → Recheck package** with configuration and firmware privileges. Resume PQ only after **Package verified**. A recheck performs no installation. For missing or partial installations use the [recovery instructions](../security/mullvad-rotator/docs/Helper.en.md). Standard WireGuard operates without the helper.
 
@@ -182,7 +184,7 @@ After upgrading both packages, compare their installed versions, ABI and source 
 
 From the repository root, run `python3 -B -m unittest discover -s distribution/tests -v`. The optional native pkg test uses `/usr/local/sbin/pkg` or an explicit trusted `PKG_TEST_BINARY`. It creates a synthetic package for the local host ABI, signs and verifies a temporary feed, imports it using an isolated database, promotes it in a temporary directory, then checks failures. Keys are temporary. Tests do not install packages or contact any remote feed.
 
-The same test runs eight upgrade simulations with synthetic packages for `FreeBSD:15:amd64`. It compares 0.6.3, 0.6.4, 0.6.5 and 0.6.6 with the Makefile version using `pkg version -t`, builds a temporary signed catalogue and registers old metadata in disposable databases. Each `pkg upgrade -n -U` plan must select exactly the requested plugin or package pair. The database must still show the original versions. Running pkg on Linux checks the protocol and solver. The fixtures omit executable payloads and hooks. Profile retention, MTU, PQ session recovery and actual installation require the [separate CE lab](../security/mullvad-rotator/docs/Lab.md).
+The same test runs ten upgrade simulations with synthetic packages for `FreeBSD:15:amd64`. It compares 0.6.3, 0.6.4, 0.6.5, 0.6.6 and 0.6.7 with the Makefile version using `pkg version -t`, builds a temporary signed catalogue and registers old metadata in disposable databases. Each `pkg upgrade -n -U` plan must select exactly the requested plugin or package pair. The database must still show the original versions. Running pkg on Linux checks the protocol and solver. The fixtures omit executable payloads and hooks. Profile retention, MTU, PQ session recovery and actual installation require the [separate CE lab](../security/mullvad-rotator/docs/Lab.md).
 
 Before publishing, repeat the full workflow on an isolated native builder, signer, HTTPS origin and CE VM. Confirm the unsigned artifact is rejected, a wrong pin leaves the old client configuration unchanged, damaged catalogues fail native verification, a stale promotion leaves the previous pointer intact, and a higher version appears in firmware. Exercise one manual upgrade and one scheduled firmware cycle, reboot, a controlled key change, channel switching, disable and removal. Record exact versions and logs. A completed native appliance run is still pending.
 

@@ -16,7 +16,7 @@ import time
 import urllib.error
 import urllib.request
 import zlib
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from pathlib import Path
 
 URL = 'https://api.mullvad.net/www/relays/all'
@@ -188,15 +188,22 @@ def _atomic(path, content):
         Path(tmp).unlink(missing_ok=True)
 
 
+def valid_backoff(value, now):
+    return value if type(value) is int and 0 <= value <= now + MAX_RETRY else 0
+
+
 def _delay(headers, now):
-    retry = headers.get('Retry-After', '900')
+    value = (headers or {}).get('Retry-After')
+    retry = value.strip(' \t') if isinstance(value, str) else ''
     try:
-        delay = int(retry)
-    except ValueError:
-        try:
+        if re.fullmatch('[0-9]+', retry):
+            delay = int(retry)
+        else:
             delay = int(email.utils.parsedate_to_datetime(retry).timestamp()) - now
-        except (OverflowError, TypeError, ValueError):
-            delay = 900
+    except (OSError, OverflowError, TypeError, ValueError):
+        delay = RETRY_RECOVERY
+    if delay > MAX_RETRY:
+        delay = RETRY_RECOVERY
     return int(now + max(60, delay))
 
 
@@ -204,14 +211,22 @@ def _version(rows):
     return hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
 
 
+class RateLimit(ValueError):
+    """Keep the received deadline available to the lease owner even if the retry file fails."""
+    def __init__(self, deadline):
+        super().__init__('catalog_rate_limit')
+        self.deadline = deadline
+
+
 class Catalog:
-    def __init__(self, directory, opener=None, *, publish=nullcontext):
+    def __init__(self, directory, opener=None, *, publish=nullcontext, clock=None):
         self.directory = Path(directory)
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.cache = self.directory / 'relays.json'
         self.backoff = self.directory / 'retry'
         self.opener = opener
         self.publish = publish
+        self.clock = clock
 
     def _read_retry(self, now):
         # A missing file is normal. Malformed contents, inaccessible storage
@@ -255,9 +270,17 @@ class Catalog:
 
     def _download(self, now):
         def rate_limit(headers):
-            with self.publish():
-                _atomic(self.backoff, str(_delay(headers, now)).encode())
-            raise ValueError('catalog_rate_limit') from None
+            received = self.clock() if self.clock else now
+            until = _delay(headers, received)
+            with self.publish() as backoff:
+                # Another writer may have extended the deadline during HTTP.
+                # Only a leased repair may replace unreadable or damaged data.
+                current = self.retry_after(self.clock() if self.clock else now)
+                until = max(until, current or 0, backoff or 0)
+                if current is not None and current < until:
+                    with suppress(OSError):
+                        _atomic(self.backoff, str(until).encode())
+            raise RateLimit(until) from None
 
         request = urllib.request.Request(URL, headers={'Accept-Encoding': 'gzip'})
         opener = self.opener or urllib.request.build_opener(
@@ -289,7 +312,9 @@ class Catalog:
             if retry is None and repair:
                 # Only a leased worker after the durable delay can replace
                 # malformed bytes. Preserve unreadable files and newer limits.
-                with self.publish():
+                with self.publish() as backoff:
+                    if backoff and backoff > now:
+                        raise RateLimit(backoff)
                     try:
                         retry = self._read_retry(now)
                         if retry is None:
@@ -300,7 +325,7 @@ class Catalog:
             if retry is None:
                 raise ValueError('catalog_retry_invalid')
             if retry > now:
-                raise ValueError('catalog_rate_limit')
+                raise RateLimit(retry)
             rows = self._download(now)
             active = [r for r in rows if not r['errors'] and r['active']]
             rejected = sum(bool(r['errors']) for r in rows)

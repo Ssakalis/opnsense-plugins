@@ -130,6 +130,44 @@ class ExtraSelection(unittest.TestCase):
         self.assertEqual(ranked['entry_status'], 'no_reply')
         self.assertEqual((ranked['source'], ranked['e2e_ms'], ranked['loss']), ('wan', None, 100))
 
+    def test_wan_worker_checks_the_requested_catalogue_before_probing(self):
+        case = self.profile()
+        f = case.f
+        f.lab.version = original = catalog._version(case.pool)
+        request = dict(id=f.key, rev=f.eng().row['rev'], catalog=original)
+        job = f.service.request('measure', request)['job']
+        # A key-only change after queueing has no visible hostname or address change.
+        a, b = case.pool[1:3]
+        a['pubkey'], b['pubkey'] = b['pubkey'], a['pubkey']
+        f.lab.version = catalog._version(case.pool)
+        self.assertNotEqual(original, f.lab.version)
+        f.service.worker(job)
+        self.assertEqual(f.service.job(job)['error'], 'catalog_changed')
+        self.assertFalse(case.network.calls)
+        self.assertNotIn('sample_v1', f.store.read(f.key))
+        self.assertFalse(f.eng().live.get('entries'))
+        # Even within the deduplication window a new catalogue is a distinct job.
+        job2 = f.service.request('measure', dict(request, catalog=f.lab.version))['job']
+        self.assertNotEqual(job2, job)
+        f.service.worker(job2)
+        result = f.service.request('job', dict(job=job2))
+        self.assertEqual(result['status'], 'done')
+        self.assertEqual(set(result['result']), {r['hostname'] for r in probes.sample(case.pool, 0)})
+        self.assertEqual(len(case.network.sent()), 24)
+
+    def test_wan_catalogue_binding_is_optional_but_must_be_a_digest(self):
+        case = self.profile()
+        f = case.f
+        request = dict(id=f.key, rev=f.eng().row['rev'])
+        for invalid in ('', None, [], 'g' * 64, 'a' * 63):
+            with self.assertRaisesRegex(ValueError, 'invalid_request'):
+                f.service.request('measure', dict(request, catalog=invalid))
+        self.assertFalse(f.jobs)
+        job = f.service.request('measure', request)['job']
+        f.service.worker(job)
+        self.assertEqual(f.service.job(job)['status'], 'done')
+        self.assertEqual(len(case.network.sent()), 24)
+
     def test_r11_fully_skipped_batches_do_not_starve_hosts(self):
         case = self.profile(24)
         f = case.f

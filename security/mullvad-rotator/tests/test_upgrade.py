@@ -1,4 +1,4 @@
-"""Replay synthetic 0.6.3 through 0.6.6 model data.
+"""Replay synthetic 0.6.3 through 0.6.7 model data.
 
 upgrade-065.json includes the original guard/peer journals, repair and ban
 records, an orphaned error and a paused profile with an unresolved leak.
@@ -28,9 +28,10 @@ import quantum
 from storage import Store
 
 
-VERSIONS = ('0.6.3', '0.6.4', '0.6.5', '0.6.6')
+VERSIONS = ('0.6.3', '0.6.4', '0.6.5', '0.6.6', '0.6.7')
 SOURCES = {'0.6.5': '0cf0accd75e1bd01a84e1afba276750c680036f9',
-           '0.6.6': '8afa16951a4c8998076900d3c541df083ef5b843'}
+           '0.6.6': '8afa16951a4c8998076900d3c541df083ef5b843',
+           '0.6.7': 'a73e879f5f9a21056eab851e3f336781156de31d'}
 
 
 def old_snapshot(name, version='0.6.5'):
@@ -59,7 +60,7 @@ class Upgrade(unittest.TestCase):
                              active=profile, draft=copy.deepcopy(profile))
         lab.values = copy.deepcopy(job['target' if interrupted else 'old'])
         lab.now, lab.mtu, lab.runtime_mtu = job['time'], 1396, job.get('before_mtu', 1396)
-        if version == '0.6.6':
+        if version in ('0.6.6', '0.6.7'):
             lab.rev = job['native_rev']
             if interrupted:
                 self.assertEqual(item['values'], job['target'])
@@ -398,3 +399,152 @@ class Original065(unittest.TestCase):
             service.tick(boot=True)
             self.assertEqual(service.store.read(key)['critical'], 'wg_device_missing')
             self.assertEqual(lab.actions + lab.exchanges, [])
+
+    def test_067_paused_client_veto_survives_separate_draft_and_two_boots(self):
+        service, lab, key = self.replay('negative', '0.6.7')
+        item = old_snapshot('negative', '0.6.7')
+        self.assertTrue(item['paused'])
+        self.assertNotEqual(item['draft']['at'], item['active']['at'])
+        for _ in range(2):
+            service.tick(boot=True)
+            profile = self.read_only(service)
+            self.assertFalse(profile['state']['active_review']['verified'])
+            self.assertEqual(profile['state']['active_review']['retests'],
+                             [dict(scenario='silent', device='A', family=4)])
+            self.assertEqual(service.store.read(key)['client_checks'], item['state']['client_checks'])
+            self.assertTrue(lab.rows[key]['paused'])
+            self.assertEqual(lab.rows[key]['draft'], item['active'] | item['draft'])
+            self.assertEqual(lab.rows[key]['active'], item['active'])
+            self.assertFalse(lab.actions + lab.exchanges)
+
+    def test_067_partial_refresh_migration_and_open_warnings(self):
+        import catalog
+
+        for copied in (False, True):
+            with self.subTest(copied=copied), patch('notifications._external') as sent:
+                service, lab, key = self.replay('guard', '0.6.7')
+                item = old_snapshot('guard', '0.6.7')
+                store = service.store
+                store.write('notified-' + key, item['notified'])
+                service.cache = catalog.Catalog(store.durable)
+                service.cache.backoff.write_text(item['retry'])
+                if copied:
+                    store.write('refresh', item['refresh'])
+                    service.cache.backoff.unlink()
+                for _ in range(2):
+                    for path in store.run.glob('*.json'):
+                        path.unlink()
+                    service.tick(boot=True)
+                    self.assertEqual(service.catalog('Europe/Berlin')[0]['manual_after'], lab.now + 1800)
+                    self.assertEqual(store.read('guard-' + key), item['guard-job'])
+                    for prefix, field, reason in [('bell-', 'guard', 'guard_unconfirmed'),
+                                                  ('bell-catalog-', 'catalog', 'catalog_network')]:
+                        bell = store.read(prefix + key, True)
+                        self.assertEqual((bell['time'], bell['reason']), (item['notified'][field]['time'], reason))
+                    self.assertEqual(store.read('notified-' + key), item['notified'])
+                    self.assertTrue(all(r['revoked'] for r in store.read(key)['records']))
+                    self.assertFalse(lab.actions + lab.exchanges)
+                    sent.assert_not_called()
+                self.doCleanups()
+
+
+class Interrupted067(unittest.TestCase):
+    def test_saved_rollback_and_running_target_from_original_workers(self):
+        for phase, mode, retired in product(('rollback', 'reverted'), ('plugin', 'pair'), (True, False)):
+            with self.subTest(phase=phase, mode=mode, retired=retired):
+                try:
+                    self.replay(old_snapshot(phase, '0.6.7')[mode], retired)
+                finally:
+                    self.doCleanups()
+
+    def replay(self, saved, retired):
+        import test_rescue
+
+        f = test_rescue.Rescue()
+        self.addCleanup(f.doCleanups)
+        active = saved['active']
+        for module in (base, pq):
+            for field in ('peer', 'server'):
+                self.enterContext(patch.object(module, field.upper(), active[field]))
+        self.enterContext(patch.dict(base.PROFILE, server=active['server'], peer=active['peer'],
+                                     gateway4=active['gateway4']))
+        self.enterContext(patch.object(base, 'GATEWAY', active['gateway4']))
+        f.start(watchdog=True, multihop=True, quantum=active['quantum'])
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        service, lab, key = f.service, f.lab, saved['id']
+        f.key = key
+        store = service.store = Store(root + '/conf', root + '/run')
+        lab.rows = {key: dict(id=key, rev=saved['rev'], active=active, draft=copy.deepcopy(active),
+                             guard=saved['guard'], paused=False)}
+        lab.values, lab.rev, lab.preimage = saved['values'], saved['revision'], saved['preimage']
+        lab.now = saved['time']
+        if active['quantum']:
+            lab.running, lab.mtu, lab.runtime_mtu = saved['running'], saved['mtu'], saved['runtime_mtu']
+            lab.exchanges.clear()
+        f.outcomes = []
+        runtime = saved['runtime']
+        job = saved['journal-job']['payload']
+        self.assertEqual(saved['actions'], ['write', 'apply', 'write'])
+        self.assertEqual((lab.values, runtime), (job['old'], job['target']))
+        self.assertNotEqual(lab.values, runtime)
+        store.write(key, saved['state'])
+        store.write('journal-' + key, saved['journal-job'])
+        snapshot, native, load = lab.snapshot, service.native, lab.load
+
+        def observe(profile, inv, values):
+            return snapshot(profile, inv, values) if runtime == values else dict(matches=False, quantum=False)
+
+        def apply(op, **kwargs):
+            nonlocal runtime
+            result = native(op, **kwargs)
+            if op in ('apply', 'repair'):
+                runtime = lab.values.copy()
+            return result
+
+        def catalogue(*args, **kwargs):
+            result = load(*args, **kwargs)
+            if retired:
+                result['version'] = 'b' * 64
+                for relay in result['relays']:
+                    if relay['hostname'] == job['current'][1]:
+                        relay['active'] = False
+            return result
+
+        lab.snapshot, service.native, lab.load = observe, apply, catalogue
+        queued = []
+        service.spawn = queued.append
+        for boot in range(2):
+            for path in store.run.glob('*.json'):
+                path.unlink()
+            service.tick(boot=True)
+            self.assertEqual(len(queued), int(boot == 0))
+            if queued:
+                worker = queued.pop()
+                service.worker(worker)
+                outcome = service.job(worker)
+                self.assertEqual(outcome.get('error', ''), 'reassign_failed' if retired else '', outcome)
+            self.assertEqual(store.read(key)['good'], saved['state']['good'])
+            self.assertEqual(store.read(key).get('backoff'), saved['state'].get('backoff'))
+            self.assertEqual(store.read(key)['blocked'], saved['state']['blocked'])
+            if retired:
+                self.assertEqual(f.gate.status(None), 'loaded')
+                self.assertEqual(f.gate.states, {'C/tcp'})
+                self.assertEqual(store.read('journal-' + key)['payload']['next_rev'], job['next_rev'])
+                self.assertEqual((lab.values, runtime), (job['old'], job['target']))
+                self.assertFalse(lab.actions + getattr(lab, 'exchanges', []))
+            else:
+                self.assertEqual(lab.actions, ['repair', 'apply'] if active['quantum'] else ['apply'])
+                self.assertEqual(len(getattr(lab, 'exchanges', [])), int(active['quantum']))
+                self.assertEqual(runtime, job['old'])
+                self.assertFalse(store.read('journal-' + key))
+        if retired:
+            lab.now = max(saved['state']['blocked'].values()) + 1
+            service.resume_journal(key, saved['rev'])
+            self.assertEqual(lab.values, runtime)
+            self.assertEqual(store.read(key)['good'], job['target'])
+            self.assertEqual(store.read(key)['closed']['tx'], job['next_rev'])
+            self.assertFalse(store.read('journal-' + key))
+            self.assertFalse(store.read(key).get('critical'))
+            self.assertTrue(any(values == runtime and verify for values, verify in f.checks))
+            self.assertEqual(f.gate.trace.count('release'), 1)
+        self.assertEqual(f.gate.status(None), 'absent')

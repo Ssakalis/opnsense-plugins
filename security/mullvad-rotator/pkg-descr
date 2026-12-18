@@ -11,6 +11,14 @@ quantum resistance is off by default and intended for lab use only.
 Plugin Changelog
 ================
 
+0.6.8
+
+* Check saved and running peers separately after an interrupted rollback.
+* Keep local watchdog checks independent of catalogue status writes.
+* Start relative retry delays when the HTTP response arrives.
+* Restore catalogue and protection warnings independently after boot.
+* Discard WAN measurements when their profile or catalogue changes.
+
 0.6.7
 
 * Keep unresolved client checks across cosmetic changes and upgrades.

@@ -277,45 +277,51 @@ def _journal_notice(eng, state, local):
         eng.store.write(_bell(eng), None, True)
 
 
+def _catalog_notice(eng, state, local):
+    pending = state.get('catalog')
+    if not pending:
+        return
+    try:
+        eng.catalog.load(eng.now())
+    except (ValueError, OSError):
+        # Unreadable evidence cannot resolve a previously recorded incident.
+        if local:
+            _rebuild(eng, _catalog_bell(eng), pending.get('reason'), pending.get('time'))
+        return
+    if eng.store.path(_catalog_bell(eng), True).exists():
+        eng.store.write(_catalog_bell(eng), None, True)
+    state.pop('catalog')
+    eng.store.write(_key(eng), state)
+
+
+def _profile_notice(eng, state, local):
+    if not eng.guard_pending():
+        _journal_notice(eng, state, local)
+    elif local:
+        # Even the legacy shared problem slot needs a matching journal.
+        # If dispatch never ran, the validated uncertain phase is evidence.
+        from guardops import GuardChange
+        job = GuardChange(eng).read()
+        guard = _guard_incident(state, job, eng.now())
+        if guard.get('tx') == job['restore']:
+            _rebuild(eng, _bell(eng), 'guard_unconfirmed', guard.get('time'))
+        elif job['phase'] == 'uncertain':
+            _rebuild(eng, _bell(eng), 'guard_unconfirmed', job.get('time'))
+
+
 def reconcile(eng):
     """Profile lock held. Restore lost bells without changing any tunnel state."""
     p = eng.row.get('active') or {}
     if not p or not p.get('notify_channels') or validate(p):
         return
-    try:
-        state = eng.store.read(_key(eng))
-        local = not eng.row['paused'] and 'native' in p['notify_channels'] and 'problem' in p['notify_events']
-        pending = state.get('catalog')
-        if pending:
-            # A healthy tunnel doesn't imply that a usable catalogue exists.
-            # Only clear this warning on successful cache validation.
-            try:
-                eng.catalog.load(eng.now())
-            except ValueError:
-                if local:
-                    _rebuild(eng, _catalog_bell(eng), pending.get('reason'), pending.get('time'))
-            else:
-                if eng.store.path(_catalog_bell(eng), True).exists():
-                    eng.store.write(_catalog_bell(eng), None, True)
-                state.pop('catalog')
-                eng.store.write(_key(eng), state)
-        if not eng.guard_pending():
-            _journal_notice(eng, state, local)
-        elif local:
-            if not state.get('guard') and state.get('problem') == 'guard_unconfirmed':
-                _rebuild(eng, _bell(eng), 'guard_unconfirmed', state.get('problem_at', state.get('since')))
-            else:
-                # The worker may have died before dispatch. A validated
-                # uncertain guard journal is itself evidence of this warning.
-                from guardops import GuardChange
-                job = GuardChange(eng).read()
-                guard = state.get('guard', {})
-                if guard.get('tx') == job['restore']:
-                    _rebuild(eng, _bell(eng), 'guard_unconfirmed', guard.get('time'))
-                elif job['phase'] == 'uncertain':
-                    _rebuild(eng, _bell(eng), 'guard_unconfirmed', job.get('time'))
-    except (OSError, ValueError, TypeError, AttributeError, KeyError):
-        syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator local notification unavailable')
+    local = not eng.row['paused'] and 'native' in p['notify_channels'] and 'problem' in p['notify_events']
+    # Each handler may close its own incident. Reread committed state so a
+    # failed write in one handler cannot be committed by the other.
+    for restore in (_catalog_notice, _profile_notice):
+        try:
+            restore(eng, eng.store.read(_key(eng)), local)
+        except (OSError, ValueError, TypeError, AttributeError, KeyError):
+            syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator local notification unavailable')
 
 
 def status(eng):

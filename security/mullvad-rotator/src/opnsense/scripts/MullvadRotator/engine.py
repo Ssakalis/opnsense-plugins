@@ -232,23 +232,75 @@ class Engine:
         elif bound:
             self.persist()
 
+    def target_profile(self, job):
+        return self.row['draft'] if job['trigger'] == 'activate' else self.row['active'] or self.p
+
+    def same_guard_owner(self, job):
+        """A child can use active policy while its parent's target belongs to a draft."""
+        active = self.row['active']
+        profile = self.target_profile(job)
+        return (active and self.row.get('guard') and active['instance'] == profile['instance']
+                and routing.review_profile(active) == routing.review_profile(profile)
+                and job.get('owner') == digest([profile, self.row['guard']]))
+
+    def previous_target(self, job):
+        """A lost child write can leave a grandparent's B live while C is stored."""
+        source = job.get('running_before')
+        parent = job.get('parent') or {}
+        if source is None and self.held_return(parent) and job['current'] == parent['new']:
+            source = parent
+        if source is None:
+            return None
+        require(isinstance(source, dict) and {'trigger', 'next_rev', 'target', 'relay_binding'} <= source.keys()
+                and job['trigger'] == 'reassign' and job.get('gate')
+                and source.get('id') == job['id'] and source.get('rev') == job['rev']
+                and source.get('gate') == job['gate'] and self.same_guard_owner(source)
+                and source.get('new') == job['current'] and source.get('target') != job['target']
+                and isinstance(source['relay_binding'], dict) and source['relay_binding'].get('names') == job['current']
+                and source['relay_binding'].get('scope') == ownership.scope(
+                    self.row, self.target_profile(source), source['target'], source['next_rev']), 'invalid_journal')
+        if parent and 'running_before' in job:
+            prior = parent if source['target'] == parent['target'] else parent.get('running_before', {})
+            require(all(prior.get(k) == v for k, v in source.items()), 'invalid_journal')
+        return source
+
     def read_journal(self):
         envelope = self.store.read(self.journal)
         job = envelope.get('payload')
         require(isinstance(job, dict) and envelope.get('digest') == digest(job)
                 and job.get('id') == self.key and isinstance(job.get('next_rev'), str) and REV.fullmatch(job['next_rev'])
                 and job.get('phase') in ('prepared', 'written', 'applied', 'verified', 'opening',
-                                         'rollback', 'reverted', 'parked', 'restored', 'resuming')
+                                         'rollback', 'reverted', 'parked', 'restored', 'resuming', 'aligning')
                 and ownership.valid(job.get('new')) and ownership.valid(job.get('current')),
                 'invalid_journal')
         require(self.row['rev'] == job['rev'] or (
             job['phase'] in ('verified', 'opening') and self.row['rev'] == job['next_rev']), 'revision_changed')
-        profile = self.row['draft'] if job['trigger'] == 'activate' else self.p
+        profile = self.target_profile(job)
+        # A legacy rollback can gain native_rev on the first new write.
+        # Modern rotations also carried the target binding at preparation.
+        if 'native_rev' in job and ('relay_binding' in job or 'prior_budget' in job):
+            require(job.get('owner') and job.get('fingerprint'), 'invalid_journal')
         if 'owner' in job:
             require(job['owner'] == digest([profile, self.row.get('guard')]), 'ownership_unknown')
         if job.get('gate'):
             require(isinstance(job['gate'], str) and REV.fullmatch(job['gate']) and job.get('rollback_policy') == 'hold'
                     and job.get('owner'), 'invalid_journal')
+        if job['phase'] == 'aligning' or 'returning' in job:
+            require(job.get('gate') and not job.get('park_marker') and job['old'] != job['target']
+                    and (('returning' not in job and job['phase'] == 'aligning') or
+                         (job['phase'] == 'opening' and job['returning'] is True
+                          and job.get('outcome') == 'exit_confirmed')), 'invalid_journal')
+        if self.held_return(job):
+            require(job.get('native_rev') is not None and (job.get('repair_cycle') or job.get('prior_budget')),
+                    'invalid_journal')
+        parent = job.get('parent') or {}
+        require(isinstance(parent, dict), 'invalid_journal')
+        if self.held_return(parent):
+            require(job.get('gate') and job['trigger'] == 'reassign'
+                    and parent.get('gate') == job['gate'] and parent.get('id') == job['id']
+                    and self.same_guard_owner(parent) and parent.get('rev') == job['rev']
+                    and job['old'] in (parent.get('old'), parent.get('target'))
+                    and job['current'] in (parent.get('current'), parent.get('new')), 'invalid_journal')
         return job
 
     def check_native_revision(self, job, inv):
@@ -260,11 +312,11 @@ class Engine:
             return
         actual = fields(inv, self.p)
         if job['old'] != job['target'] and (
-                (job['phase'] == 'prepared' and actual == job['target']) or
+                (job['phase'] in ('prepared', 'aligning') and actual == job['target']) or
                 (job['phase'] == 'rollback' and actual == job['old'] and expected != inv['revision'])):
             # A lost acknowledgement permits exactly one substitution. Prove
             # the entire previous revision using a read-only native projection.
-            prior = job['old'] if job['phase'] == 'prepared' else job['target']
+            prior = job['target'] if job['phase'] == 'rollback' else job['old']
             proof = self.native('check', profile=self.p, prior=prior)
             require(not proof['issues'] and proof['revision'] == inv['revision']
                     and fields(proof, self.p) == actual and proof.get('prior_revision') == expected,
@@ -276,27 +328,37 @@ class Engine:
         """Check the stored image and identify which peer actually runs."""
         phase = job['phase']
         actual = fields(inv, self.p)
-        expected = (job['old'], job['target']) if phase in ('prepared', 'rollback') else (
+        expected = (job['old'], job['target']) if phase in ('prepared', 'rollback', 'aligning') else (
             job['old'] if phase in ('reverted', 'parked') else job['target'],)
-        if phase == 'restored':
+        if phase == 'restored' or job.get('returning'):
             expected = (self.restored_peer(job),)
         require(actual in expected, 'external_change')
         self.check_native_revision(job, inv)
 
+        source = self.previous_target(job)
+
         def loaded(peer):
             profile = self.p
-            if job['trigger'] == 'activate':
+            if source and peer == source['target']:
+                profile = self.target_profile(source)
+            elif job['trigger'] == 'activate':
                 profile = self.row['draft'] if peer == job['target'] else self.origin(peer)
             return self.runtime_owner(inv, peer, profile=profile)
 
+        # A confirmed replacement may begin with A saved but B running.
+        # The child's native preimage is A, its only prior runtime is B.
+        previous = source['target'] if source else job['old']
+        if phase == 'prepared' and actual == job['old']:
+            require(loaded(previous), 'runtime_peer')
+            return previous
         if loaded(actual):
             return actual
         # A model write precedes a separate kernel update. No other phase
         # permits a different running image, even with a matching revision.
         if phase in ('prepared', 'written', 'rollback') and actual == job['target'] and job['target'] != job['old']:
-            if loaded(job['old']):
-                return job['old']
-        if phase in ('rollback', 'reverted') and actual == job['old'] and job['target'] != job['old']:
+            if loaded(previous):
+                return previous
+        if phase in ('rollback', 'reverted', 'aligning') and actual == job['old'] and job['target'] != job['old']:
             if loaded(job['target']):
                 return job['target']
         raise ValueError('runtime_peer')
@@ -307,6 +369,10 @@ class Engine:
         require(not tx or tx == job['next_rev'] or
                 (job['phase'] == 'prepared' and tx == job.get('parent', {}).get('next_rev')), 'manual_required')
         if not job.get('repair_cycle'):
+            require(not job.get('owner') or job['trigger'] not in ('repair', 'rescue', 'replace', 'reassign'),
+                    'invalid_journal')
+            if 'prior_budget' in job:
+                require(job['prior_budget'] == self.budget_digest(), 'invalid_journal')
             return True
         if job['repair_cycle'] != self.state.get('repair_cycle'):
             require(job['phase'] == 'prepared' and job.get('prior_budget') == self.budget_digest(), 'invalid_journal')
@@ -512,18 +578,25 @@ class Engine:
         return dict(check=check, rotate=rotate, manual=manual, repair=repair, watchdog=recovery,
                     restore=restore, release=release, baseline=baseline, resume=resume)
 
-    def guard(self, inv, fingerprint=None, expected=None, *, recovering=False):
+    def guard(self, inv, fingerprint=None, expected=None, *, recovering=False, quarantine=False):
         # Only recovery of a validated journal may retry its own failed guard.
         require(not self.guard_pending(), 'guard_unconfirmed')
         require(not self.state.get('critical') or recovering, 'manual_required')
         require(not inv['issues'], next(iter(inv['issues']), 'binding'))
         report = self.audit_now(inv)
         issue = self.review_issue(report)
-        require(not issue, issue)
+        # A negative client observation vetoes peer changes and release. It
+        # must not veto an additional block on the same proven client scope.
+        require(not issue or (quarantine and issue == 'routing_conflict' and report.get('retests')
+                              and not report['errors'] and report.get('probe_safe') is True
+                              and report.get('guard_loaded') is True), issue)
         require(not fingerprint or fingerprint in (report['fingerprint'], report.get('legacy_fingerprint')),
                 'routing_changed')
         rows = profiles.get_rows(self.native)
         require(rows.get(self.key, {}).get('rev') == self.row['rev'], 'revision_changed')
+        if recovering:
+            require(all(rows[self.key].get(k) == self.row.get(k) for k in ('active', 'draft', 'guard')),
+                    'ownership_unknown')
         for other in rows.values():
             if other['id'] == self.key:
                 continue
@@ -627,7 +700,7 @@ class Engine:
             require(profiles.get_rows(self.native)[self.key]['rev'] == self.row['rev'], 'revision_changed')
             revision = inv['revision']
             self.recheck_guard(job, expected, revision)
-            if not preparing or not job.get('repair_cycle'):
+            if not preparing or not job.get('repair_cycle') or job.get('parent'):
                 # The profile lock does not prevent an independent kernel
                 # or XML edit while checking the route or waiting for config.
                 fresh = self.inspect()
@@ -640,7 +713,7 @@ class Engine:
             if preparing:
                 if job.get('gate'):
                     require(self.probes.route(self.p, inv, target), 'entry_route')
-                if job.get('repair_cycle'):
+                if job.get('repair_cycle') and not job.get('parent'):
                     runtime = self.probes.snapshot(self.p, inv, expected)
                     require((self.confirmed_down and runtime.get('interface_up') is False)
                             or self.runtime_owner(inv, expected, runtime), 'runtime_peer')
@@ -726,6 +799,7 @@ class Engine:
                 # The verified exit preceded the durable receipt. Check the
                 # loaded binding again under the local lock before unblocking.
                 self.check_mtu(inv, job)
+                gate.check(job, inv)
                 runtime = self.probes.snapshot(self.p, inv, expected)
                 require(runtime.get('matches') and (not self.p['quantum'] or runtime.get('quantum')),
                         'runtime_peer')
@@ -748,11 +822,17 @@ class Engine:
         if self.p['quantum']:
             quantum.preflight(self.p, self.inspect(), self.row.get('guard'))
         with self.store.lock('publication', shared=True, wait=True):
+            self.reload_state()
+            self.journal_budget(job)
             cat = self.catalog.load(self.now())
-            target = job['target']
-            require(selection.managed_allowed(cat['relays'], target, self.p)
-                    and ownership.binding(self.row, self.p, job, cat['relays']) == job['relay_binding']
-                    and not self.banned(job['new']), 'commit_forbidden')
+            if job.get('returning'):
+                target = job['old']
+                self.rollback_target(job, cat['relays'])
+            else:
+                target = job['target']
+                require(selection.managed_allowed(cat['relays'], target, self.p)
+                        and ownership.binding(self.row, self.p, job, cat['relays']) == job['relay_binding']
+                        and not self.banned(job['new']), 'commit_forbidden')
             inv = self.inspect()
             require(fields(inv, self.p) == target, 'external_change')
             self.check_mtu(inv, job)
@@ -835,7 +915,8 @@ class Engine:
             require(self.state.get('managed') == old, 'external_change')
             require(not self.banned(job['current']) and
                     selection.managed_allowed(relays, old, self.row['active']) and
-                    not ownership.classify(self.row, self.state, relays, old)[0], 'rollback_forbidden')
+                    not ownership.classify(self.row, self.state, relays, old)[0]
+                    and selection.identify(relays, old) == tuple(job['current']), 'rollback_forbidden')
         return selection.identify(relays, old)
 
     def rollback(self, job, inv, reason):
@@ -881,6 +962,8 @@ class Engine:
             running = returned and returned.get('matches') and (not self.p['quantum'] or returned.get('quantum'))
             if self.p['quantum'] and not running:
                 require(old == self.state['managed'], 'external_change')
+                if job.get('gate'):
+                    quantum.preflight(self.p, inv, self.row.get('guard'))
                 self.stage(job, 'reverted' if actual == old else 'rollback')
                 self.rearm(inv, old, job)
                 inv = self.inspect()
@@ -899,7 +982,10 @@ class Engine:
             try:
                 result = self.verify(restored, old, pair[1], exit_check=not reason.startswith('exit_unavailable')
                                      and reason != 'exit_dns')
-                if result.get('exit_status') == 'unavailable':
+                if job.get('gate'):
+                    self.confirm_reassignment(result, pair)
+                    self.check_mtu(restored, job, rollback=True)
+                elif result.get('exit_status') == 'unavailable':
                     result = self.verify(restored, old, pair[1], exit_check=False)
                 require(result['verified'], 'rollback_unverified')
             except Exception:
@@ -911,7 +997,13 @@ class Engine:
             outcome = 'exit_confirmed' if result['exit_status'] == 'confirmed' else 'path_only'
             job['restored_rev'] = restored['revision']
         job.update(outcome=outcome, failure=reason)
-        self.stage(job, 'restored')
+        if job.get('gate'):
+            require(outcome == 'exit_confirmed', 'rollback_unverified')
+            job['returning'] = True
+            self.stage(job, 'opening')
+            self.open_verified(job)
+        else:
+            self.stage(job, 'restored')
         self.finish_restored(job, self.inspect())
         if outcome == 'exit_confirmed':
             return restored['revision']
@@ -939,7 +1031,8 @@ class Engine:
             actual = fields(inv, self.p)
             self.journal_peer(job, inv)
             self.journal_budget(job)
-            self.guard(inv, job['fingerprint'], expected=actual, recovering=True)
+            self.guard(inv, job['fingerprint'], expected=actual, recovering=True,
+                       quarantine=job['phase'] in ('reverted', 'aligning'))
             gate = ClientGate(self)
             gate.arm(job, inv)
             self.recheck_guard(job, fields(inv, self.p), inv['revision'])
@@ -948,14 +1041,14 @@ class Engine:
         actual = fields(inv, self.p)
         require(job['phase'] == 'prepared' and actual == job['old'], 'invalid_journal')
         require(job.get('native_rev', inv['revision']) == inv['revision'], 'revision_conflict')
-        require(self.runtime_owner(inv, actual), 'runtime_peer')
+        running = self.journal_peer(job, inv)
         self.guard(inv, job['fingerprint'], actual, recovering=True)
         if job.get('parent'):
             # No native change. Keep the same protected, unresolved predecessor.
             previous = job['parent']
             require(previous['id'] == job['id'] and previous['rev'] == job['rev']
-                    and previous['owner'] == job['owner'] and previous['gate'] == job['gate'], 'invalid_journal')
-            self.journal_peer(previous, inv)
+                    and self.same_guard_owner(previous) and previous['gate'] == job['gate'], 'invalid_journal')
+            require(self.journal_peer(previous, inv) == running, 'runtime_peer')
             ClientGate(self).check(previous, inv)
             if job['repair_cycle'] == self.state.get('repair_cycle'):
                 # The child can be charged even when the native write never
@@ -1025,6 +1118,178 @@ class Engine:
         except (ValueError, KeyError, TypeError, OSError):
             return False
 
+    @staticmethod
+    def held_return(job):
+        return bool(job.get('gate') and not job.get('park_marker')
+                    and (job['phase'] in ('reverted', 'aligning') or job.get('returning')))
+
+    def return_owner(self, job):
+        """Validate saved identities without consulting a possibly unavailable catalog."""
+        old, target = job['old'], job['target']
+        prior = self.state.get('relay_binding') or {}
+        proof = job.get('relay_binding') or {}
+        active, profile = self.row['active'], self.target_profile(job)
+        require(self.same_guard_owner(job) and job.get('fingerprint')
+                and not (job.get('protect') or job.get('disable') or job.get('park_marker'))
+                and self.state.get('good') == self.state.get('managed') == old != target
+                and prior.get('names') == job['current'] and proof.get('names') == job['new']
+                and prior.get('scope') == ownership.scope(self.row, active, old, self.state.get('commit'))
+                and proof.get('scope') == ownership.scope(self.row, profile, target, job['next_rev']),
+                'ownership_unknown')
+        if quantum.multihop(active):
+            require(job.get('mtu') and job['mtu'] == self.state.get('mtu')
+                    and job.get('before_mtu') == quantum.MULTIHOP_MTU, 'quantum_mtu')
+
+    def align_target(self, job, cat):
+        """A is saved, B is live. Prove B before saving it, without applying it again."""
+        self.p = self.target_profile(job)
+        inv = self.inspect()
+        require(self.journal_peer(job, inv) == job['target'], 'runtime_peer')
+        target, pair = job['target'], job['new']
+        relays = cat['relays']
+        require(not self.banned(pair), 'blocked')
+        require(selection.managed_allowed(relays, target, self.p) and selection.identify(relays, target) == tuple(pair)
+                and ownership.binding(self.row, self.p, job, relays) == job['relay_binding'], 'commit_forbidden')
+        if self.p['quantum']:
+            quantum.preflight(self.p, inv, self.row['guard'])
+        self.recheck_guard(job, job['old'], inv['revision'])
+        self.check_mtu(inv, job)
+        require(self.probes.route(self.p, inv, target), 'entry_route')
+        check = self.verify(inv, target, pair[1])
+        require(check['verified'], 'commit_unverified')
+        self.confirm_reassignment(check, pair)
+        with self.store.lock('publication', shared=True, wait=True), self.store.lock('config', wait=True):
+            require(self.catalog.load(self.now())['version'] == cat['version'], 'catalog_changed')
+            require(self.read_journal() == job, 'journal_changed')
+            self.reload_state()
+            self.return_owner(job)
+            self.journal_budget(job)
+            require(not self.banned(pair), 'blocked')
+            fresh = self.inspect()
+            require(fresh['revision'] == inv['revision'] and fields(fresh, self.p) == job['old'], 'revision_conflict')
+            self.guard(fresh, job['fingerprint'], expected=job['old'], recovering=True)
+            self.check_mtu(fresh, job)
+            ClientGate(self).check(job, fresh)
+            runtime = self.probes.snapshot(self.p, fresh, target)
+            require(runtime.get('matches') and (not self.p['quantum'] or runtime.get('quantum')), 'runtime_peer')
+            self.stage(job, 'aligning')
+            job['native_rev'] = self.native('write', profile=self.p, revision=inv['revision'],
+                                            expected=job['old'], next=target)['revision']
+            self.stage(job, 'applied')
+
+    def recover_return(self, job, inv, running, reason, console):
+        """Continue a saved rollback without treating its write as a kernel handoff."""
+        if not job.get('gate'):
+            # If A is already loaded, including its inert PQ marker, an
+            # eligible verified return needs no extra filter reload.
+            if running == job['old']:
+                try:
+                    self.rollback_target(job, self.catalog.load(self.now())['relays'])
+                except (ValueError, OSError):
+                    pass
+                else:
+                    return self.rollback(job, inv, reason)
+            # With B still live, isolation precedes any catalog dependency.
+            self.return_owner(job)
+            job.update(rollback_policy='hold', gate=secrets.token_hex(16))
+            if not job.get('repair_cycle'):
+                # 0.6.7 ordinary rotations did not bind a budget. Pin it
+                # from this checkpoint onwards without charging a repair.
+                job['prior_budget'] = self.budget_digest()
+            self.stage(job, 'reverted')
+        else:
+            self.return_owner(job)
+        if ClientGate(self).status(inv) != 'loaded':
+            self.arm_gate(job)
+            inv = self.inspect()
+        ClientGate(self).check(job, inv)
+        running = self.journal_peer(job, inv)
+        if fields(inv, self.p) == job['target']:
+            # The verified model-only update landed before a crash.
+            require(job['phase'] == 'aligning' and running == job['target'], 'runtime_peer')
+            job['native_rev'] = inv['revision']
+            self.stage(job, 'applied')
+            return self.recover_target(job, inv, running)
+        if job['phase'] != 'reverted':
+            job.pop('returning', None)
+            self.stage(job, 'reverted')
+        try:
+            cat = self.catalog.load(self.now())
+        except OSError:
+            raise ValueError('catalog_missing') from None
+        try:
+            self.rollback_target(job, cat['relays'])
+        except ValueError as exc:
+            if str(exc) != 'rollback_forbidden':
+                raise
+            require(console and running == job['target'], 'reassign_failed')
+            self.align_target(job, cat)
+            inv = self.inspect()
+            return self.recover_target(job, inv, self.journal_peer(job, inv))
+        return self.rollback(job, inv, reason)
+
+    def recover_target(self, job, inv, running):
+        if job['trigger'] == 'activate' and self.p != self.row['draft']:
+            self.p = self.row['draft']
+            inv = self.inspect()
+            require(self.journal_peer(job, inv) == running, 'runtime_peer')
+        actual = fields(inv, self.p)
+        held = job.get('rollback_policy') == 'hold'
+        recovery_catalog = self.catalog.load(self.now())
+        relays = recovery_catalog['relays']
+        require(actual == job['target'], 'external_change')
+        self.recheck_guard(job, actual)
+        allowed = selection.baseline_allowed if job['trigger'] == 'baseline' else selection.managed_allowed
+        require(tuple(job['new']) == selection.identify(relays, actual) and
+                allowed(relays, actual, self.p), 'commit_forbidden')
+        binding = ownership.binding(self.row, self.p, job, relays)
+        if held:
+            require(job.get('relay_binding') == binding and not self.banned(job['new']), 'commit_forbidden')
+            require(self.probes.route(self.p, inv, actual), 'entry_route')
+            if self.p['quantum']:
+                quantum.preflight(self.p, inv, self.row.get('guard'))
+        require(job.get('relay_binding', binding) == binding, 'commit_forbidden')
+        job['relay_binding'] = binding
+        report = self.audit(self.p, inv)
+        require(job.get('fingerprint') and job['fingerprint'] in (
+            report['fingerprint'], report.get('legacy_fingerprint')), 'routing_changed')
+        if job['trigger'] == 'activate' and self.row.get('guard') and report.get('protection_id'):
+            job['protection'] = report['protection_id']
+        if running != actual or (self.p['quantum'] and not self.probes.snapshot(self.p, inv, actual).get('quantum')):
+            # The verified journal survives a reboot, session keys do not.
+            self.guard(inv, job['fingerprint'], expected=actual, recovering=True)
+            if self.p['quantum']:
+                quantum.preflight(self.p, inv, self.row.get('guard'))
+            require(self.probes.route(self.p, inv, actual), 'entry_route')
+            if held and running == actual:
+                require(self.inert_marker(inv, actual), 'runtime_peer')
+                self.stage(job, 'resuming')
+                self.arm_gate(job)
+            self.apply(inv, actual, actual, job, recovery_version=recovery_catalog['version'])
+            inv = self.inspect()
+            require(fields(inv, self.p) == actual, 'external_change')
+        try:
+            self.check_native_revision(job, inv)
+            require(self.runtime_owner(inv, actual), 'runtime_peer')
+            self.check_mtu(inv, job)
+            check = self.verify(inv, actual, job['new'][1])
+            require(check['verified'], 'commit_unverified')
+            if held:
+                self.confirm_reassignment(check, job['new'])
+                job['metrics'] = {k: check.get(k) for k in ('ms', 'loss', 'jitter', 'sent', 'received')}
+                job['path_id'] = self.measured_path(job, relays)
+        except Exception:
+            if self.p['quantum'] and not held:
+                self.rearm(inv, actual, job)
+            raise
+        self.recheck_guard(job, actual, inv['revision'])
+        fresh = self.inspect()
+        require(fresh['revision'] == inv['revision'] and fields(fresh, self.p) == actual, 'revision_conflict')
+        require(self.runtime_owner(fresh, actual), 'runtime_peer')
+        require(self.catalog.load(self.now())['version'] == recovery_catalog['version'], 'catalog_changed')
+        self.stage(job, 'verified')
+        self.complete(job)
+
     def recover(self, reason='interrupted', *, console=False):
         if self.guard_pending():
             require(self.guard_receipt(), 'guard_unconfirmed')
@@ -1036,7 +1301,7 @@ class Engine:
             job = self.read_journal()
             if job['trigger'] == 'activate':
                 self.p = self.row['draft']
-            if job['phase'] not in ('verified', 'opening') and self.row['active']:
+            if self.row['active'] and (job.get('returning') or job['phase'] not in ('verified', 'opening')):
                 self.p = self.row['active']
             inv = self.inspect()
             actual = fields(inv, self.p)
@@ -1052,7 +1317,7 @@ class Engine:
             charged = self.journal_budget(job)
             running = self.journal_peer(job, inv)
             if receipt.get('tx') == job['next_rev']:
-                require(receipt['image'] == digest(job) and receipt['peer'] == digest(actual)
+                require(running == actual and receipt['image'] == digest(job) and receipt['peer'] == digest(actual)
                         and receipt['budget'] == self.budget_digest()
                         and receipt['revision'] == self.row['rev'], 'invalid_journal')
                 require(not job.get('gate') or ClientGate(self).status(inv) == 'absent', 'gate_unconfirmed')
@@ -1079,6 +1344,10 @@ class Engine:
                             and self.runtime_owner(inv, actual), 'external_change')
                     self.stage(job, 'applied')
                 raise ValueError('reassign_failed')
+            if self.held_return(job) or (not held and job['phase'] == 'reverted' and job.get('owner')
+                    and self.row['active'] and self.row.get('guard') and job['old'] != job['target']
+                    and not job.get('protect') and not job.get('disable')):
+                return self.recover_return(job, inv, running, reason, console)
             if (not held and actual == job['target'] and actual != job['old'] and job.get('owner')
                     and self.row['active'] and job['phase'] in ('written', 'applied', 'rollback')
                     and not job.get('protect') and not job.get('disable')):
@@ -1086,7 +1355,7 @@ class Engine:
                 # the previous relay first and only then test its eligibility.
                 try:
                     self.rollback_target(job, self.catalog.load(self.now())['relays'])
-                except ValueError as exc:
+                except (ValueError, OSError) as exc:
                     if str(exc) == 'external_change' or not self.row.get('guard'):
                         raise
                     job.update(rollback_policy='hold', gate=secrets.token_hex(16))
@@ -1126,58 +1395,7 @@ class Engine:
                 require(running == actual or (console and job['phase'] == 'written'), 'runtime_peer')
             if job['phase'] not in ('verified', 'opening') and not held:
                 return self.rollback(job, inv, reason)
-            recovery_catalog = self.catalog.load(self.now())
-            relays = recovery_catalog['relays']
-            require(actual == job['target'], 'external_change')
-            self.recheck_guard(job, actual)
-            allowed = selection.baseline_allowed if job['trigger'] == 'baseline' else selection.managed_allowed
-            require(tuple(job['new']) == selection.identify(relays, actual) and
-                    allowed(relays, actual, self.p), 'commit_forbidden')
-            binding = ownership.binding(self.row, self.p, job, relays)
-            if held:
-                require(job.get('relay_binding') == binding and not self.banned(job['new']), 'commit_forbidden')
-                require(self.probes.route(self.p, inv, actual), 'entry_route')
-                if self.p['quantum']:
-                    quantum.preflight(self.p, inv, self.row.get('guard'))
-            require(job.get('relay_binding', binding) == binding, 'commit_forbidden')
-            job['relay_binding'] = binding
-            report = self.audit(self.p, inv)
-            require(job.get('fingerprint') and job['fingerprint'] in (
-                report['fingerprint'], report.get('legacy_fingerprint')), 'routing_changed')
-            if running != actual or (self.p['quantum'] and not self.probes.snapshot(self.p, inv, actual).get('quantum')):
-                # The verified journal survives a reboot, session keys do not.
-                self.guard(inv, job['fingerprint'], expected=actual, recovering=True)
-                if self.p['quantum']:
-                    quantum.preflight(self.p, inv, self.row.get('guard'))
-                require(self.probes.route(self.p, inv, actual), 'entry_route')
-                if held and running == actual:
-                    require(self.inert_marker(inv, actual), 'runtime_peer')
-                    self.stage(job, 'resuming')
-                    self.arm_gate(job)
-                self.apply(inv, actual, actual, job, recovery_version=recovery_catalog['version'])
-                inv = self.inspect()
-                require(fields(inv, self.p) == actual, 'external_change')
-            try:
-                self.check_native_revision(job, inv)
-                require(self.runtime_owner(inv, actual), 'runtime_peer')
-                self.check_mtu(inv, job)
-                check = self.verify(inv, actual, job['new'][1])
-                require(check['verified'], 'commit_unverified')
-                if held:
-                    self.confirm_reassignment(check, job['new'])
-                    job['metrics'] = {k: check.get(k) for k in ('ms', 'loss', 'jitter', 'sent', 'received')}
-                    job['path_id'] = self.measured_path(job, relays)
-            except Exception:
-                if self.p['quantum'] and not held:
-                    self.rearm(inv, actual, job)
-                raise
-            self.recheck_guard(job, actual, inv['revision'])
-            fresh = self.inspect()
-            require(fresh['revision'] == inv['revision'] and fields(fresh, self.p) == actual, 'revision_conflict')
-            require(self.runtime_owner(fresh, actual), 'runtime_peer')
-            require(self.catalog.load(self.now())['version'] == recovery_catalog['version'], 'catalog_changed')
-            self.stage(job, 'verified')
-            self.complete(job)
+            self.recover_target(job, inv, running)
         except Exception as exc:
             # Even a failed unlink may already have removed the last name.
             # Never manufacture an orphan critical flag after durable close.
@@ -1188,38 +1406,46 @@ class Engine:
             raise
 
     def held_offer(self, job, cat):
+        return self.held_images(job, cat)[0]
+
+    def held_images(self, job, cat):
         require(job.get('gate') and job['phase'] in ('prepared', 'written', 'applied', 'parked', 'resuming',
-                                                     'verified', 'opening')
+                                                     'verified', 'opening', 'reverted', 'aligning')
                 and self.state.get('critical') and self.state.get('critical_tx') == job['next_rev']
                 and self.row['active'] and self.p == self.row['active'] and not self.guard_pending(), 'recovery_required')
         # A request to hold does not prove that the loaded gate belongs to
         # this journal. Check the same binding before offering any target.
         inv = self.inspect()
         require(self.journal_budget(job), 'invalid_journal')
-        require(self.journal_peer(job, inv) == fields(inv, self.p), 'runtime_peer')
+        actual = fields(inv, self.p)
+        running = self.journal_peer(job, inv)
+        if self.held_return(job):
+            self.return_owner(job)
+        elif running != actual:
+            source = self.previous_target(job)
+            require(job['phase'] == 'written' and actual == job['target'] and source
+                    and source['target'] == running, 'runtime_peer')
+        require(job['phase'] != 'prepared' or actual == job['target'], 'recovery_required')
         ClientGate(self).check(job, inv)
-        # A local, single-image challenge. Never expose the envelope or
+        # A local challenge for both images. Never expose the envelope or
         # allow one confirmation to cover a later stage of the same job.
-        return dict(challenge=digest(['replace-journal', job, cat['version'], self.budget_digest()]),
-                    catalog=cat['version'], phase=job['phase'], failed=job['new'], instance=self.p['instance'])
+        challenge = digest(['replace-journal', job, actual, running, inv['revision'], cat['version'], self.budget_digest()])
+        offer = dict(challenge=challenge, catalog=cat['version'], phase=job['phase'],
+                     failed=job['new'], instance=self.p['instance'])
+        return offer, inv, running
 
     def replace_held(self, challenge, version, args):
         job = self.read_journal()
         cat = self.catalog.load(self.now())
         require(version == cat['version'], 'catalog_changed')
-        require(challenge == self.held_offer(job, cat)['challenge'], 'journal_changed')
-        inv = self.inspect()
-        old = fields(inv, self.p)
-        self.check_native_revision(job, inv)
-        actual = job['old'] if job['phase'] == 'parked' else job['target']
-        require(old == actual, 'external_change')
-        require(self.runtime_owner(inv, actual), 'runtime_peer')
-        ClientGate(self).check(job, inv)
+        offer, inv, running = self.held_images(job, cat)
+        require(challenge == offer['challenge'], 'journal_changed')
+        actual = fields(inv, self.p)
         self.guard(inv, job['fingerprint'], expected=actual, recovering=True)
         if self.p['quantum']:
             quantum.preflight(self.p, inv, self.row.get('guard'))
         quantum.mtu_binding(self.p, inv, self.state.get('mtu'))
-        current = job['current'] if job['phase'] == 'parked' else job['new']
+        current = job['new'] if running == job['target'] else job['current']
         pair = manual_target(args, self.p)
         relays = cat['relays']
         reason, retired = ownership.classify(self.row, self.state, relays, self.state.get('managed'))
@@ -1227,12 +1453,13 @@ class Engine:
         require(not retired.intersection(pair) and list(pair) != list(job['new']), 'recovery_target')
         require(not self.banned(pair), 'blocked')
         target = selection.mapping(relays, pair, self.p)
-        require(target != actual and target != self.state.get('managed'), 'recovery_target')
+        require(target not in (actual, running, self.state.get('managed')), 'recovery_target')
         self.begin_repair()
         require(self.probes.route(self.p, inv, target), 'entry_route')
         require(self.probes.entry_online(self.p, inv, target), 'wan_unknown')
         require(self.read_journal() == job, 'journal_changed')
-        return self.transact('reassign', inv, cat, current, pair, target, job['fingerprint'], parent=job)
+        return self.transact('reassign', inv, cat, current, pair, target, job['fingerprint'],
+                             parent=job, previous=running)
 
     def review_orphan(self, cause):
         """Only the known pre-write device-loss orphan can be proven harmless."""
@@ -1270,7 +1497,7 @@ class Engine:
             self.state.pop('critical')
             self.event('recovery', 'reviewed')
 
-    def transact(self, trigger, inv, cat, current, pair, target, fingerprint, *, parent=None):
+    def transact(self, trigger, inv, cat, current, pair, target, fingerprint, *, parent=None, previous=None):
         fresh = self.inspect()
         require(fresh['revision'] == inv['revision'], 'revision_conflict')
         old = fields(inv, self.p)
@@ -1278,10 +1505,20 @@ class Engine:
         require(cat['version'] == self.catalog.load(self.now())['version'], 'catalog_changed')
         require(self.probes.route(self.p, fresh, target), 'entry_route')
         origin = self.origin(old)
-        before = self.probes.snapshot(origin, fresh, old)
+        source = None
+        if parent:
+            self.reload_state()
+            require(self.journal_peer(parent, fresh) == previous, 'runtime_peer')
+            self.journal_budget(parent)
+            ClientGate(self).check(parent, fresh)
+            if previous != old:
+                source = parent if previous == parent['target'] else self.previous_target(parent)
+                require(source and source['target'] == previous, 'runtime_peer')
+                origin = self.target_profile(source)
+        before = self.probes.snapshot(origin, fresh, previous or old)
         pending = self.state.get('quantum_pending')
         if trigger == 'reassign':
-            require(self.runtime_owner(fresh, old, before), 'runtime_peer')
+            require(self.runtime_owner(fresh, previous or old, before, profile=origin), 'runtime_peer')
         elif trigger not in ('repair', 'replace', 'rekey', 'rescue') and not (trigger == 'activate' and self.replacing_quantum()):
             require(before['matches'], 'runtime_peer')
         require(trigger in ('release', 'activate', 'repair', 'baseline', 'rekey') or target != old, 'unchanged')
@@ -1291,6 +1528,7 @@ class Engine:
         job = dict(trigger=trigger, id=self.key, rev=self.row['rev'], next_rev=secrets.token_hex(16),
                    old=old, target=target, current=current, new=pair, catalog=cat['version'],
                    native_rev=inv['revision'], owner=digest([self.p, self.row.get('guard')]),
+                   prior_budget=self.budget_digest(),
                    protect=bool(trigger == 'activate' and self.p['quantum'] and (not origin['quantum'] or pending)),
                    disable=bool(trigger == 'activate' and not self.p['quantum'] and (origin['quantum'] or pending)),
                    fingerprint=fingerprint, time=self.now(), day=health.day(self.now(), inv['timezone']))
@@ -1298,7 +1536,7 @@ class Engine:
         binding, current_mtu = quantum.mtu_binding(self.p, fresh, self.state.get('mtu'))
         if trigger in ('repair', 'replace', 'rescue', 'reassign'):
             require(self.repair_cycle, 'invalid_journal')
-            job.update(repair_cycle=self.repair_cycle, prior_budget=self.budget_digest())
+            job['repair_cycle'] = self.repair_cycle
             if self.repair_cycle == self.state.get('repair_cycle'):
                 job['charged_budget'] = self.budget_digest()
         if binding:
@@ -1313,6 +1551,11 @@ class Engine:
             if parent:
                 # Bound journal size even when multiple explicit attempts fail.
                 job['parent'] = {k: v for k, v in parent.items() if k != 'parent'}
+                if source:
+                    # Preserve just the proven runtime binding when a later
+                    # child replaces this parent or is canceled before write.
+                    job['running_before'] = {k: source[k] for k in (
+                        'id', 'rev', 'gate', 'owner', 'trigger', 'next_rev', 'target', 'new', 'relay_binding')}
         self.stage(job, 'prepared')
         try:
             if parent:
@@ -1326,7 +1569,7 @@ class Engine:
             require(fields(inv, self.p) == target, 'external_change')
             self.check_native_revision(job, inv)
             # WireGuard can retain a live session when only its endpoint changes.
-            since = job['time'] if target['pubkey'] != old['pubkey'] else None
+            since = job['time'] if target['pubkey'] != (previous or old)['pubkey'] else None
             check = self.verify(inv, target, pair[1], before, since)
             if not check['verified']:
                 if check['status'] == 'failed' and check['reason'] in ('tunnel_unresponsive', 'exit_mismatch'):
@@ -1914,6 +2157,8 @@ class Engine:
         if action == 'measure':
             inv = self.inspect()
             cat = self.catalog.load(self.now())
+            if 'catalog' in args:
+                require(args['catalog'] == cat['version'], 'catalog_changed')
             return self.measure(inv, cat, selection.identify(cat['relays'], fields(inv, self.p)),
                                 self.preview_rotation())
         if action == 'clear':

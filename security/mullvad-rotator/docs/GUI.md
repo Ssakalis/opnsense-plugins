@@ -197,6 +197,10 @@ Der Rotator berücksichtigt nur Termine des aktuellen lokalen Tages.
 4. **Rotation → Vorschau** verändert keinen Peer. Für aktive ICMP-Proben separat
    **Server aktiv über WAN messen** bzw. **Entries aktiv über WAN messen** bestätigen
    und die Vorschau wiederholen.
+   Ab 0.6.8 bleibt die Tabelle **Aktive WAN-Messungen** bei **Neu laden** erhalten,
+   solange Profil, Revision, Katalogversion und gemessene Server übereinstimmen.
+   Bei einem Wechsel oder Ladefehler entfallen die betreffenden Werte. Das Neuladen
+   sendet keine Proben. Für neue Werte die Messung erneut bestätigen.
    Score, Messalter, geschätzte und gemessene Anteile unterscheiden. Die Spalte **Tunnel**
    zeigt Werte aus dem Tunnel. Die Rangfolge kann sich durch neue Proben und Zufall ändern.
    Bedingungen und Gewichtung stehen in [Selection.md](Selection.md).
@@ -413,6 +417,12 @@ and mixed revisions, and assert the profile UUID, revision and target of each PO
 They also cover interrupted filter changes, blocked package helpers and explicit reassignment
 of a retired server while a profile is paused.
 
+Since 0.6.8 the **Active WAN measurements** table keeps results across **Reload**
+only for the same profile revision, catalogue and eligible servers. Both manual
+and automatic reloads drop unverified results. Reloading never starts a probe.
+Use **Actively measure entries over WAN** or **Actively measure servers over WAN**
+to request a new batch. The preview and tunnel history remain separate.
+
 Since 0.6.7, **Recheck package** is also available for a verified package with
 configuration and firmware permissions. After success or failure the page reads
 the current authorization for the selected profile and revision. Unsaved fields,
@@ -426,6 +436,7 @@ The offline Chromium test in `tests/mobile.cjs` exercises six mobile sizes and a
 desktop viewport in both languages and both themes. It checks keyboard focus,
 edited fields and exactly one request per confirmation on narrow and wide layouts,
 both when verification succeeds and when the next check fails.
+It also tests manual and automatic reloads after a measured server disappears.
 The responses are synthetic. Testing on physical devices remains separate.
 
 For the native markup check, set `OPNSENSE_CORE` to an extracted CE source checkout, as in

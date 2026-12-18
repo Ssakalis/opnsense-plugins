@@ -15,6 +15,7 @@ const profile = {
 const badName = '<img src=x onerror=alert(1)>';
 const relay = (n, country) => ({
     hostname:'test-wg-' + String(n).padStart(3, '0'), active:true, country_code:country, city_name:'City',
+    ipv4_addr_in:'192.0.2.' + (n+1), errors:[],
     provider:badName, entry_reasons:n % 2 ? ['country_filter'] : [], exit_reasons:n % 2 ? [] : ['country_filter']
 });
 const server = (i,id,peer) => ({uuid:uuid(id), name:'Alpha', instance:i, interface:'wg' + i,

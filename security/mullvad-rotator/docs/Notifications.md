@@ -23,6 +23,8 @@ Ab 0.6.6 kann eine fällige, wegen eines unbrauchbaren Katalogs ausgefallene Tag
 
 ## OPNsense-Statusglocke
 
+Ab 0.6.8 gleicht der Dienst die Katalogwarnung und den offenen Filter- oder Peer-Vorgang nach einem Neustart getrennt ab. Ist der Katalog unlesbar, veraltet oder beschädigt, bleibt die Warnung offen. Nur ein geprüfter, nutzbarer Katalog beendet diesen Vorfall. Ein Fehler beim Lesen, Schreiben oder Entfernen einer Glocke hindert den Dienst nicht daran, die andere zu prüfen. Beim nächsten erfolgreichen Abgleich erscheinen offene lokale Warnungen mit ihrem ursprünglichen Zeitpunkt. Dabei erfolgt kein erneuter externer Versand. Bei fehlender Warnung den Schutz direkt prüfen.
+
 Ab 0.6.7 schließt der Dienst einen offenen Schutzvorfall zusammen mit dem zugehörigen bestätigten Filtervorgang ab. Nach einem Abbruch vor dem Abschluss prüft er beim Wiederanlauf erneut Zuordnung und geladene Regeln. Der nächste eigenständige Vorfall bekommt einen neuen Zeitpunkt und einen eigenen Zustellversuch. Eine gleichzeitig offene Watchdog- oder Katalogwarnung bleibt erhalten.
 
 Vor dem externen Versand speichert der Dienst den Versuch. Nach einem Abbruch zwischen diesem Eintrag und der Antwort kann eine Meldung fehlen oder schon beim Empfänger sein. Der Dienst wiederholt einen so erfassten Versuch nicht automatisch. Die wiederhergestellte lokale Warnung ist keine Empfangsbestätigung.
@@ -99,6 +101,8 @@ Die Ereignisse heißen `problem`, `recovery`, `rotation`, `summary` und `test`. 
 - `/conf/mullvadrotator/notified-<Profil-UUID>.json` enthält nur Zustandsmarker, Zeitgrenzen und den letzten Zustellbefund. Die Glocke nutzt `/var/run/mullvadrotator/bell-<Profil-UUID>.json` und für Katalogstörungen separat `bell-catalog-<Profil-UUID>.json`. Löschen des Verlaufs, Rückgabe und Entfernen des Profils löschen dessen Meldedaten. Beim Abschalten aller Kanäle werden diese ebenfalls nach Aktivierung entfernt. Die getrennten offenen Client-Befunde und Sicherheitsjournale bleiben davon unabhängig.
 
 ## English quick start
+
+From 0.6.8 the service restores catalogue and protection or peer alerts independently. An unreadable, stale or corrupt catalogue leaves its incident open. Only a verified usable catalogue closes it. A failed local update can be retried on the next tick without external redelivery or a change to the original timestamp. Check client protection directly even if no warning appears.
 
 From 0.6.7 the confirmed filter transaction closes its own incident before retiring its journal. Interrupted completion requires another ownership and loaded-rule check. A new incident can trigger a new attempt. The service records an external attempt before sending. A crash can leave receipt unknown even if the request never left the firewall. The service does not retry such attempts automatically. A restored local bell cannot confirm external delivery.
 

@@ -108,6 +108,13 @@ class Distribution(unittest.TestCase):
             with self.subTest(bad), self.assertRaises(ValueError):
                 repo.check_pq_archive(self.pq_archive(self.root, release, **bad), release)
 
+    def test_previous_helper_under_current_name_rejected(self):
+        target = repo.identity("stable", "0.6.8", COMMIT, TREE, companion=True)
+        old = repo.identity("stable", "0.6.7", COMMIT, TREE, companion=True)
+        helper = self.pq_archive(self.root, old).rename(self.root / repo.filename(target, repo.PQ))
+        with self.assertRaises(ValueError):
+            repo.check_pq_archive(helper, target)
+
     def test_two_package_snapshot_is_indivisible(self):
         release = self.feed("0.5.0", companion=True)
         self.assertEqual(self.validate(), release)
@@ -302,7 +309,8 @@ class Distribution(unittest.TestCase):
 
     def test_numeric_version_order_and_prereleases_on_hosts_without_pkg(self):
         order = ["0.6.4", "0.6.5.a999999999", "0.6.5.a1780000000", "0.6.5.a1780000001", "0.6.5",
-                 "0.6.6.a1780000000", "0.6.6", "0.6.7.a1780000000", "0.6.7", "0.6.9", "0.6.10", "0.10.0.a1780000000", "0.10.0", "1.0.0"]
+                 "0.6.6.a1780000000", "0.6.6", "0.6.7.a1780000000", "0.6.7", "0.6.8.a1780000000", "0.6.8",
+                 "0.6.9", "0.6.10", "0.10.0.a1780000000", "0.10.0", "1.0.0"]
         keys = list(map(repo.version_key, order))
         self.assertEqual(keys, sorted(set(keys)))
         self.assertEqual(repo.version_key('0.06.05'), repo.version_key('0.6.5'))
@@ -369,7 +377,7 @@ class Distribution(unittest.TestCase):
         for name in repo.packages(target):
             build(catalogue, target, name)
         repo.run(*builder, "repo", catalogue, self.secret)
-        for previous in ("0.6.3", "0.6.4", "0.6.5", "0.6.6"):
+        for previous in ("0.6.3", "0.6.4", "0.6.5", "0.6.6", "0.6.7"):
             self.assertEqual(repo.run(PKG, "version", "-t", previous, version), "<")
             old = repo.identity("stable", previous, "1" * 40, "3" * 40, companion=True)
             archives = {name: build(self.root, old, name) for name in repo.packages(old)}
@@ -403,6 +411,8 @@ class Distribution(unittest.TestCase):
             for left, right in [('0.6.4', '0.6.5.a1780000000'), ('0.6.5.a1780000000', '0.6.5'),
                                 ('0.6.5', '0.6.6.a1780000000'), ('0.6.6.a1780000000', '0.6.6'),
                                 ('0.6.6', '0.6.7.a1780000000'), ('0.6.7.a1780000000', '0.6.7'),
+                                ('0.6.7', '0.6.8.a1780000000'), ('0.6.8.a1780000000', '0.6.8'),
+                                ('0.6.8', '0.6.7'), ('0.06.08', '0.6.8'),
                                 ('0.06.07', '0.6.7'), ('0.6.7', '0.6.6'), ('0.6.9', '0.6.10'), ('0.6.05', '0.6.5'),
                                 ('0.6.5.a1780000001', '0.6.5.a1780000000')]:
                 a, b = repo.version_key(left), repo.version_key(right)

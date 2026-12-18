@@ -1,5 +1,5 @@
 """Fixed configd entry points, synchronous read API and bounded worker jobs."""
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import fcntl
 import hashlib
 import ipaddress
@@ -29,7 +29,7 @@ import routing
 import selection
 from engine import Engine, fields, manual_target, notify
 from probes import Probes
-from storage import Deadline, Store, native, identifier, error_code, require, REV
+from storage import Deadline, Store, native, identifier, error_code, require, REV, UUID
 
 PUBLIC = {'activate', 'pause', 'resume', 'remove', 'release', 'baseline', 'clear', 'record', 'notifytest', 'guard',
           'rotate', 'manual', 'reassign', 'restore', 'check', 'measure', 'refresh', 'audit', 'preview'}
@@ -111,20 +111,76 @@ class Service:
             pass
         return False
 
+    def read_refresh(self):
+        """Only recognized records can authorize a lease transition."""
+        marker = self.store.read('refresh')
+        slot = self.store.read('queue-catalog', True)
+        if slot or self.store.path('queue-catalog', True).exists():
+            require(isinstance(slot.get('id'), str) and UUID.fullmatch(slot['id'])
+                    and isinstance(slot.get('signature'), str)
+                    and re.fullmatch('[a-f0-9]{64}', slot['signature']), 'corrupt_record')
+
+        def timestamp(value):
+            return type(value) is int and 0 <= value < 10**10
+
+        # A first 0.6.7 reconciliation can persist just the waiting period.
+        # Clearing its last repair_at also leaves a legitimate empty record.
+        status = marker.get('status')
+        if 'status' not in marker:
+            require(marker.keys() <= {'backoff', 'repair_at'}, 'corrupt_record')
+        else:
+            require(status in ('queued', 'running', 'success', 'failed'), 'corrupt_record')
+            require(marker.keys() <= {'status', 'job', 'finished', 'last_success', 'attempts', 'failures',
+                                      'error', 'backoff', 'repair_at'}, 'corrupt_record')
+        if 'error' in marker:
+            require(isinstance(marker['error'], str) and re.fullmatch('[a-z][a-z0-9_]{0,63}', marker['error']),
+                    'corrupt_record')
+        if status in ('queued', 'running') or 'job' in marker:
+            require(isinstance(marker.get('job'), str) and UUID.fullmatch(marker['job']), 'corrupt_record')
+        if status == 'failed' or 'finished' in marker:
+            require(timestamp(marker.get('finished')), 'corrupt_record')
+        if status == 'success' or marker.get('last_success') is not None:
+            require(timestamp(marker.get('last_success')), 'corrupt_record')
+        for field in ('backoff', 'repair_at'):
+            if field in marker:
+                require(timestamp(marker[field]), 'corrupt_record')
+        for field in ('attempts', 'failures'):
+            times = marker.get(field, [])
+            require(isinstance(times, list) and all(map(timestamp, times)), 'corrupt_record')
+        return marker
+
     @contextmanager
     def publish_refresh(self):
         # A stale HTTP response cannot commit either a catalogue or a 429
         # deadline. Never hold the queue or publication locks across the HTTP call.
         with self.store.lock('publication', wait=True), self.store.lock('queue', wait=True):
-            marker = self.store.read('refresh')
+            marker = self.read_refresh()
             require(self.refresh_job and marker.get('job') == self.refresh_job
                     and marker['status'] == 'running', 'job_state')
-            yield
+            yield catalog.valid_backoff(marker.get('backoff'), self.now())
+
+    def write_refresh(self, marker):
+        """Under the queue lock, report a storage incident once until a successful write."""
+        warning = self.store.run / 'refresh-write-failed'
+        try:
+            self.store.write('refresh', marker)
+        except OSError:
+            try:
+                warning.touch(exist_ok=False)
+            except FileExistsError:
+                return False
+            except OSError:
+                pass
+            notify('catalog', 'refresh_write_failed')
+            return False
+        with suppress(OSError):
+            warning.unlink(missing_ok=True)
+        return True
 
     def refresh_state(self, zone, *, reconcile=False):
         """One persistent lease for all profiles, independent of volatile jobs."""
         now = self.now()
-        marker = self.store.read('refresh')
+        marker = self.read_refresh()
         # 0.6.5 counted starts, including successes. Keep only the bounded
         # suffix after its recorded success. The pending start isn't a failure.
         if 'attempts' in marker:
@@ -136,9 +192,9 @@ class Service:
         # A crash can land after writing Retry-After but before the transition.
         # Keep the last known deadline separate from a temporary repair delay.
         deadline = getattr(self.cache, 'retry_after', lambda now: 0)(now)
-        previous = marker.get('backoff', 0)
-        if type(previous) is not int or not 0 <= previous <= now + catalog.MAX_RETRY:
-            marker['backoff'] = previous = 0
+        previous = catalog.valid_backoff(marker.get('backoff'), now)
+        if 'backoff' in marker:
+            marker['backoff'] = previous
         backoff = max(previous, deadline or 0)
         update = backoff > now and backoff != previous
         if update:
@@ -157,21 +213,18 @@ class Service:
             else:
                 try:
                     pending = self.job(marker['job'])['status'] in ('queued', 'running')
-                except ValueError:
+                except ValueError as exc:
+                    if str(exc) != 'job_missing':
+                        raise
                     pending = False
             if not pending:
                 marker.update(status='failed', error='timeout', finished=now,
                               failures=(marker.get('failures', []) + [now])[-3:])
                 update = True
-        if update and reconcile:  # only under the queue lock
-            try:
-                self.store.write('refresh', marker)
-            except OSError:
-                # Never attempt a repair without its durable waiting period.
-                # Local checks can still run when this store is read-only.
-                if deadline is not None:
-                    raise
-                marker['repair_at'] = now + catalog.RETRY_RECOVERY
+        if update and reconcile and not self.write_refresh(marker):
+            # Preserve the effective limit for this pass. A timeout or
+            # repair inferred here is not a committed lease transition.
+            marker['unsaved'] = True
         if deadline is None:
             backoff = max(backoff, marker['repair_at'])
             marker['error'] = 'catalog_retry_invalid'
@@ -194,7 +247,17 @@ class Service:
         return marker
 
     def catalog(self, zone=None):
-        last = self.refresh_state(zone) or self.store.read('refresh', True)
+        try:
+            last = self.refresh_state(zone) or self.store.read('refresh', True)
+        except (ValueError, OSError) as exc:
+            if isinstance(exc, ValueError) and str(exc) != 'corrupt_record':
+                raise
+            # Display only. Either source may still carry a valid lower bound.
+            now = self.now()
+            deadline = getattr(self.cache, 'retry_after', lambda now: 0)(now) or 0
+            with suppress(ValueError, OSError):
+                deadline = max(deadline, catalog.valid_backoff(self.store.read('refresh').get('backoff'), now))
+            last = dict(status='failed', error=error_code(exc), backoff=deadline)
         try:
             result = self.cache.load(self.now(), allow_stale=True)
             meta = pick(result, 'fetched version rejected')
@@ -376,15 +439,18 @@ class Service:
             return dict(ok=True, job=self.enqueue(action, {'verify_only': 'verify_only' in args}))
         require(action in PUBLIC, 'invalid_action')
         allowed = {'id', 'rev'} | {'manual': {'entry', 'exit'}, 'record': {'record'},
+                                   'measure': {'catalog'},
                                    'reassign': {'entry', 'exit', 'catalog', 'confirm'},
                                    'guard': {'enabled', 'plan'}}.get(action, set())
         require(set(args) <= allowed, 'invalid_request')
         if action != 'refresh':
             row = self.row(args.get('id'))
             require(row['rev'] == args.get('rev'), 'revision_changed')
-            if action == 'reassign':
-                require(args.get('confirm') is True and isinstance(args.get('catalog'), str)
+            if action == 'reassign' or 'catalog' in args:
+                require(isinstance(args.get('catalog'), str)
                         and re.fullmatch('[a-f0-9]{64}', args['catalog']), 'invalid_request')
+            if action == 'reassign':
+                require(args.get('confirm') is True, 'invalid_request')
                 require(row['active'], 'activation_required')
                 manual_target(pick(args, 'entry exit'), row['active'])
         else:
@@ -392,13 +458,19 @@ class Service:
         return dict(ok=True, job=self.enqueue(action, args))
 
     def job(self, job):
-        info = self.store.read('job-' + identifier(job), True)
-        require(info, 'job_missing')
+        key = 'job-' + identifier(job)
+        info = self.store.read(key, True)
+        require(info or self.store.path(key, True).exists(), 'job_missing')
+        require(info.get('status') in ('queued', 'running', 'done', 'error'), 'corrupt_record')
+        require(type(info.get('created')) is int and isinstance(info.get('error', ''), str), 'corrupt_record')
+        if info['status'] == 'queued':
+            require(isinstance(info.get('action'), str) and isinstance(info.get('args'), dict), 'corrupt_record')
         if info['status'] in ('queued', 'running'):
+            require(type(info.get('start', 0)) in (int, float), 'corrupt_record')
             elapsed = self.monotonic() - info['start'] if 'start' in info else self.now() - info['created']
             expired = not 0 <= elapsed <= TIMEOUT + 60
             if info.get('refresh') and info['status'] == 'running':
-                marker = self.store.read('refresh')
+                marker = self.read_refresh()
                 if marker.get('job') != job:
                     expired = True
                 elif marker['status'] == 'running':
@@ -415,6 +487,9 @@ class Service:
         signature = hashlib.sha256(json.dumps([action, args], sort_keys=True).encode()).hexdigest()
         with self.store.lock('queue', wait=True):
             prev = self.store.read(slot, True)
+            if action == 'refresh':
+                # Check the durable lease even on a duplicate manual request.
+                marker = self.refresh_state(None, reconcile=True)
             if prev and self.store.path('job-' + identifier(prev['id']), True).exists():
                 info = self.job(prev['id'])
                 pending = info['status'] in ('queued', 'running')
@@ -427,19 +502,20 @@ class Service:
                 require(not pending, 'busy')
             job = str(uuid.uuid4())
             if action == 'refresh':
-                marker = self.refresh_state(None, reconcile=True)
                 if expected_refresh is not None and marker.get('job', '') != expected_refresh:
+                    require(marker.get('job'), 'busy')
                     return marker['job']  # a concurrent manual refresh won the slot
                 now = self.now()
                 if marker.get('status') in ('queued', 'running'):
                     return marker['job']
                 require(marker.get('backoff', 0) <= now,
                         'catalog_retry_invalid' if 'repair_at' in marker else 'catalog_rate_limit')
+                require(not marker.get('unsaved'), 'internal_error')
                 queued = dict(status='queued', job=job, failures=marker.get('failures', []),
                               last_success=marker.get('last_success'))
                 if 'repair_at' in marker:
                     queued['repair_at'] = marker['backoff']
-                self.store.write('refresh', queued)
+                require(self.write_refresh(queued), 'internal_error')
             self.store.write('job-' + job, dict(created=self.now(), status='queued', progress=0,
                                                 start=self.monotonic(), refresh=action == 'refresh',
                                                 action=action, args=args), True)
@@ -450,21 +526,25 @@ class Service:
     def refresh(self, job):
         def transition(previous, status, **changes):
             with self.store.lock('queue', wait=True):
-                marker = self.store.read('refresh')
+                marker = self.read_refresh()
                 require(marker.get('job') == job and marker['status'] == previous, 'job_state')
                 if status == 'failed':
                     marker['failures'] = (marker.get('failures', []) + [changes['finished']])[-3:]
-                    changes['backoff'] = max(changes['backoff'], marker.get('backoff', 0))
+                    stored = catalog.valid_backoff(marker.get('backoff'), self.now())
+                    changes['backoff'] = max(changes['backoff'], stored)
                 elif status == 'success':
                     marker['failures'] = []
                 if status != 'running':
                     marker.pop('repair_at', None)
-                self.store.write('refresh', dict(marker, status=status, **changes))
+                require(self.write_refresh(dict(marker, status=status, **changes)), 'internal_error')
                 return marker
 
         marker = transition('queued', 'running')
         try:
             now = self.now()
+            require(catalog.valid_backoff(marker.get('backoff'), now) <= now, 'catalog_rate_limit')
+            if isinstance(self.cache, catalog.Catalog):
+                self.cache.clock = self.now
             if 'repair_at' in marker:
                 require(now >= marker['repair_at'], 'catalog_retry_invalid')
                 data = self.cache.refresh(now, repair=True)
@@ -474,6 +554,8 @@ class Service:
             backoff = 0
             if error_code(exc) == 'catalog_rate_limit':
                 backoff = getattr(self.cache, 'retry_after', lambda now: now + 900)(self.now()) or 0
+                if isinstance(exc, catalog.RateLimit):
+                    backoff = max(backoff, exc.deadline)
             transition('running', 'failed', error=error_code(exc), backoff=backoff, finished=self.now())
             raise
         transition('running', 'success', last_success=data['fetched'], finished=self.now())
@@ -618,7 +700,8 @@ class Service:
             require(eng.state.get('critical') and self.store.path(eng.journal, False).exists(), 'recovery_required')
             job = eng.read_journal()
             if job.get('rollback_policy') == 'hold':
-                require(job.get('phase') in ('prepared', 'written', 'applied', 'verified', 'opening', 'resuming'),
+                require(job.get('phase') in ('prepared', 'written', 'applied', 'verified', 'opening', 'resuming',
+                                             'reverted', 'aligning'),
                         'recovery_required')
                 # Recovery first restores any missing client gate. It checks
                 # the pair ban before applying or probing the target.
@@ -636,7 +719,12 @@ class Service:
                         if current['status'] in ('queued', 'running'):
                             continue
                         created = current.get('created')
-                    except ValueError:
+                    except OSError:
+                        continue
+                    except ValueError as exc:
+                        # A damaged record is not proof of an abandoned lease.
+                        if str(exc) == 'corrupt_record':
+                            continue
                         created = None
                     if type(created) is not int or self.now() - created > 3600:
                         path.unlink(missing_ok=True)
@@ -761,15 +849,16 @@ class Service:
             return True
         return False
 
-    def dispatch(self, active, zone, calendar):
+    def dispatch_catalog(self, active, zone, calendar):
         # Decide the common refresh before offering *any* scheduled worker.
         # The worker also rechecks the lease (including manual requests).
         now = self.now()
         today = health.day(now, zone)
         with self.store.lock('queue', wait=True):
             marker = self.refresh_state(zone, reconcile=True)
+        if marker.get('unsaved') or marker.get('status') in ('queued', 'running'):
+            return None
         usable = self.usable_catalog(now)
-        pending = marker.get('status') in ('queued', 'running')
         daily = {'at': min(eng.p['refresh_at'] for eng in active)}
         due = health.due(daily, None, now, zone)
         if usable:
@@ -783,22 +872,37 @@ class Service:
         elif any(health.due(eng.p, eng.scheduled_day(), now, zone) for eng in active):
             due = True
         retry = marker.get('retry_at', 0)
-        if due and not pending and retry is not None and retry <= now:
+        if due and retry is not None and retry <= now:
             try:
                 self.enqueue('refresh', {}, expected_refresh=marker.get('job', ''))
             except ValueError as exc:
+                if str(exc) == 'internal_error':
+                    return None
                 if str(exc) not in ('catalog_retry_invalid', 'catalog_rate_limit', 'busy'):
                     raise
             # A manual worker may have won and finished between these passes.
             # Re-evaluate the authoritative lease and whichever cache survived.
             marker = self.refresh_state(zone)
-            pending = marker.get('status') in ('queued', 'running')
-            if not pending:
-                usable = self.usable_catalog(self.now())
+            if marker.get('status') in ('queued', 'running'):
+                return None
+            usable = self.usable_catalog(self.now())
+        return marker, usable
+
+    def dispatch(self, active, zone, calendar):
+        try:
+            ready = self.dispatch_catalog(active, zone, calendar)
+        except ValueError as exc:
+            if str(exc) != 'corrupt_record':
+                raise
+            ready = None
+        except OSError:
+            # An unreadable owner or failed queue cannot authorize a rotation.
+            notify('catalog', 'schedule_recheck_failed')
+            ready = None
         for eng in active:
             p, args = eng.p, pick(eng.row, 'id rev')
             try:
-                if not pending and self.offer_slot(eng, zone, marker, usable):
+                if ready and self.offer_slot(eng, zone, *ready):
                     continue
                 if notifications.due(eng, zone):
                     self.enqueue('summary', args)
@@ -806,6 +910,8 @@ class Service:
                     delay = eng.live.get('watchdog', {}).get('next_check', 0) - self.now()
                     if delay <= 0 or delay > p['interval'] * 60:
                         self.enqueue('watchdog', args)
+            except OSError:
+                notify(eng.key, 'schedule_recheck_failed')
             except ValueError as exc:
                 if str(exc) != 'busy':
                     notify(eng.key, error_code(exc))

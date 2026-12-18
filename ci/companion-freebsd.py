@@ -1,4 +1,4 @@
-"""Disposable GitHub FreeBSD guest only. Sign a local test feed, install only its helper."""
+"""Disposable GitHub FreeBSD guest only. Check the package pair and a signed local test feed."""
 import base64
 import os
 from pathlib import Path
@@ -16,6 +16,25 @@ sys.path.insert(0, str(ROOT / 'ci'))
 import companion
 import hosted_sign
 import release
+
+
+def install_pair(base, stage, target):
+    """Install both signed-feed archives in an empty root, without appliance hooks."""
+    root = base / 'pair-root'
+    root.mkdir()
+    pkg = (release.PKG, '-r', root, '-o', 'PKG_ENABLE_PLUGINS=false', '-o', 'RUN_SCRIPTS=false')
+    names = release.packages(target)
+    release.run(*pkg, 'add', '-I', *(stage / release.filename(target, name) for name in names))
+    rows = release.run(*pkg, 'query', '-a', '%n|%v|%q|%o').splitlines()
+    release.require(sorted(rows) == sorted(release.info_line(target, name) for name in names),
+                    'Installed package pair mismatch')
+    scripts = Path('opnsense/scripts/MullvadRotator/main.py')
+    release.require((root / 'usr/local' / scripts).read_bytes() == (ROOT / release.SOURCE / 'src' / scripts).read_bytes(),
+                    'Installed plugin script mismatch')
+    helper = root / companion.quantum.HELPER.relative_to('/')
+    release.require(release.sha(helper.read_bytes()) == (ROOT / 'SHA256').read_text().strip(),
+                    'Installed pair helper digest mismatch')
+    print('Verified both package registrations and payloads in an isolated root without hooks')
 
 
 def main():
@@ -43,13 +62,14 @@ def main():
         hosted_sign.sign(base, channel, commit, release.sha(manifest), release.sha(public.read_bytes()),
                          base64.b64encode(key.read_bytes()))
         stage = base / 'signed'
+        install_pair(base, stage, target)
         feed = release.repository(stage.as_uri(), public), public, public.read_bytes()
         plugin = stage / release.filename(target)
         native = companion.pkg
         adds = []
 
         def query(*args, **kwargs):
-            # Inspect the parent archive instead of installing its OPNsense dependencies or hooks.
+            # The guest system database remains separate from the pair installation.
             if args[0] == 'query' and args[-1] == release.PACKAGE:
                 return native('query', '-F', plugin, args[1])
             if args[0] == 'add':

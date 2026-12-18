@@ -33,7 +33,7 @@ function documentHtml(lang, theme) {
 function responses(verified) {
     const active = {...profile, quantum:true, watchdog:true, ipv6:'ipv4_only', notify_channels:['native'],
         days:[1,2,3,4,5,6,7], name:'Mullvad Europa · Multihop'};
-    const time = 1700000000;
+    const time = 1700000000, version = 'a'.repeat(64);
     const relays = Array.from({length:53}, (_,n) => ({...relay(n, n%2 ? 'FR' : 'DE'),
         provider:'Example Networks', city_name:n%2 ? 'Paris' : 'Frankfurt am Main'}));
     const current = [relays[0].hostname,relays[1].hostname];
@@ -43,13 +43,13 @@ function responses(verified) {
     const check = {time, status:'failed', reason:'tunnel_unresponsive', exit_status:'unknown'};
     const state = {actions:activeActions,managed:true, guard_loaded:true, current, audit, last_check:check,
         watchdog:{status:'failed',failures:3}, notifications:{time,event:'problem',delivered:['native'],failed:[]},
-        preview:{time, rev:'v1', ranked:[{entry:relays[2].hostname,exit:relays[3].hostname,score:23.8,
+        preview:{time, rev:'v1', version, ranked:[{entry:relays[2].hostname,exit:relays[3].hostname,score:23.8,
             estimate_ms:21,entry_ms:19.2,history_days:7,time}]}};
     const row = {id:active.id,rev:'v1',draft:active,active,guard:fullPlan,state};
     return {
-        index:{permissions:allRights,inventory:inv,profiles:[row],defaults:profile,catalog:{fetched:time},now:time+5,
+        index:{permissions:allRights,inventory:inv,profiles:[row],defaults:profile,catalog:{fetched:time,version},now:time+5,
             quantum_available:true,notify_available:['native']},
-        catalog:{id:row.id,rev:row.rev,fetched:time,relays,summary:{countries:{DE:{total:27,entry:27,exit:0,pairs:702},
+        catalog:{id:row.id,rev:row.rev,fetched:time,version,relays,summary:{countries:{DE:{total:27,entry:27,exit:0,pairs:702},
             FR:{total:26,entry:0,exit:26,pairs:0}},eu:['DE','FR'],europe:['DE','FR','CH'],pairs:702}},
         history:{id:row.id,rev:row.rev,history:[{time,trigger:'manual',old:current,new:current,decision:'rollback',error:'probe_path'}],
             checks:Array.from({length:20},(_,i) => ({...check,time:time-(19-i)*300})),
@@ -123,6 +123,13 @@ async function run(browser, lang, theme, verified, desktop) {
     const issues = [], api = responses(verified), posts = [];
     const rotate = page.getByRole('button',{name:lang === 'de' ? 'Jetzt rotieren' : 'Rotate now',exact:true});
     const state = api.index.profiles[0].state;
+    const original = api.catalog;
+    function removeEntry() {
+        const version = 'b'.repeat(64);
+        api.index.catalog.version = version;
+        api.catalog = {...original,version,relays:original.relays.filter(r=>r.hostname!=='test-wg-002')};
+    }
+    let changeOnCompletion = false;
     page.on('pageerror', e => issues.push(e.message));
     await page.route('**/*', route => {
         const url = new URL(route.request().url()), p = url.pathname;
@@ -131,6 +138,13 @@ async function run(browser, lang, theme, verified, desktop) {
         if (p.startsWith('/plugin/')) return route.fulfill({path:path.join(plugin,path.basename(p))});
         if (p.startsWith('/ui/')) return route.fulfill({path:path.join(core,p.slice(4))});
         if (route.request().method() === 'POST') posts.push({path:p,body:route.request().postDataJSON()});
+        if (p === '/api/mullvadrotator/service/measure')
+            return route.fulfill({json:{ok:true,job:uuid(21)}});
+        if (p === '/api/mullvadrotator/status/job/'+uuid(21)) {
+            if (changeOnCompletion) removeEntry();
+            return route.fulfill({json:{ok:true,status:'done',progress:100,
+                result:{'test-wg-002':{ms:30,sent:3,received:3,time:api.index.now}}}});
+        }
         if (p === '/api/mullvadrotator/settings/installhelper') {
             const failed = api.index.quantum_available;
             api.index.quantum_available = !failed;
@@ -176,6 +190,35 @@ async function run(browser, lang, theme, verified, desktop) {
             console.log(lang,theme,verified ? 'verified' : 'blocked',width,height,tabs.length,'tabs',tables,'tables');
         }
         await page.setViewportSize({width,height});
+        await press(page.locator('#mv_link_rotation'));
+        const sample = page.locator('#mv_rotation tbody tr').filter({hasText:'test-wg-002'}).filter({hasText:'30 ms'});
+        const reload = page.getByRole('button',{name:lang === 'de' ? 'Neu laden' : 'Reload',exact:true});
+        const start = posts.length;
+        const measure = async () => {
+            page.once('dialog',dialog => dialog.accept());
+            await press(page.getByRole('button',{name:lang === 'de' ? 'Entries aktiv über WAN messen' :
+                'Actively measure entries over WAN',exact:true}));
+        };
+        await measure();
+        await sample.waitFor({timeout:4000});
+        issues.push(...(await page.evaluate(inspectLayout,width)).errors.map(e => width+' WAN '+e));
+        const first = await sample.elementHandle();
+        await press(reload);
+        await page.waitForFunction(row=>!row.isConnected,first,{timeout:4000});
+        assert(await sample.isVisible());
+        assert(await page.locator('#mv_rotation').getByText(/19[.,]2 ms/).isVisible());
+        if (verified) {
+            changeOnCompletion = true;
+            await measure();
+        } else {
+            removeEntry();
+            await press(reload);
+        }
+        await sample.waitFor({state:'detached',timeout:4000});
+        const post = {path:'/api/mullvadrotator/service/measure',body:{id:profile.id,rev:'v1',catalog:original.version}};
+        assert.deepEqual(posts.slice(start),verified ? [post,post] : [post]);
+        assert(!await page.locator('#mv_msg.alert-danger').count());
+        console.log(lang,theme,verified ? 'automatic' : 'manual',width,height,'WAN reload');
         await press(page.getByRole('button',{name:lang === 'de' ? 'Tunnel anlegen' : 'Create tunnel',exact:true}));
         await page.locator('#mv_tunnel_setup[open] input').first().waitFor({timeout:3000});
         await page.locator('#mv_profiles details').evaluateAll(nodes => nodes.forEach(n => n.open = true));
@@ -183,6 +226,8 @@ async function run(browser, lang, theme, verified, desktop) {
 
         // Start a separate keyboard-only flow. The audit POST above is unrelated.
         posts.length = 0;
+        api.catalog = original;
+        api.index.catalog.version = original.version;
         Object.assign(api.index,{quantum_available:false,quantum_helper:'unverified',quantum_verifiable:true});
         state.actions = {...activeActions,rotate:'quantum_unavailable'};
         await page.reload();

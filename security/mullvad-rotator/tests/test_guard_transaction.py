@@ -530,3 +530,130 @@ class GuardChanges(unittest.TestCase):
             self.assertFalse(t.store.read('bell-' + t.key, True))
             self.assertNotIn('guard', t.store.read(notice))
             self.assertNotIn('problem', t.store.read(notice))
+
+    def open_incidents(self, sent):
+        import notifications
+
+        self.enable_alerts()
+        t = self.t
+        notifications.dispatch(t.eng(), 'catalog_warning', error='catalog_network')
+        t.lab.now += 30
+        self.failure = 'partial'
+        self.assertEqual(self.guard_worker(False)['error'], 'guard_unconfirmed')
+        names = ('bell-catalog-' + t.key, 'bell-' + t.key)
+        original = {key: t.store.read(key, True) for key in names}
+        self.assertEqual([(b['reason'], b['time']) for b in original.values()],
+                         [('catalog_network', t.lab.now - 30), ('guard_unconfirmed', t.lab.now)])
+        self.assertEqual(sent.call_count, 2)
+        self.restart()
+        self.assertFalse(any(t.store.read(k, True) for k in names))
+        t.lab.now += 60
+        return original
+
+    def test_catalogue_evidence_after_boot_is_independent_of_guard(self):
+        for error in ('catalog_missing', 'catalog_stale', 'catalog_corrupt', PermissionError(), OSError(), None):
+            with self.subTest(error=error), patch('notifications._external', return_value=['ntfy']) as sent:
+                self.fresh()
+                original = self.open_incidents(sent)
+                t = self.t
+                catalog, guard = original
+                evidence = ValueError(error) if isinstance(error, str) else error
+                before = t.store.read('notified-' + t.key)
+                actions = self.calls.copy()
+                with patch.object(t.lab, 'load', side_effect=evidence, wraps=t.lab.load):
+                    for boot in (True, False, False):
+                        t.service.tick(boot=boot)
+                        self.assertEqual(t.store.read(guard, True), original[guard])
+                        self.assertEqual(t.store.read(catalog, True), original[catalog] if error else {})
+                        state = t.store.read('notified-' + t.key)
+                        self.assertEqual(state['guard'], before['guard'])
+                        self.assertEqual(state.get('catalog'), before['catalog'] if error else None)
+                        self.assertTrue(t.eng().guard_pending())
+                        self.assertEqual(sent.call_count, 2)
+                        self.assertEqual(self.calls, actions)
+                        self.assertFalse(t.lab.actions)
+                        t.lab.now += 60
+
+    def test_each_local_bell_can_fail_and_recover_without_replay(self):
+        for index in (0, 1):
+            for operation in ('read', 'write'):
+                with self.subTest(index=index, op=operation), patch('notifications._external', return_value=['ntfy']) as sent:
+                    self.fresh()
+                    original = self.open_incidents(sent)
+                    t = self.t
+                    broken, other = list(original)[index], list(original)[1 - index]
+                    access = getattr(t.store, operation)
+
+                    def fault(key, *args, **kwargs):
+                        if key == broken:
+                            raise PermissionError()
+                        return access(key, *args, **kwargs)
+
+                    with patch.object(t.lab, 'load', side_effect=ValueError('catalog_missing')):
+                        with patch.object(t.store, operation, fault):
+                            t.service.tick(boot=True)
+                        self.assertFalse(t.store.read(broken, True))
+                        self.assertEqual(t.store.read(other, True), original[other])
+                        for _ in range(2):
+                            t.service.tick()
+                            self.assertEqual({k: t.store.read(k, True) for k in original}, original)
+                        self.assertEqual(sent.call_count, 2)
+
+    def test_catalogue_close_failure_is_retryable_and_does_not_hide_guard(self):
+        import notifications
+
+        for persistent in (False, True):
+            with self.subTest(persistent=persistent), patch('notifications._external', return_value=['ntfy']) as sent:
+                self.fresh()
+                original = self.open_incidents(sent)
+                t = self.t
+                catalog, guard = original
+                notice = 'notified-' + t.key
+                t.store.write(catalog, original[catalog], True)
+                write = t.store.write
+
+                def fault(key, *args, **kwargs):
+                    if key == (notice if persistent else catalog):
+                        raise OSError()
+                    return write(key, *args, **kwargs)
+
+                with patch.object(t.store, 'write', fault):
+                    t.service.tick(boot=True)
+                self.assertEqual(t.store.read(guard, True), original[guard])
+                self.assertIn('catalog', t.store.read(notice))
+                t.service.tick()
+                self.assertNotIn('catalog', t.store.read(notice))
+                self.assertFalse(t.store.read(catalog, True))
+                self.assertEqual(t.store.read(guard, True), original[guard])
+                self.assertEqual(sent.call_count, 2)
+                notifications.dispatch(t.eng(), 'catalog_warning', error='catalog_network')
+                self.assertEqual(sent.call_count, 3)
+                self.assertEqual(t.store.read(catalog, True)['time'], t.lab.now)
+                self.assertEqual(t.store.read(guard, True), original[guard])
+
+    def test_rebuild_obeys_local_policy_and_validates_guard_independently(self):
+        import notifications
+
+        with patch('notifications._external', return_value=['ntfy']) as sent:
+            original = self.open_incidents(sent)
+            t = self.t
+            catalog, guard = original
+            with patch.object(t.lab, 'load', side_effect=PermissionError()):
+                for paused, channels, events in ((True, ['native'], ['problem']), (False, ['ntfy'], ['problem']),
+                                                 (False, ['native'], ['recovery'])):
+                    eng = t.eng()
+                    eng.row['paused'] = paused
+                    eng.row['active'].update(notify_channels=channels, notify_events=events)
+                    notifications.reconcile(eng)
+                    self.assertFalse(any(t.store.read(k, True) for k in original))
+                eng.row['active']['notify_events'] = ['problem']
+                key = 'guard-' + t.key
+                job = t.store.read(key)
+                t.store.write(key, dict(job, digest='invalid'))
+                notifications.reconcile(eng)
+                self.assertFalse(t.store.read(guard, True))
+                self.assertEqual(t.store.read(catalog, True), original[catalog])
+                t.store.write(key, job)
+                notifications.reconcile(eng)
+                self.assertEqual(t.store.read(guard, True), original[guard])
+                self.assertEqual(sent.call_count, 2)

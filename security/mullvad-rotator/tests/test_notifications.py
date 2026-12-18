@@ -77,13 +77,25 @@ class NotificationFlow(unittest.TestCase):
         self.assertEqual(initial['reason'], 'guard_unconfirmed')
         self.now += 120
         self.eng.store.write(n._bell(self.eng), None, True)
+        # Legacy warnings used the shared slot. Reconstruct only against a
+        # validated still-open transaction, even if its marker is present.
+        from guardops import GuardChange
+        change = GuardChange(self.eng)
+        change.job = dict(id=self.eng.key, before='a' * 32, after='b' * 32, restore='c' * 32,
+                          old=dict(lan='lan', uplinks=['wan'], sources=['10.0.0.2']), time=initial['time'] - 10)
+        change.stage('uncertain')
+        job = self.eng.store.read(change.key)
         for paused, channels, events in [(True, ['native'], ['problem']), (False,['ntfy'],['problem']),
                                          (False, ['native'], ['recovery'])]:
             self.eng.row.update(paused=paused)
             self.p.update(notify_channels=channels, notify_events=events)
             n.reconcile(self.eng)
             self.assertFalse(self.eng.store.read(n._bell(self.eng), True))
+        self.eng.store.write(change.key, dict(job, digest='invalid'))
         self.p['notify_events'] = ['problem']
+        n.reconcile(self.eng)
+        self.assertFalse(self.eng.store.read(n._bell(self.eng), True))
+        self.eng.store.write(change.key, job)
         n.reconcile(self.eng)
         n.reconcile(self.eng)
         self.assertEqual(self.eng.store.read(n._bell(self.eng), True), initial)
@@ -170,6 +182,26 @@ class NotificationFlow(unittest.TestCase):
             self.assertEqual(eng.store.read(bell, True).get('reason'), reason)
             self.assertEqual(eng.store.read(bell, True)['time'], job['time'])
             self.assertEqual(self.external.call_count, count)
+
+    def test_unreadable_catalogue_does_not_mask_peer_without_guard_change(self):
+        from test_reassign import Reassignment
+
+        case = Reassignment()
+        self.addCleanup(case.doCleanups)
+        f = case.start(notify_channels=['native', 'ntfy'])
+        f.lab.fail = ['exit_mismatch']
+        self.assertEqual(case.request()['error'], 'reassign_failed')
+        eng = f.engine()
+        self.assertFalse(eng.guard_pending())
+        n.dispatch(eng, 'catalog_warning', error='catalog_network', zone=ZONE)
+        bells = {k: eng.store.read(k, True) for k in (n._bell(eng), n._catalog_bell(eng))}
+        for k in bells:
+            eng.store.write(k, None, True)
+        with patch.object(eng.catalog, 'load', side_effect=PermissionError()):
+            for _ in range(3):
+                n.reconcile(f.engine())
+                self.assertEqual({k: eng.store.read(k, True) for k in bells}, bells)
+                self.assertEqual(self.external.call_count, 2)
 
     def test_catalogue_warning_is_independent_of_watchdog_and_is_cleared_on_opt_out(self):
         n.dispatch(self.eng, 'catalog_warning', error='catalog_http', zone=ZONE)

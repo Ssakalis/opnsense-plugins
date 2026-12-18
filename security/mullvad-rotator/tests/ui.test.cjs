@@ -133,7 +133,8 @@ function profileSet() {
 
 async function switchPage(t, lang='en', profiles=profileSet()) {
     const inventory = {...inv,servers:[...inv.servers,server(16,18,19)]};
-    const ui = await page(lang,false,false,'multi',{profiles,inventory,catalog:{fetched:1000,version:'a'.repeat(64)}});
+    const catalog = {fetched:1000,version:'a'.repeat(64)};
+    const ui = await page(lang,false,false,'multi',{profiles,inventory,catalog});
     t.after(() => ui.w.close());
     const picker = () => ui.get('toolbar').querySelector('select');
     const select = id => {
@@ -145,7 +146,7 @@ async function switchPage(t, lang='en', profiles=profileSet()) {
     const rotate = () => ui.button(lang==='de'?'Jetzt rotieren':'Rotate now');
     const mock = ui.w.$.ajax;
     const intercept = handler => {ui.w.$.ajax = async req => handler(req.url.split('/mullvadrotator/')[1],await mock(req));};
-    return {...ui,profiles,picker,select,posts,rotate,intercept};
+    return {...ui,profiles,catalog,picker,select,posts,rotate,intercept};
 }
 
 for (const source of ['index','catalog','history']) {
@@ -906,7 +907,8 @@ test('Active WAN entry probe results are labelled separately from previews',asyn
     const row = {id:profile.id,rev:'v1',draft:profile,state:{preview:{ranked:[
         {entry:'test-wg-000',exit:'test-wg-001',jitter:0.0009999999999994458,entry_ms:12.3456789}
     ]}}};
-    const {get,button,requests,w} = await page('en-US',false,false,'multi',{profiles:[row]});
+    const catalog = {fetched:1000,version:'a'.repeat(64)};
+    const {get,button,requests,w} = await page('en-US',false,false,'multi',{profiles:[row],catalog});
     get('link_rotation').click();
     assert.match(get('rotation').textContent,/12\.346 ms.*0\.001 ms/);
     button('Actively measure entries over WAN').click();
@@ -916,6 +918,171 @@ test('Active WAN entry probe results are labelled separately from previews',asyn
     assert.doesNotMatch(get('rotation').textContent,/0\.000999/);
     assert.deepEqual(requests.filter(r=>r.method === 'POST').map(r=>r.endpoint),['service/measure']);
     w.close();
+});
+
+async function wanView(t,lang='en') {
+    const ui = await switchPage(t,lang);
+    ui.get('link_rotation').click();
+    const measure = () => ui.button(lang==='de'?'Entries aktiv über WAN messen':'Actively measure entries over WAN');
+    const reload = () => ui.button(lang==='de'?'Neu laden':'Reload');
+    const rows = () => [...ui.get('rotation').querySelectorAll('tbody tr')]
+        .filter(row => row.cells[0]?.textContent === 'test-wg-002')
+        .map(row => row.cells[2]?.textContent);
+    const catalogs = () => ui.requests.filter(req=>req.endpoint.startsWith('status/catalog/')).length;
+    async function perform(button) {
+        const reads = catalogs(), posts = ui.posts().length;
+        const measuring = button === measure();
+        button.click();
+        await tick();
+        assert.ok(!ui.get('msg').classList.contains('alert-danger'),ui.get('msg').textContent);
+        assert.equal(catalogs(),reads+1);
+        assert.deepEqual(ui.posts().slice(posts).map(p=>p.endpoint),measuring?['service/measure']:[]);
+    }
+    return {...ui,measure,reload,rows,perform};
+}
+
+for (const timing of ['manual','automatic']) {
+    test('WAN table drops a removed entry on '+timing+' reload',async t=>{
+        const ui = await wanView(t,timing==='manual'?'de':'en');
+        let removed = false;
+        ui.intercept((path,reply)=>{
+            if (timing==='automatic' && path.startsWith('status/job/')) {
+                assert.equal(reply.result['test-wg-002'].ms,30);
+                ui.catalog.version = 'b'.repeat(64);
+            }
+            if (path.startsWith('status/catalog/') && reply.version==='b'.repeat(64)) {
+                const count = reply.relays.length;
+                reply.relays = reply.relays.filter(r=>r.hostname!=='test-wg-002');
+                removed = count===reply.relays.length+1;
+            }
+            return reply;
+        });
+        await ui.perform(ui.measure());
+        if (timing==='manual') {
+            assert.deepEqual(ui.rows(),['30 ms']);
+            ui.catalog.version = 'b'.repeat(64);
+            await ui.perform(ui.reload());
+        }
+        assert.ok(removed);
+        assert.deepEqual(ui.rows(),[]);
+        assert.equal(ui.posts().length,1);
+    });
+}
+
+test('WAN rows survive a consistent reload, but never a profile or revision change',async t=>{
+    const ui = await wanView(t);
+    const [a,b] = ui.profiles;
+    await ui.perform(ui.measure());
+    await ui.perform(ui.reload());
+    assert.deepEqual(ui.rows(),['30 ms']);
+    a.rev = 'different';
+    await ui.perform(ui.reload());
+    assert.deepEqual(ui.rows(),[]);
+    await ui.perform(ui.measure());
+    assert.deepEqual(ui.rows(),['30 ms']);
+    b.rev = a.rev;
+    for (const profile of [b,a]) {
+        ui.select(profile.id);
+        await tick();
+        assert.equal(ui.picker().value,profile.id);
+        assert.deepEqual(ui.rows(),[]);
+    }
+    assert.equal(ui.posts().length,2);
+});
+
+for (const cause of ['version','missing version','address','inactive','excluded','empty']) {
+    test('WAN row requires the original eligible relay and catalogue on reload · '+cause,async t=>{
+        const ui = await wanView(t);
+        await ui.perform(ui.measure());
+        assert.deepEqual(ui.rows(),['30 ms']);
+        // A key change alters the digest even though the public response omits keys.
+        if (cause==='version') ui.catalog.version = 'b'.repeat(64);
+        if (cause==='missing version') delete ui.catalog.version;
+        ui.intercept((path,reply)=>{
+            if (path.startsWith('status/catalog/')) {
+                const row = reply.relays.find(r=>r.hostname==='test-wg-002');
+                if (cause==='address') row.ipv4_addr_in = '192.0.2.201';
+                if (cause==='inactive') row.active = false;
+                if (cause==='excluded') row.entry_reasons = ['country_filter'];
+                if (cause==='empty') reply.relays = [];
+            }
+            return reply;
+        });
+        await ui.perform(ui.reload());
+        assert.deepEqual(ui.rows(),[]);
+        if (cause==='missing version') assert.equal(ui.measure().disabled,true);
+    });
+}
+
+test('WAN request binds the saved revision and catalogue and avoids a stale preflight',async t=>{
+    const ui = await wanView(t);
+    const {id,rev} = ui.profiles[0];
+    await ui.perform(ui.measure());
+    assert.deepEqual(ui.posts()[0].body,{id,rev,catalog:ui.catalog.version});
+    ui.catalog.version = 'b'.repeat(64);
+    ui.measure().click();
+    await tick();
+    assert.equal(ui.posts().length,1);
+    assert.deepEqual(ui.rows(),[]);
+    assert.ok(ui.get('msg').classList.contains('alert-danger'));
+});
+
+test('WAN result cannot survive a failed reload and reappear on retry',async t=>{
+    for (const cause of ['mixed','abort','visible']) {
+        const ui = await wanView(t);
+        if (cause==='visible') {
+            await ui.perform(ui.measure());
+            assert.deepEqual(ui.rows(),['30 ms']);
+        }
+        let fail = true;
+        ui.intercept((path,reply)=>{
+            if (fail && path.startsWith('status/catalog/')) {
+                if (cause!=='mixed') throw {status:0,statusText:'abort'};
+                reply.version = 'b'.repeat(64);
+            }
+            return reply;
+        });
+        (cause==='visible'?ui.reload():ui.measure()).click();
+        await tick();
+        assert.deepEqual(ui.rows(),[]);
+        assert.ok(ui.get('msg').classList.contains('alert-danger'));
+        fail = false;
+        await ui.perform(ui.button('Retry loading'));
+        assert.deepEqual(ui.rows(),[]);
+        assert.equal(ui.posts().length,1);
+    }
+});
+
+test('Aborted WAN polling and superseded auto-reload cannot populate a later view',async t=>{
+    const ui = await wanView(t,'de');
+    const delayed = Promise.withResolvers();
+    let runs = 0, pending;
+    ui.intercept((path,reply)=>{
+        if (path.startsWith('status/job/')) {
+            runs++;
+            if (runs===1) throw {status:0,statusText:'abort'};
+            reply.result['test-wg-002'].ms = 10*runs;
+        }
+        if (runs===2 && !pending && path.startsWith('status/history/')) {
+            pending = reply;
+            return delayed.promise;
+        }
+        return reply;
+    });
+    ui.measure().click();
+    await tick();
+    assert.deepEqual(ui.rows(),[]);
+    assert.ok(ui.get('msg').classList.contains('alert-danger'));
+    ui.measure().click();
+    await tick();
+    assert.ok(pending);
+    await ui.perform(ui.reload());
+    assert.deepEqual(ui.rows(),[]);
+    await ui.perform(ui.measure());
+    delayed.resolve(pending);
+    await tick();
+    assert.deepEqual(ui.rows(),['30 ms']);
+    assert.deepEqual(ui.posts().map(p=>p.endpoint),Array(3).fill('service/measure'));
 });
 
 test('New profiles default to one relay on UDP 51820, legacy profiles keep multihop',async () => {

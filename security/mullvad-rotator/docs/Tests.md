@@ -1,5 +1,21 @@
 # Testbericht für Mullvad Rotator
 
+## 0.6.8 · Teststand für die isolierte Abnahme
+
+Auf dem unveränderten Testbranch 0.6.7 (`a73e879`) bestanden sowohl mit CE 26.7.11 als auch mit stable/26.7 jeweils 67 der 75 externen Fälle. Auf dem lokalen 0.6.8-Teststand bestanden auf beiden Core-Ständen jeweils 75. Die 59 bisherigen Fälle blieben grün. Die acht zuvor fehlgeschlagenen Testnamen verteilen sich auf fünf Ursachen.
+
+| Bereich | Vorher je Core | Nachher je Core | Dauerhafte Gegenprobe |
+| --- | ---: | ---: | --- |
+| Rücknahme bei abweichendem laufendem Peer | 3/5 | 5/5 | Zulässiger Vorgänger, fremde Laufzeit, bereits laufender Vorgänger und Abbruch der bestätigten Ersatztransaktion |
+| Katalogstatus und Watchdog | 1/2 | 2/2 | Längere Frist, erschöpfter Speicher, konkurrierende und pausierte Profile |
+| HTTP 429 | 1/3 | 3/3 | Antwortstatus und Ausnahme, relative Sekunden und GMT-Datum, Tagesgrenze, konkurrierende Frist |
+| Lokale Warnungen | 1/2 | 2/2 | Verwendbarer Katalog, fehlerhafte Glocke, ungeklärtes Peer-Journal und beschädigter Filternachweis |
+| WAN-Messungen | 2/4 | 4/4 | Gleicher Stand, andere Revision, manuelles und automatisches Neuladen, verspätete Antwort |
+
+Die reguläre Suite benötigt weder das externe Paket noch Git-Historie. Die [synthetischen Zustände](Build.md) aus 0.6.7 trennen Modell und Laufzeit nach verlorener Schreibantwort und nach dauerhaftem `reverted`. Die bisherigen drei Dateien und die neue vierte ließen sich jeweils zweimal bytegleich erzeugen. Die zehn [Solver-Pläne](../../../distribution/README.md) verwenden getrennte temporäre Datenbanken. Chromium prüfte je Kombination der beiden Core-Stände mit PHP 8.4 und 8.5 insgesamt 56 Ansichten, 16 PQ-Tastaturabläufe und 16 WAN-Abläufe auf Deutsch und Englisch.
+
+Die zwei optionalen öffentlichen API-Tests blieben abgeschaltet. Die [zehn Installationen mit Neustarts und unabhängigen Verkehrsmessungen](Lab.md#abnahme-068) sind offen. Aus dem Zustandsmodell folgt kein Nachweis eines Paketabflusses und keine Bestätigung der Filterwirkung im Betrieb. Keine Stable-Empfehlung.
+
 ## 0.6.7 · Lokale Prüfung und offene Abnahme
 
 Basis ist der Teststand `8afa169`. Die 59 externen Fälle umfassten 24 bisherige Regressionen, 27 Nachtests und acht Grenzfälle. Auf 0.6.6 bestanden 34 je Core, auf dem neuen lokalen Stand 59. Die Auswertung der beiden mehrzeiligen Python-Erfolgsmeldungen wurde separat geprüft. Die reguläre Suite enthält die Szenarien einschließlich der bisherigen positiven Gegenproben. Sie benötigt weder das externe Archiv noch einen alten Checkout. Zur Reproduktion siehe [Build](Build.md) und die [Paketprüfungen](../../../distribution/README.md).

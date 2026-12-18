@@ -123,6 +123,7 @@ window.mvStart = async function () {
         if (['refresh','installhelper'].includes(action)) return '';
         if (s?.critical && !(['guard','audit'].includes(action) && s.guard_status === 'unconfirmed')) return s.critical;
         if (needsCatalog.has(action) && stale(index)) return 'catalog_stale';
+        if (action === 'measure' && !/^[a-f0-9]{64}$/.test(index.catalog.version)) return 'catalog_changed';
         if (activeActions.has(action)) {
             const reason = s?.actions?.[action];
             return typeof reason === 'string' ? reason : 'manual_required';
@@ -267,6 +268,7 @@ window.mvStart = async function () {
         // validates the revision under lock, including races after this GET.
         if (token.id && !global && !read) {
             const index = await freshIndex(token, action);
+            if (action === 'measure' && body.catalog !== index.catalog.version) throw new Error(explain('catalog_changed'));
             if (action === 'reassign') {
                 const replacement = index.profiles.find(p => p.id === token.id).state.reassignment;
                 if (!replacement?.allowed || !body.catalog || replacement.catalog !== body.catalog ||
@@ -336,6 +338,24 @@ window.mvStart = async function () {
             throw new Error(id + ' · ' + explain('timeout') + t('. Check history before retrying.', '. Vor erneutem Versuch Verlauf prüfen.'));
         }, token);
     }
+    // The catalogue digest covers keys (omitted from the public rows). Bind
+    // each eligible hostname to its actual WAN address before starting a job.
+    function entryEndpoints(row, list) {
+        const addresses = Object.create(null);
+        for (const r of list.relays) {
+            const valid = r.active === true && !r.errors?.length && r.entry_reasons?.length === 0;
+            addresses[r.hostname] = valid && !Object.hasOwn(addresses,r.hostname) ?
+                r['ipv' + row.draft.outer + '_addr_in'] : null;
+        }
+        return Object.freeze(addresses);
+    }
+    function currentSamples(samples, next, row, list) {
+        if (!samples || samples.id !== row?.id || samples.rev !== row.rev ||
+            samples.version !== list.version || stale(next)) return null;
+        const endpoints = entryEndpoints(row,list);
+        const rows = samples.rows.filter(([host]) => endpoints[host] && endpoints[host] === samples.endpoints[host]);
+        return rows.length ? {...samples,rows} : null;
+    }
     async function run(action, extra = {}, prompt = '') {
         const token = binding();
         if (busy || !matches(token)) return;
@@ -348,10 +368,12 @@ window.mvStart = async function () {
         if (prompt && !await confirm(prompt,token)) return;
         if (!matches(token) || busy) return;
         try {
-            const result = await job(action, extra, token);
+            const origin = action === 'measure' && Object.freeze({id:token.id, rev:token.rev,
+                version:catalog.version, endpoints:entryEndpoints(status,catalog)});
+            const result = await job(action, origin ? {catalog:origin.version} : extra, token);
             if (!matches(token)) return;
-            if (action === 'measure') entrySamples = result;
-            if (await reload(action === 'remove' ? '' : token.id)) return result;
+            const samples = origin ? {...origin,rows:Object.entries(result)} : entrySamples;
+            if (await reload(action === 'remove' ? '' : token.id, false, samples)) return result;
         } catch (err) {
             if (!busy && !dirty && matches(token) && !await reload(token.id)) return;
             if (err.code === 'manual_review_required' && reviewDetail(state().audit)) {
@@ -1033,13 +1055,15 @@ window.mvStart = async function () {
             return [result, replies, when && age(when)].filter(Boolean).join(' · ');
         };
         if (entrySamples) {
-            const measured = Object.entries(entrySamples);
-            panel.append(el('h4',t('Active WAN measurements','Aktive WAN-Messungen')),
+            const group = el('div');
+            group.id = 'mv_entry_samples';
+            group.append(el('h4',t('Active WAN measurements','Aktive WAN-Messungen')),
                 el('p',t('Re-run preview to include new results. Missing ICMP replies are inconclusive.',
                     'Für neue Ergebnisse Vorschau wiederholen. Fehlende ICMP-Antworten sind kein Ausfallnachweis.')),
                 table([two ? 'Entry' : relay, zone,t('Median · replies','Median · Antworten'),t('Loss','Verlust'),'Jitter'],
-                    measured.map(([host,r]) => [host,localDate(r.time),measurement(r.ms,r.sent,r.received,null,r.probe_status),
+                    entrySamples.rows.map(([host,r]) => [host,localDate(r.time),measurement(r.ms,r.sent,r.received,null,r.probe_status),
                         number(r.loss,' %'),number(r.jitter)]), true));
+            panel.append(group);
         }
         if (Object.keys(s.blocked || {}).length) {
             panel.append(table([t('Connection','Verbindung'),t('Unavailable until','Gesperrt bis') + ' · ' + zone],
@@ -1339,7 +1363,7 @@ window.mvStart = async function () {
                     explain(e.decision),e.error ? explain(e.error) : '—',!e.rollback ? '—' : explain(e.rollback)]),true));
     }
     let discardPending;
-    async function reload(id, ask = false) {
+    async function reload(id, ask = false, samples = entrySamples) {
         const seq = ++generation, wasReady = discardPending?.ready ?? ready;
         const focus = discardPending?.focus || document.activeElement;
         let cancelled = false;
@@ -1374,11 +1398,13 @@ window.mvStart = async function () {
                 throw new Error(explain('revision_changed'));
             }
             if (ask || row?.id !== status?.id && get('msg').classList.contains('alert-danger')) notify('');
-            present(next, row, relays, events, started);
+            present(next, row, relays, events, started, currentSamples(samples,next,row,relays));
             ready = true;
             return true;
         } catch (error) {
             if (seq !== generation) return false;
+            entrySamples = null;
+            get('entry_samples')?.remove();
             notify(error.message, true);
             get('retry')?.remove();
             const retry = button(t('Retry loading','Erneut laden'),() => !busy && reload(id,true));
@@ -1393,14 +1419,14 @@ window.mvStart = async function () {
             }
         }
     }
-    function present(next, row, relays, events, started) {
+    function present(next, row, relays, events, started, samples) {
         discardWizard();
         get('tunnel_setup')?.remove();
         data = next;
         opened = started;
         inventory = data.inventory;
         zone = inventory.timezone || 'UTC';
-        if (row?.rev !== status?.rev || row?.id !== status?.id) entrySamples = null;
+        entrySamples = samples;
         status = row;
         draft = structuredClone(row?.draft || data.defaults);
         if (!row) draft.schedule = false;
