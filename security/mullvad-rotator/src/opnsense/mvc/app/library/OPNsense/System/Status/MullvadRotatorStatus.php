@@ -61,7 +61,14 @@ class MullvadRotatorStatus extends AbstractStatus
     {
         // Core renders HTML here. Never use free-form event, relay or profile text.
         return match ($data['event']) {
-            'problem' => gettext('A VPN profile requires attention. Check the Mullvad Rotator dashboard.'),
+            'problem' => match ($data['reason'] ?? '') {
+                'guard_unconfirmed' => gettext('Mullvad Rotator protection unconfirmed. Verify the loaded firewall rules.'),
+                'gate_unconfirmed', 'gate_states', 'gate_scope', 'reassign_failed'
+                    => gettext('Mullvad Rotator recovery incomplete. Check the client block and open operation.'),
+                'catalog_http', 'catalog_network', 'catalog_rate_limit'
+                    => gettext('Mullvad Rotator cannot rotate without a current catalogue. Check the last update.'),
+                default => gettext('A VPN profile requires attention. Check the Mullvad Rotator dashboard.'),
+            },
             'recovery' => gettext('A VPN connection has been verified again.'),
             'rotation' => gettext('A Mullvad server change has been verified.'),
             'test' => gettext('Mullvad Rotator test notification.'),

@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE / 'src/opnsense/scripts/MullvadRotator'))
 import routing
+import clientchecks
 
 LABEL = '1c51fc8b-0fba-4631-922c-928951797e9c'
 TAG = 'MV_NO_WAN_1C51FC8B0FBA'
@@ -189,6 +190,81 @@ class StaticChecks(unittest.TestCase):
         leak = routing.record(dict(fingerprint=down['fingerprint'], family=4, device='A',
                                    scenario='down', result='leak'), down, 13)
         self.assertTrue(routing.blocked([leak], normal))
+
+    def test_bad_evidence_is_never_an_empty_ledger(self):
+        report = self.check()
+        leak = routing.record(dict(fingerprint=report['fingerprint'], family=4, device='B',
+                                   scenario='down', result='leak'), report, 10)
+        with self.assertRaisesRegex(ValueError, 'invalid_observation'):
+            routing.record(dict(leak, family=4.0), report, 11)
+        state = dict(records=[leak])
+        clientchecks.restore(state, LABEL)
+        # Missing policy metadata from a real PF result, an incomplete row
+        # and a damaged ledger all require an operator investigation.
+        for raw in (dict(records=None), dict(records=[None]), dict(records=[{}]),
+                    dict(records=[dict(leak, device='?')]), dict(records=[dict(leak, time=None)]),
+                    dict(records=[dict(leak, policy_id='broken')]),
+                    dict(records=[dict(leak, policy_id='broken', fingerprint='bad')]),
+                    dict(records=[{k: v for k, v in leak.items() if k != 'policy_id'}]),
+                    dict(records=[dict(leak, protection_id='invalid')]),
+                    dict(client_checks=dict(state['client_checks'], open=[])),
+                    dict(client_checks=dict(state['client_checks'], version=0))):
+            with self.subTest(raw=raw):
+                clientchecks.restore(raw, LABEL)
+                clientchecks.revoke(raw, LABEL)
+                clientchecks.restore(raw, LABEL)
+                read = report | clientchecks.status(raw, report)
+                self.assertTrue(read['evidence_invalid'])
+                self.assertTrue(routing.blocked([], read))
+
+    def test_capacity_limit_and_profile_isolation(self):
+        report = self.check()
+        state = {}
+        clientchecks.restore(state, LABEL)
+        for i in range(clientchecks.LIMIT + 1):
+            changed = dict(report, fingerprint=format(i, '064x'))
+            row = routing.record(dict(fingerprint=changed['fingerprint'], family=4, device='A',
+                                      scenario='down', result='failed'), changed, i)
+            clientchecks.observe(state, LABEL, row)
+        self.assertEqual(len(state['client_checks']['open']), clientchecks.LIMIT)
+        clientchecks.restore(state, LABEL)
+        self.assertTrue(clientchecks.status(state, report)['evidence_invalid'])
+        other = {}
+        clientchecks.restore(other, 'other')
+        self.assertEqual(clientchecks.status(other, report), dict(evidence_invalid=False, retests=[]))
+
+    def test_legacy_retest_order_and_pre_upgrade_path_binding(self):
+        report = self.check()
+        payload = dict(fingerprint=report['fingerprint'], family=4, scenario='normal', device='A')
+        failed = routing.record(dict(payload, result='failed'), report, 15)
+        passed = routing.record(dict(payload, result='passed'), report, 15)
+        for expired, expected in (([failed, passed], False), ([passed, failed], True)):
+            state = dict(records=expired)
+            clientchecks.restore(state, LABEL)
+            self.assertEqual(bool(clientchecks.status(state, report)['retests']), expected)
+        # 0.6.3 has no protection_id. An exact old fingerprint proves the
+        # scope even if the current operator also has the pinned guard key.
+        failed.pop('protection_id')
+        state = dict(records=[failed])
+        clientchecks.restore(state, LABEL)
+        current = dict(report, protection_id='c' * 64)
+        self.assertTrue(clientchecks.status(state, current)['retests'])
+        clientchecks.observe(state, LABEL, routing.record(dict(payload, result='passed'), current, 16))
+        self.assertFalse(clientchecks.status(state, current)['retests'])
+
+    def test_retest_changed_path_on_legacy_policy_retains_original_veto(self):
+        old = self.check()
+        failed = dict(time=3, manual=True, fingerprint=old['legacy_fingerprint'],
+                      policy_id=old['legacy_policy_id'], result='failed', scenario='down', family=4, device='A')
+        state = dict(records=[failed])
+        clientchecks.restore(state, LABEL)
+        self.nat[0] = NAT.replace('1024:65535', '49152:65535')
+        new = self.check()
+        self.assertTrue(clientchecks.status(state, new)['retests'])
+        passed = routing.record(dict(failed, result='passed', fingerprint=new['fingerprint']), new, 4)
+        clientchecks.observe(state, LABEL, passed, new)
+        self.assertFalse(clientchecks.status(state, new)['retests'])
+        self.assertTrue(clientchecks.status(state, old)['retests'])
 
     def test_reject_wrong_tag_protocol_gateway_inversion_and_shadow(self):
         for old, new in [(WAN, WAN.replace('tagged', '! tagged')), (WAN, WAN.replace('inet', 'inet proto tcp')),

@@ -1,4 +1,8 @@
-"""Replay synthetic model data from e6f7135 (0.6.3) and e60c115 (0.6.4).
+"""Replay synthetic 0.6.3, 0.6.4 and 0.6.5 model data.
+
+upgrade-065.json includes the original guard/peer journals, repair and ban
+records, an orphaned error and a paused profile with an unresolved leak.
+Run capture_upgrade_065.py from a checkout containing 0cf0acc to reproduce.
 
 upgrade.json was captured with the original test_quantum.ProtectedRotation,
 sequential UUIDs and revisions, MTU 1396, 05:15 schedule and threshold 2.
@@ -18,16 +22,32 @@ from unittest.mock import patch
 
 import test_engine as base
 import test_quantum as pq
+import test_protected_operations as protected
 from main import Service
 import quantum
 from storage import Store
 
 
+VERSIONS = ('0.6.3', '0.6.4', '0.6.5')
+
+
+def old_snapshot(name):
+    fixture = json.loads(Path(__file__).with_name('upgrade-065.json').read_text())
+    if fixture['commit'] != '0cf0accd75e1bd01a84e1afba276750c680036f9':
+        raise ValueError('Unexpected fixture source')
+    return fixture[name]
+
+
 class Upgrade(unittest.TestCase):
     @contextmanager
     def installation(self, version, mode, *, interrupted=False, paused=False):
-        fixture = json.loads(Path(__file__).with_name('upgrade.json').read_text())
-        data = fixture[mode]
+        if version == '0.6.5':
+            item = old_snapshot(mode)
+            fixture = dict(profile=item['active'], guard=item['guard'], state={})
+            data = dict(state=item['state'], journal=item['journal-job'])
+        else:
+            fixture = json.loads(Path(__file__).with_name('upgrade.json').read_text())
+            data = fixture[mode]
         job = data['journal']['payload']
         key, paired = job['id'], mode == 'pair'
         profile = dict(fixture['profile'], id=key, quantum=paired)
@@ -42,7 +62,7 @@ class Upgrade(unittest.TestCase):
             for record in state['records']:
                 record['protection_id'] = None
         # A different relay pair is still serving a temporary ban.
-        state['blocked']['gb-xxx-wg-005|fi-xxx-wg-008'] = lab.now + 600
+        state['blocked'].setdefault('gb-xxx-wg-005|fi-xxx-wg-008', lab.now + 600)
         with tempfile.TemporaryDirectory() as root, \
                 patch.object(base, 'PEER', profile['peer']), patch.object(base, 'SERVER', profile['server']), \
                 patch.object(pq, 'PEER', profile['peer']), patch.object(pq, 'SERVER', profile['server']), \
@@ -58,7 +78,7 @@ class Upgrade(unittest.TestCase):
             yield service, lab, key, job
 
     def test_passive_open_preserves_active_paused_draft_schedule_approval_and_session(self):
-        for version, mode, paused in product(('0.6.3', '0.6.4'), ('plugin', 'pair'), (True, False)):
+        for version, mode, paused in product(VERSIONS, ('plugin', 'pair'), (True, False)):
             with self.subTest(version=version, mode=mode, paused=paused), \
                     self.installation(version, mode, paused=paused) as (service, lab, key, job):
                 if paused:
@@ -96,7 +116,7 @@ class Upgrade(unittest.TestCase):
                                                          lambda *_: receipt['local']), receipt)
 
     def test_recover_original_unmodified_journal_once_after_volatile_state_loss(self):
-        for version, mode in product(('0.6.3', '0.6.4'), ('plugin', 'pair')):
+        for version, mode in product(VERSIONS, ('plugin', 'pair')):
             with self.subTest(version=version, mode=mode), \
                     self.installation(version, mode, interrupted=True) as (service, lab, key, job), \
                     patch('quantum.available', return_value=mode == 'pair'):
@@ -115,13 +135,18 @@ class Upgrade(unittest.TestCase):
                 state = store.read(key)
                 for field in ('baseline', 'managed', 'good', 'records', 'blocked', 'day', 'mtu'):
                     self.assertEqual(state.get(field), before.get(field), field)
+                if version == '0.6.5':
+                    self.assertEqual(len(state['backoff']['repairs']), 1)
+                    self.assertEqual(state['backoff'], before['backoff'])
+                    self.assertEqual(state['repair_cycle'], before['repair_cycle'])
+                    self.assertEqual(state['relay_binding'], before['relay_binding'])
                 actions = lab.actions.copy()
                 service.engine(service.row(key)).recover()
                 self.assertEqual(lab.actions, actions)
                 self.assertEqual(len(lab.exchanges), int(mode == 'pair'))
 
     def test_unverified_pair_on_boot_blocks_rekey_without_downgrade(self):
-        for version in ('0.6.3', '0.6.4'):
+        for version in VERSIONS:
             with self.subTest(version=version), self.installation(version, 'pair') as (service, lab, key, job), \
                     patch('quantum.available', return_value=False):
                 lab.running = False
@@ -134,7 +159,7 @@ class Upgrade(unittest.TestCase):
                 self.assertEqual(eng.state['mtu']['original'], 1396)
 
     def test_interrupted_pair_can_resume_after_authorized_helper_verification(self):
-        for version in ('0.6.3', '0.6.4'):
+        for version in VERSIONS:
             with self.subTest(version=version), \
                     self.installation(version, 'pair', interrupted=True) as (service, lab, key, job):
                 with patch('quantum.available', return_value=False):
@@ -154,3 +179,104 @@ class Upgrade(unittest.TestCase):
                 self.assertFalse(service.store.read('journal-' + key))
                 self.assertFalse(service.store.read(key).get('critical'))
                 self.assertEqual(service.store.read(key)['mtu']['original'], 1396)
+
+
+class Original065(unittest.TestCase):
+    def replay(self, name):
+        saved = old_snapshot(name)
+        key, active = saved['id'], saved['active']
+        for module in (base, pq):
+            self.enterContext(patch.object(module, 'PEER', active['peer']))
+            self.enterContext(patch.object(module, 'SERVER', active['server']))
+        self.enterContext(patch.object(base, 'GATEWAY', active['gateway4']))
+        self.enterContext(patch.dict(base.PROFILE, server=active['server'],
+                                     peer=active['peer'], gateway4=active['gateway4']))
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        store = Store(root + '/conf', root + '/run')
+        if name == 'negative':
+            t = protected.ProtectedOperations()
+            self.addCleanup(t.doCleanups)
+            t.setUp()
+            self.assertEqual(t.key, key)
+            service, lab = t.service, t.lab
+            service.store = store
+            lab.now = saved['state']['records'][1]['time'] + active['retention'] * 86400 + 1
+        else:
+            lab = pq.QuantumLab()
+            lab.now = saved['time']
+            service = Service(store, lab.native, lab, lab, lambda: lab.now, self.fail,
+                              audit=lab.audit, alert=lambda *_: None)
+        lab.values = saved['values']
+        lab.rows = {key: dict(id=key, active=active, draft=active | saved.get('draft', {}),
+                              rev=saved['rev'], guard=saved['guard'], paused=saved['paused'])}
+        service.store.write(key, saved['state'])
+        if 'guard-job' in saved:
+            service.store.write('guard-' + key, saved['guard-job'])
+        return service, lab, key
+
+    def read_only(self, service):
+        def files():
+            return {path: path.read_bytes() for folder in (service.store.durable, service.store.run)
+                    for path in folder.glob('*.json')}
+        before = files()
+        row, = service.index()['profiles']
+        service.request('dashboard', {})
+        self.assertEqual(files(), before)
+        return row
+
+    def test_expired_leak_before_first_trim_paused_with_draft(self):
+        service, lab, key = self.replay('negative')
+        original = copy.deepcopy(lab.rows)
+        for start in range(3):
+            if start:
+                service.tick(boot=True)
+            row = self.read_only(service)
+            self.assertTrue(row['paused'])
+            self.assertNotEqual(row['active']['at'], '09:00')
+            self.assertEqual(row['draft']['at'], '09:00')
+            self.assertTrue(row['state']['guard_loaded'])
+            engine = service.engine(service.row(key))
+            inv = engine.inspect()
+            self.assertFalse(engine.review(engine.audit(engine.p, inv), inv)['verified'])
+            self.assertFalse(row['state']['active_review']['verified'])
+            self.assertEqual(row['state']['active_review']['retests'],
+                             [dict(scenario='silent', device='A', family=4)])
+            state = service.store.read(key)
+            if start == 0:
+                self.assertNotIn('client_checks', state)
+                self.assertEqual(len(state['records']), 3)
+            elif start == 1:
+                self.assertEqual([r['scenario'] for r in state['records']], ['review'])
+                self.assertEqual(len(state['client_checks']['open']), 1)
+                migrated = state
+            else:
+                self.assertEqual(state, migrated)
+            self.assertEqual(lab.rows, original)
+            self.assertEqual(lab.actions + lab.exchanges, [])
+
+    def test_uncertain_guard_keeps_revocation_through_restarts(self):
+        service, lab, key = self.replay('guard')
+        job = service.store.read('guard-' + key)
+        self.assertEqual(job['payload']['phase'], 'uncertain')
+        for _ in range(2):
+            row = self.read_only(service)
+            self.assertEqual(row['state']['critical'], 'guard_unconfirmed')
+            self.assertFalse(row['state']['guard_loaded'])
+            self.assertEqual(row['state']['guard_status'], 'unconfirmed')
+            service.tick(boot=True)
+            self.assertEqual(service.store.read('guard-' + key), job)
+            state = service.store.read(key)
+            self.assertEqual([r.get('revoked') for r in state['records']], [True, True])
+            self.assertEqual(state['protection'], '')
+            self.assertEqual(lab.actions + lab.exchanges, [])
+
+    def test_orphan_after_old_resume_never_silently_clears(self):
+        service, lab, key = self.replay('orphan')
+        for _ in range(2):
+            self.assertFalse(service.store.read('journal-' + key))
+            row = self.read_only(service)
+            self.assertEqual(row['state']['critical'], 'orphan_critical')
+            self.assertFalse(row['state']['journal_own'])
+            service.tick(boot=True)
+            self.assertEqual(service.store.read(key)['critical'], 'wg_device_missing')
+            self.assertEqual(lab.actions + lab.exchanges, [])

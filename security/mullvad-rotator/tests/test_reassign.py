@@ -1,6 +1,7 @@
 """Only the proven owner may explicitly replace a vanished relay."""
 import copy
 import unittest
+from unittest.mock import patch
 
 import test_engine as base
 import test_rescue as rescue
@@ -13,6 +14,8 @@ class Reassignment(unittest.TestCase):
         f = rescue.Rescue()
         self.addCleanup(f.doCleanups)
         f.start(watchdog=True, **opts)
+        if opts.get('quantum'):
+            self.enterContext(patch('companion.status', return_value='verified'))
         f.outcomes = []
         f.lab.version = 'a' * 64
         self.relays = copy.deepcopy(base.ALL)
@@ -232,3 +235,12 @@ class Reassignment(unittest.TestCase):
                 f.service.resume_journal(f.key, self.args['rev'])
                 self.assertEqual(f.lab.actions, actions)
                 self.assertEqual(f.engine().state['good'], f.lab.values)
+
+    def test_held_helper_cannot_offer_reassignment_under_pq(self):
+        f = self.start(quantum=True)
+        for helper in ('checking', 'interrupted', 'incomplete', 'failed'):
+            with patch('companion.status', return_value=helper):
+                state = f.service.index()['profiles'][0]['state']
+                self.assertFalse(state['reassignment']['allowed'])
+                self.assertEqual(state['reassignment']['reason'], 'quantum_unavailable')
+        f.unchanged()

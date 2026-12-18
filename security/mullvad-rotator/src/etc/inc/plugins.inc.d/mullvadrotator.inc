@@ -92,7 +92,7 @@ function mullvadrotator_probe_rules(Plugin $fw, stdClass $guard, string $tag): v
 }
 
 /** A match only marks traffic. Native firewall policy still decides whether to pass the client. */
-function mullvadrotator_firewall(Plugin $fw): void
+function mullvadrotator_firewall(Plugin $fw, string $directory = '/conf/mullvadrotator'): void
 {
     $root = Config::getInstance()->object();
     foreach ($root->OPNsense->MullvadRotator->profiles->profile ?? [] as $profile) {
@@ -104,6 +104,18 @@ function mullvadrotator_firewall(Plugin $fw): void
         if ($guard === null) {
             continue;
         }
+        // Recreate the quarantine on every filter build, including the first
+        // boot filter. Never obtain a rule selector from the marker itself.
+        $path = $directory . '/gate-' . $id . '.json';
+        $gate = null;
+        if (file_exists($path) || is_link($path)) {
+            $helper = __DIR__ . '/../../../opnsense/scripts/MullvadRotator/guards.php';
+            if (is_file($helper)) {
+                require_once $helper;
+            }
+            $gate = function_exists('MullvadRotator\clientGate')
+                ? MullvadRotator\clientGate($directory, $id, (array)$guard) : [];
+        }
         $tag = 'MV_NO_WAN_' . strtoupper(substr(str_replace('-', '', $id), 0, 12));
         foreach ($guard->sources as $index => $ip) {
             $base = [
@@ -111,6 +123,21 @@ function mullvadrotator_firewall(Plugin $fw): void
                 'to' => 'any', 'descr' => "Mullvad Rotator kill switch $ip",
                 '#ref' => 'ui/mullvadrotator/index?section=routing&profile=' . $id,
             ];
+            if ($gate !== null && ($gate['phase'] ?? '') !== 'opening') {
+                $token = $gate['token'] ?? 'unconfirmed';
+                $fw->registerFilterRule(-1, [
+                    'type' => 'block', 'quick' => true, 'direction' => 'in', 'interface' => $guard->lan,
+                    'from' => $ip, 'descr' => "Mullvad Rotator pending verification $ip",
+                    'label' => substr(hash('sha256', "gate-v1:$id:$token:$ip"), 0, 32),
+                ] + $base);
+                // Prevent a fresh inbound flow to exactly this client from
+                // opening reverse state before it reaches the LAN chain.
+                $fw->registerFilterRule(-1, [
+                    'type' => 'block', 'quick' => true, 'direction' => 'in', 'from' => 'any', 'to' => $ip,
+                    'descr' => "Mullvad Rotator pending verification $ip",
+                    'label' => substr(hash('sha256', "gate-v1:to:$id:$token:$ip"), 0, 32),
+                ] + $base);
+            }
             // CE's automatic quick passes start at 1. Neither rule grants access.
             $fw->registerFilterRule(0, $base + [
                 'type' => 'match', 'direction' => 'in', 'quick' => false,

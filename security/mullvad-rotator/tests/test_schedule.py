@@ -102,7 +102,7 @@ class Schedule(unittest.TestCase):
                           server=str(uuid.uuid4()), peer=str(uuid.uuid4()), instance=9)
         self.lab.rows[key] = other
         self.service.kwargs['audit'] = lambda p, inv: (self.lab.audit(p, inv) if p['id'] == self.f.key
-                                                     else dict(sources=['10.0.0.4/32']))
+                                                     else dict(self.lab.audit(p, inv), sources=['10.0.0.4/32']))
         self.service.tick()
         self.service.tick()
         self.assertEqual(len(self.jobs('refresh')), 1)
@@ -143,7 +143,10 @@ class Schedule(unittest.TestCase):
             self.service.tick()
             self.worker('refresh', self.failure)
             self.assertFalse(self.jobs('scheduled'))
-            self.assertEqual(self.status()['schedule_status'], 'waiting_catalog')
+            self.assertEqual(self.status()['schedule_status'], 'waiting_catalog' if delay else 'catalog_exhausted')
+            if not delay:
+                self.assertEqual(self.status()['schedule_error'], self.failure)
+                self.assertIsNone(self.status()['next_run'])
             self.assertEqual(self.f.eng().state['day'], self.old)
             self.restart()
             self.lab.now += (delay or 1800) - 1
@@ -159,6 +162,7 @@ class Schedule(unittest.TestCase):
         self.assertEqual(len(self.lab.attempts), 1)
 
     def test_abandoned_fetch_expires_without_a_late_worker_racing_the_new_job(self):
+        self.service.monotonic = lambda: self.lab.now
         self.service.tick()
         old = self.jobs('refresh')[0]
         self.lab.now += TIMEOUT + 61
@@ -515,3 +519,376 @@ class Schedule(unittest.TestCase):
         self.service.tick()
         self.worker('scheduled')
         self.assertEqual(len(self.lab.attempts), 1)
+
+    def check_slots(self, late):
+        refresh_at, at = ('23:59', '23:59') if late else ('03:45', '04:00')
+        self.lab.rows[self.f.key]['active'].update(at=at, refresh_at=refresh_at)
+        attempts = []
+        for day in range(7, 11):
+            minutes = [(day, refresh_at), (day + 1, '00:00')] if late else [
+                (day, refresh_at), (day, '03:46'), (day, at), (day, '04:01')]
+            for date, clock in minutes:
+                self.lab.now = epoch(f'2026-07-{date:02}T{clock}')
+                self.service.tick()
+                for action in ('refresh', 'scheduled'):
+                    for job in self.jobs(action):
+                        self.service.worker(job)
+                        self.assertEqual(self.service.job(job)['status'], 'done')
+                if date == day and clock == at:
+                    attempts.append(len(self.lab.attempts))
+                    self.assertEqual(self.f.eng().state['day'], health.day(self.lab.now, TZ))
+        self.assertEqual(len(self.fetches), 4)
+        self.assertEqual(attempts, [1, 2, 3, 4], 'switch before local midnight')
+        self.assertEqual(len(self.lab.attempts), 4)
+
+    def test_daily_last_minute(self):
+        self.check_slots(True)
+
+    def test_daily_separate_slots(self):
+        self.check_slots(False)
+
+    def late(self, at='23:59', **kwargs):
+        self.lab.rows[self.f.key]['active'].update(at=at, refresh_at='23:59', **kwargs)
+        self.lab.now = epoch('2026-07-07T23:59')
+        self.service.tick()
+        job = self.jobs('refresh')[0]
+        self.assertEqual(self.service.request('refresh', {})['job'], job)
+        self.assertFalse(self.jobs('scheduled'))
+
+    def test_last_second_and_first_second_after_refresh(self):
+        for elapsed in (1, 59, 61):
+            with self.subTest(elapsed=elapsed):
+                if elapsed != 1:
+                    self.setUp()
+                self.late()
+                self.lab.now += elapsed
+                self.worker('refresh')
+                if elapsed < 60:
+                    self.worker('scheduled')
+                    self.assertEqual(len(self.lab.attempts), 1)
+                    self.assertEqual(self.f.eng().state['day'], '2026-07-07')
+                else:
+                    self.assertFalse(self.jobs('scheduled'))
+                    self.assertFalse(self.lab.actions)
+                    self.assertEqual(self.f.eng().state['day'], self.old)
+                    self.lab.now = epoch('2026-07-08T23:59')
+                    self.service.tick()
+                    self.worker('refresh')
+                    self.worker('scheduled')
+                    self.assertEqual(self.f.eng().state['day'], '2026-07-08')
+                self.assertEqual(len(self.lab.attempts), 1)
+
+    def test_new_midnight_slot_is_eligible_even_when_yesterday_expired(self):
+        self.late('00:00')
+        self.lab.now += 61
+        self.worker('refresh')
+        self.worker('scheduled')
+        self.assertEqual(self.f.eng().state['day'], '2026-07-08')
+
+    def test_recheck_pause_weekday_and_edited_slot_when_fetch_finishes(self):
+        for changes in (dict(paused=True), dict(active=dict(self.f.eng().p, days=[1])),
+                        dict(active=dict(self.f.eng().p, schedule=False)),
+                        dict(active=dict(self.f.eng().p, at='23:59', days=[3]))):
+            with self.subTest(changes=changes):
+                self.setUp()
+                self.late()
+                self.lab.rows[self.f.key].update(changes)
+                self.worker('refresh')
+                self.assertFalse(self.jobs('scheduled'))
+                self.assertFalse(self.lab.actions)
+
+    def test_slow_measurement_cannot_reserve_expired_day(self):
+        self.late()
+        self.worker('refresh')
+
+        def measure(*args):
+            self.lab.now += 61
+            return {}
+        self.lab.measure = measure
+        self.worker('scheduled', 'slot_expired')
+        self.assertFalse(self.lab.actions)
+        self.assertEqual(self.f.eng().state['day'], self.old)
+
+    def test_summary_or_watchdog_and_refresh_can_finish_either_way(self):
+        for task in ('summary', 'watchdog'):
+            for first in ('refresh', task):
+                with self.subTest(task=task, first=first):
+                    self.setUp()
+                    self.late(notify_channels=['native'], notify_summary='daily' if task == 'summary' else 'off',
+                              watchdog=task == 'watchdog')
+                    self.worker(first)
+                    self.worker(task if first == 'refresh' else 'refresh')
+                    self.worker('scheduled')
+                    self.assertEqual(len(self.lab.attempts), 1)
+
+    def check_retry(self, count, earlier=0):
+        for h in range(1, count + 1):
+            self.lab.now = epoch(f'2026-07-07T0{h}:00')
+            self.service.request('refresh', {})
+            self.worker('refresh')
+        self.lab.now = epoch('2026-07-07T03:45')
+        self.failure = 'catalog_network'
+        for delay in (300, 900, None):
+            self.service.tick()
+            self.worker('refresh', self.failure)
+            self.restart()
+            when = self.service.index()['catalog'].get('retry_at')
+            self.assertEqual(when, self.lab.now + delay if delay else None)
+            self.lab.now += (delay or 1800) - 1
+            self.service.tick()
+            self.assertFalse(self.jobs('refresh'))
+            self.lab.now += 1
+        self.assertEqual(len(self.fetches), earlier + count + 3)
+
+    def test_no_manual_refresh(self):
+        self.check_retry(0)
+
+    def test_one_success_before_failure(self):
+        self.check_retry(1)
+
+    def test_two_successes_before_failure(self):
+        self.check_retry(2)
+
+    def test_queued_worker_timeout_independent_of_backward_clock(self):
+        self.service.monotonic = lambda: 5
+        self.service.tick()
+        old = self.jobs('refresh')[0]
+        self.lab.now -= 1800
+        self.service.monotonic = lambda: 5 + TIMEOUT + 61
+        self.service.tick()
+        marker = self.service.index()['catalog']
+        self.assertEqual(marker['refresh_status'], 'failed')
+        self.assertEqual(marker['retry_at'], self.lab.now + 300)
+        self.lab.now += 300
+        self.service.tick()
+        self.worker('refresh')
+        self.worker('scheduled')
+        snapshot = self.f.store.read('refresh')
+        with self.assertRaisesRegex(ValueError, 'job_state'):
+            self.service.worker(old)
+        self.assertEqual(self.f.store.read('refresh'), snapshot)
+        self.assertEqual(len(self.fetches), 1)
+
+    def test_abandoned_running_worker_and_future_wallclock(self):
+        self.service.tick()
+        old = self.jobs('refresh')[0]
+        with patch.object(self.lab, 'refresh', side_effect=tx.Crash), self.assertRaises(tx.Crash):
+            self.service.worker(old)
+        self.lab.now -= 600
+        self.service.tick()
+        self.assertEqual(self.service.index()['catalog']['refresh_error'], 'timeout')
+        self.lab.now += 300
+        self.service.tick()
+        self.worker('refresh')
+        with self.assertRaisesRegex(ValueError, 'job_state'):
+            self.service.worker(old)
+        self.assertEqual(len(self.fetches), 1)
+
+    def test_live_worker_retains_lease_even_if_clock_and_mtime_disagree(self):
+        self.service.tick()
+        job = self.jobs('refresh')[0]
+        original = self.lab.refresh
+        def delayed(now):
+            path = self.f.store.path('job-' + job, True)
+            self.lab.now += 7200
+            self.service.monotonic = lambda: 999999999
+            os.utime(path, (now - 7200, now - 7200))
+            self.service.tick()
+            self.assertEqual(self.service.index()['catalog']['refresh_status'], 'running')
+            self.assertEqual(self.service.request('refresh', {})['job'], job)
+            self.assertFalse(self.jobs('refresh'))
+            return original(now)
+        self.lab.refresh = delayed
+        self.worker('refresh')
+        self.assertEqual(len(self.fetches), 1)
+        self.assertEqual(self.service.index()['catalog']['refresh_status'], 'success')
+
+    def test_terminal_catalog_problem_once_per_profile_then_manual_recovery(self):
+        for two_channels in (False, True):
+            with self.subTest(two_channels=two_channels):
+                if two_channels:
+                    self.setUp()
+                self.lab.rows[self.f.key]['active'].update(notify_channels=['native', 'ntfy'])
+                other = copy.deepcopy(self.lab.rows[self.f.key])
+                key = str(uuid.uuid4())
+                other.update(id=key)
+                for policy in (other['active'], other['draft']):
+                    policy.update(id=key, server=str(uuid.uuid4()), peer=str(uuid.uuid4()), instance=9)
+                if not two_channels:
+                    other['active']['notify_channels'] = []
+                self.lab.rows[key] = other
+                self.failure = 'catalog_network'
+                with patch('notifications._external',return_value=['ntfy']) as send:
+                    for delay in (300, 900, 0):
+                        self.service.tick()
+                        self.worker('refresh', self.failure)
+                        self.lab.now += delay
+                    keys = [key, self.f.key] if two_channels else [self.f.key]
+                    self.assertEqual(len(self.jobs('catalog_warning')), len(keys))
+                    self.service.tick()
+                    for job in self.jobs('catalog_warning'):
+                        self.service.worker(job)
+                        self.assertEqual(self.service.job(job)['status'], 'done')
+                    self.assertCountEqual([c.args[1]['profile'] for c in send.call_args_list], [k[:8] for k in keys])
+                    for call in send.call_args_list:
+                        self.assertEqual(call.args[1]['reason'], 'catalog_network')
+                    for _ in range(2):
+                        self.restart()
+                        self.service.tick(boot=True)
+                        self.service.tick()
+                        self.assertFalse(self.f.jobs)
+                        for k in keys:
+                            self.assertEqual(self.f.store.read('bell-catalog-' + k, True)['reason'], self.failure)
+                    self.assertEqual(send.call_count, len(keys))
+                    self.failure = ''
+                    self.service.request('refresh', {})
+                    self.worker('refresh')
+                    self.assertEqual(len(self.jobs('scheduled')), 2)
+                    for k in keys:
+                        self.assertFalse(self.f.store.read('bell-catalog-' + k, True))
+                        self.assertFalse(self.f.store.read('notified-' + k).get('catalog'))
+                    self.assertFalse(self.service.index()['catalog']['exhausted'])
+                    self.assertFalse(self.lab.actions)
+
+    def test_legacy_attempts_are_bounded_and_gets_do_not_migrate(self):
+        now = self.lab.now
+        original = dict(job=str(uuid.uuid4()), status='failed', finished=now,
+                        last_success=now - 300, attempts=[now - 600, now - 300, now], error='catalog_network')
+        self.f.store.write('refresh', original)
+        self.assertEqual(self.service.index()['catalog']['retry_at'], now + 300)
+        self.assertEqual(self.f.store.read('refresh'), original)
+        self.failure = 'catalog_network'
+        for delay in (300, 900):
+            self.lab.now += delay
+            self.service.tick()
+            self.worker('refresh', self.failure)
+            self.restart()
+        self.assertTrue(self.service.index()['catalog']['exhausted'])
+        self.assertNotIn('attempts', self.f.store.read('refresh'))
+        self.assertEqual(len(self.f.store.read('refresh')['failures']), 3)
+
+    def test_failed_series_resets_and_daily_fetch_after_early_recovery(self):
+        self.lab.now = epoch('2026-07-07T01:00')
+        self.failure = 'catalog_network'
+        self.service.request('refresh', {})
+        self.worker('refresh', self.failure)
+        self.lab.now += 60
+        self.failure = ''
+        self.service.request('refresh', {})
+        self.worker('refresh')
+        self.restart()
+        self.check_retry(0, earlier=2)
+
+    def test_timezone_changed_during_measurement_prevents_write(self):
+        self.late()
+        self.worker('refresh')
+        native = self.lab.native
+        zone = TZ
+        def clock_zone(op, **kwargs):
+            data = native(op, **kwargs)
+            if op in ('check', 'inventory'):
+                data['timezone'] = zone
+            return data
+
+        self.service.native = clock_zone
+        def change(*args):
+            nonlocal zone
+            zone = 'UTC'
+            return {}
+        self.lab.measure = change
+        self.worker('scheduled', 'slot_expired')
+        self.assertFalse(self.lab.actions)
+        self.assertEqual(self.f.eng().state['day'], self.old)
+
+    def test_another_refresh_while_same_second_rotation_deferred(self):
+        self.lab.now = epoch('2026-07-07T23:59')
+        self.lab.rows[self.f.key]['active'].update(at='23:59', refresh_at='03:45')
+        self.fetched = epoch('2026-07-07T10:00')
+        self.f.store.write('refresh', dict(status='success', job=str(uuid.uuid4()), last_success=self.fetched))
+        self.service.tick()
+        self.service.request('refresh', {})
+        self.worker('scheduled', 'catalog_waiting')
+        self.worker('refresh')
+        self.worker('scheduled')
+        self.assertEqual(len(self.lab.attempts), 1)
+
+    def test_lost_429_marker_keeps_persisted_header_without_a_new_request(self):
+        cache = catalog.Catalog(self.f.store.durable, Transport())
+        self.service.cache = cache
+        self.service.tick()
+        old = self.jobs('refresh')[0]
+        def late(now):
+            cache.backoff.write_text(str(now + 3660))
+            raise tx.Crash()
+        with patch.object(cache, 'refresh', side_effect=late), self.assertRaises(tx.Crash):
+            self.service.worker(old)
+        self.restart()
+        self.service.cache = cache
+        self.lab.now += 300
+        self.service.tick()
+        self.assertFalse(self.jobs('refresh'))
+        with self.assertRaisesRegex(ValueError, 'catalog_rate_limit'):
+            self.service.request('refresh', {})
+        self.assertEqual(self.service.index()['catalog']['manual_after'], self.lab.now + 3360)
+
+    def test_interrupted_preflight_cannot_leave_running_status_after_backward_jump(self):
+        self.service.monotonic = lambda: 10
+        self.service.tick()
+        self.worker('refresh')
+        with patch.object(self.lab, 'measure', side_effect=tx.Crash), self.assertRaises(tx.Crash):
+            self.worker('scheduled')
+        self.assertEqual(self.status()['schedule_status'], 'running')
+        self.lab.now -= 600
+        self.service.monotonic = lambda: TIMEOUT + 80
+        self.assertNotEqual(self.status()['schedule_status'], 'running')
+        self.assertFalse(self.lab.actions)
+
+    def test_released_fetch_cannot_publish_cache_backoff_budget_or_schedule(self):
+        from main import Service
+        for status in (200, 429):
+            with self.subTest(status=status):
+                if status == 429:
+                    self.setUp()
+                service = Service(self.f.store, backend=self.lab.native, probes=self.lab, clock=lambda: self.lab.now,
+                                  spawn=self.f.jobs.append, audit=self.lab.audit)
+                transport = Transport()
+                service.cache.opener = transport
+                original = self.f.store
+                newer = dict(status='success', job=str(uuid.uuid4()), failures=[], last_success=self.lab.now)
+                def stale_response(request, timeout):
+                    # Administrative state replacement while HTTP is in flight.
+                    original.write('refresh', newer)
+                    return Reply(status=status)
+                transport.open = stale_response
+                job = service.request('refresh', {})['job']
+                service.worker(job)
+                self.assertEqual(service.job(job)['error'], 'job_state')
+                self.assertEqual(original.read('refresh'), newer)
+                self.assertFalse(service.cache.cache.exists())
+                self.assertFalse(service.cache.backoff.exists())
+                self.assertEqual(self.f.jobs, [job])
+
+    def test_owner_can_publish_429_then_verified_cache_via_worker(self):
+        from main import Service
+        service = Service(self.f.store, backend=self.lab.native, probes=self.lab, clock=lambda: self.lab.now,
+                          spawn=self.f.jobs.append, audit=self.lab.audit)
+        transport = Transport()
+        service.cache.opener = transport
+        transport.response = Reply(status=429)
+        transport.response.headers['Retry-After'] = '611'
+        service.tick()
+        job = self.jobs('refresh')[0]
+        service.worker(job)
+        self.assertEqual(service.job(job)['error'], 'catalog_rate_limit')
+        self.assertEqual(service.cache.retry_after(), self.lab.now + 611)
+        self.assertEqual(service.refresh_state(TZ)['retry_at'], self.lab.now + 611)
+        self.assertFalse(service.cache.cache.exists())
+        self.lab.now += 611
+        transport.response = Reply()
+        service.tick()
+        job = self.jobs('refresh')[0]
+        service.worker(job)
+        self.assertEqual(service.job(job)['status'], 'done')
+        self.assertEqual(service.cache.load(self.lab.now)['version'], service.job(job)['result']['version'])
+        self.assertEqual(service.refresh_state(TZ)['failures'], [])
+        self.assertEqual(len(self.jobs('scheduled')), 1)

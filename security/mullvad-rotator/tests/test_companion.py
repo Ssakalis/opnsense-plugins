@@ -375,3 +375,148 @@ class InstallHelper(unittest.TestCase):
         self.installed['%Fp|%Fs'] = '/extra|1$' + 'a' * 64
         self.assertFalse(c.quantum.available())
         self.version.assert_not_called()
+
+    def fail_add(self, *, files=(), crash=False):
+        def command(*args, **kwargs):
+            if args[0] != 'add':
+                return self.command(*args, **kwargs)
+            self.calls.append(args)
+            self.assertEqual(self.store.read(c.CHECK)['state'], 'checking')
+            for path in files:
+                path.write_bytes(b'unknown')
+                path.chmod(0o755)
+            if crash:
+                raise SystemExit
+            raise subprocess.CalledProcessError(1, args)
+
+        with patch.object(c, 'pkg', side_effect=command):
+            if crash:
+                with self.assertRaises(SystemExit):
+                    c.install(self.store)
+            else:
+                with self.assertRaisesRegex(ValueError, 'quantum_install'):
+                    c.install(self.store)
+        self.owner = ''
+        self.store = Store(self.store.durable, self.root / 'boot')
+        self.service.store = self.store
+
+    def test_failed_add_without_registration_requires_a_separate_confirmed_retry(self):
+        self.fail_add()
+        before = self.store.path(c.CHECK, False).read_bytes()
+        inventory = dict(self.native.native('inventory'), supported=True)
+        with patch.object(self.service, 'native', side_effect=lambda op: inventory if op == 'inventory'
+                          else self.native.native(op)):
+            for _ in range(2):
+                info = self.service.index()
+                self.assertEqual(info['quantum_helper'], 'interrupted')
+                self.assertTrue(info['quantum_installable'])
+                self.assertFalse(info['quantum_available'])
+            job = self.service.request('installhelper', dict(confirm=True, verify_only=True))['job']
+            self.service.worker(job)
+            self.assertEqual(self.service.job(job)['error'], 'quantum_verify')
+            self.assertEqual(before, self.store.path(c.CHECK, False).read_bytes())
+            self.assertEqual(sum(call[0] == 'add' for call in self.calls), 1)
+            self.version.assert_not_called()
+            self.owner = 'security/' + c.NAME
+            job = self.service.request('installhelper', dict(confirm=True))['job']
+            self.service.worker(job)
+            self.assertEqual(self.service.job(job)['status'], 'done')
+        self.assertEqual(c.status(self.store), 'verified')
+        self.assertEqual(sum(call[0] == 'add' for call in self.calls), 2)
+        self.assertEqual(self.version.call_count, 1)
+        self.assertEqual(self.native.actions, [])
+
+    def test_interrupted_add_without_files_requires_a_still_trusted_feed(self):
+        self.fail_add(crash=True)
+        self.assertEqual(c.status(self.store), 'interrupted')
+        self.assertFalse(c.quantum.available())
+        self.assertTrue(c.installable(self.store))
+        self.key.write_bytes(b'changed')
+        self.assertFalse(c.installable(self.store))
+        with self.assertRaisesRegex(ValueError, 'quantum_repo'):
+            c.install(self.store)
+        self.assertEqual(sum(call[0] == 'add' for call in self.calls), 1)
+        self.assertEqual(self.store.read(c.CHECK)['state'], 'checking')
+        self.version.assert_not_called()
+
+    def test_partial_unregistered_install_never_becomes_manual_or_overwritten(self):
+        self.fail_add(files=[c.quantum.HELPER], crash=True)
+        before = self.store.path(c.CHECK, False).read_bytes()
+        self.assertEqual(c.status(self.store), 'incomplete')
+        self.assertFalse(c.quantum.available())
+        self.assertFalse(c.installable(self.store))
+        with self.assertRaisesRegex(ValueError, 'quantum_conflict'):
+            c.install(self.store)
+        with self.assertRaisesRegex(ValueError, 'quantum_verify'):
+            c.recheck(self.store)
+        self.assertEqual(before, self.store.path(c.CHECK, False).read_bytes())
+        self.assertEqual(c.quantum.HELPER.read_bytes(), b'unknown')
+        self.assertEqual(sum(call[0] == 'add' for call in self.calls), 1)
+        self.version.assert_not_called()
+        # Emulate a separate, operator-reviewed repair from the matching signed package.
+        self.owner = 'security/' + c.NAME
+        self.command('add', '-I', 'fixture')
+        self.assertFalse(c.quantum.available())
+        self.version.assert_not_called()
+        c.recheck(self.store)
+        self.assertEqual(c.status(self.store), 'verified')
+        self.assertEqual(self.version.call_count, 1)
+
+    def test_helper_registration_is_rechecked_before_executing_protocol(self):
+        self.command('add', '-I', 'fixture')
+
+        def command(*args, **kwargs):
+            result = self.command(*args, **kwargs)
+            if args[0] == 'check':
+                self.installed['%At=%Av'] = self.command('query', '%At=%Av', c.NAME).replace('a'*40, 'b'*40)
+            return result
+
+        with patch.object(c, 'pkg', side_effect=command), self.assertRaisesRegex(ValueError, 'quantum_verify'):
+            c.recheck(self.store)
+        self.version.assert_not_called()
+        self.assertFalse(c.quantum.available())
+        self.assertEqual(self.store.read(c.CHECK)['state'], 'failed')
+
+    def test_file_appearing_while_writing_marker_blocks_add(self):
+        write = self.store.write
+
+        def concurrent(key, payload, *args):
+            write(key, payload, *args)
+            if key == c.CHECK and payload['state'] == 'checking':
+                c.quantum.HELPER.write_bytes(b'unknown')
+
+        with patch.object(self.store, 'write', side_effect=concurrent), self.assertRaisesRegex(ValueError, 'quantum_install'):
+            c.install(self.store)
+        self.assertEqual(c.quantum.HELPER.read_bytes(), b'unknown')
+        self.assertEqual(c.status(self.store), 'incomplete')
+        self.assertFalse(any(args[0] == 'add' for args in self.calls))
+        self.version.assert_not_called()
+
+    def test_old_ambiguous_marker_cannot_trigger_install_or_execution(self):
+        for state in ('failed', 'checking'):
+            with self.subTest(state=state):
+                self.store.write(c.CHECK, dict(state=state))
+                self.assertEqual(c.status(self.store), 'incomplete')
+                self.assertFalse(c.installable(self.store))
+                with self.assertRaisesRegex(ValueError, 'quantum_repo'):
+                    c.install(self.store)
+                self.assertFalse(c.quantum.available())
+                self.assertEqual(self.store.read(c.CHECK), dict(state=state))
+                self.assertFalse(any('fetch' in args or 'add' in args for args in self.calls))
+                self.version.assert_not_called()
+
+    def test_known_bad_check_cannot_turn_into_an_install_after_package_removal(self):
+        self.command('add', '-I', 'fixture')
+        self.corrupt = True
+        with self.assertRaisesRegex(ValueError, 'quantum_verify'):
+            c.recheck(self.store)
+        self.registered = False
+        for path in (c.quantum.HELPER, c.NOTICES):
+            path.unlink()
+        self.assertEqual(c.status(self.store), 'incomplete')
+        self.assertFalse(c.installable(self.store))
+        self.assertFalse(c.quantum.available())
+        with self.assertRaisesRegex(ValueError, 'quantum_repo'):
+            c.install(self.store)
+        self.assertEqual(sum(call[0] == 'add' for call in self.calls), 1)
+        self.version.assert_not_called()

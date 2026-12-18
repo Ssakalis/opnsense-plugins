@@ -765,6 +765,7 @@ class Transaction(unittest.TestCase):
         self.assertEqual(self.lab.values, prior)
 
     def test_clean_job_output_and_queued_timeout(self):
+        self.service.monotonic = lambda: self.lab.now
         args = dict(id=self.key, rev=self.eng().row['rev'])
         submitted = self.service.request('audit', args)
         self.lab.now += 601
@@ -939,6 +940,52 @@ class Transaction(unittest.TestCase):
         self.assertNotIn('NEVER', path.read_text())
         self.act('clear')
         self.assertFalse(self.eng().state['history'])
+
+
+    def test_failed_client_retest_write_cannot_clear_durable_block(self):
+        self.activate()
+        row = dict(fingerprint='lab', family=4, result='leak', scenario='down', device='B')
+        self.act('record', record=row)
+        before = self.store.path(self.key, False).read_bytes()
+        original = self.store.write
+
+        def full(key, data, volatile=False):
+            if key == self.key and not volatile:
+                raise OSError('disk full')
+            original(key, data, volatile)
+
+        with patch.object(self.store, 'write', full), self.assertRaises(OSError):
+            self.act('record', record=dict(row, result='passed'))
+        self.assertEqual(self.store.path(self.key, False).read_bytes(), before)
+        self.restart()
+        self.assertEqual(self.act('audit')['retests'], [dict(scenario='down', device='B', family=4)])
+        self.assertEqual(self.store.read(self.key)['records'][-1]['result'], 'leak')
+
+    def test_client_failure_recheck_never_grants_or_revokes_the_other_family(self):
+        self.activate()
+        failed = dict(fingerprint='lab', family=4, result='failed', scenario='down', device='A')
+        self.act('record', record=failed)
+        report = self.act('record', record=dict(failed, result='passed'))
+        self.assertFalse(report['verified'])
+        self.assertEqual(report['review']['6'], ['passed'])
+        review = dict(failed, result='passed', scenario='review', device='admin')
+        self.assertTrue(self.act('record', record=review)['verified'])
+        self.act('clear')
+        self.assertFalse(self.act('record', record=review)['verified'])
+
+    def test_aged_client_failure_blocks_daily_rotation_before_reservation(self):
+        self.activate()
+        self.act('record', record=dict(fingerprint='lab', family=6, result='failed', scenario='down', device='A'))
+        self.act('clear')
+        self.setup_review()
+        self.lab.now += 86400
+        before = self.store.read(self.key)
+        writes = self.lab.actions.copy()
+        with self.assertRaisesRegex(ValueError, 'routing_conflict'):
+            self.act('scheduled')
+        self.assertEqual(self.lab.actions, writes)
+        self.assertEqual(self.store.read(self.key).get('day'), before.get('day'))
+        self.assertEqual(self.store.read(self.key).get('backoff'), before.get('backoff'))
 
 
 if __name__ == '__main__':

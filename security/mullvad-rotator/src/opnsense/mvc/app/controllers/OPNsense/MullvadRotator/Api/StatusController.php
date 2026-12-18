@@ -4,28 +4,53 @@ namespace OPNsense\MullvadRotator\Api;
 
 class StatusController extends BridgeController
 {
-    public function dashboardAction()
+    // Presentation only. The native dispatcher, CSRF check, throwReadOnly()
+    // and additional endpoint checks still authorize each individual request.
+    private function permissions(bool $widget): array
     {
-        $result = $this->dispatchRequest('dashboard', []);
-        if (!empty($result['ok'])) {
-            $acl = new \OPNsense\Core\ACL();
-            $user = $this->getUserName();
-            $result['can_operate'] = !$acl->hasPrivilege($user, 'user-config-readonly')
-                && $acl->isPageAccessible($user, '/api/mullvadrotator/service/rotate')
-                && $acl->isPageAccessible($user, '/api/mullvadrotator/service/check');
+        $acl = new \OPNsense\Core\ACL();
+        $user = $this->getUserName();
+        $writable = !$acl->hasPrivilege($user, 'user-config-readonly');
+        $can = static fn ($path) => $writable && $acl->isPageAccessible($user, '/api/' . $path);
+        $result = [];
+        $actions = $widget ? ['rotate', 'check'] : ['rotate', 'check', 'manual', 'restore', 'reassign', 'refresh', 'measure'];
+        foreach ($actions as $action) {
+            $result[$action] = $can('mullvadrotator/service/' . $action);
+        }
+        if (!$widget) {
+            foreach (['save', 'activate', 'pause', 'resume', 'remove', 'release', 'baseline', 'clear', 'record', 'notifytest'] as $action) {
+                $result[$action] = $can('mullvadrotator/settings/' . $action);
+            }
+            $result['installhelper'] = $writable && $this->mayInstallHelper();
+            $result['guard'] = $writable && $this->mayChangeGuard();
+            $result['tunnel'] = $can('wireguard/client/add_client/') && $can('wireguard/server/add_server/');
+            $result['gateway'] = $can('routing/settings/search_gateway/') && $can('routing/settings/add_gateway/');
         }
         return $result;
     }
 
-    public function indexAction()
+    private function withPermissions(array $result, bool $widget): array
     {
-        $result = $this->dispatchRequest('index', []);
         if (!empty($result['ok'])) {
-            $result['quantum_verifiable'] = $this->mayInstallHelper()
-                && !(new \OPNsense\Core\ACL())->hasPrivilege($this->getUserName(), 'user-config-readonly');
-            $result['quantum_installable'] = !empty($result['quantum_installable']) && $result['quantum_verifiable'];
+            $rights = $this->permissions($widget);
+            $result['permissions'] = $rights;
+            $result['can_operate'] = $rights['rotate'] && $rights['check'];
+            if (!$widget) {
+                $result['quantum_verifiable'] = $rights['installhelper'];
+                $result['quantum_installable'] = !empty($result['quantum_installable']) && $rights['installhelper'];
+            }
         }
         return $result;
+    }
+
+    public function dashboardAction()
+    {
+        return $this->withPermissions($this->dispatchRequest('dashboard', []), true);
+    }
+
+    public function indexAction()
+    {
+        return $this->withPermissions($this->dispatchRequest('index', []), false);
     }
 
     public function catalogAction($id = '')

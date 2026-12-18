@@ -121,3 +121,20 @@ class ProtectionScope(unittest.TestCase):
         self.assertTrue(routing.reusable([], self.report(), self.saved))
         f.tables['LOCAL'] += 'fd00:ab::/64\n'
         self.assertFalse(routing.reusable([], self.report(), self.saved))
+
+    def test_only_matching_family_and_client_can_resolve_a_fault(self):
+        import clientchecks
+        state = {}
+        clientchecks.restore(state, pf.LABEL)
+        for family, device, scenario, result in (
+                (6, 'A', 'silent', 'failed'), (4, 'A', 'silent', 'passed'), (6, 'B', 'silent', 'passed'),
+                (6, 'A', 'normal', 'passed'), (6, 'A', 'silent', 'untested'), (6, 'admin', 'review', 'passed')):
+            row = routing.record(dict(fingerprint=self.base['fingerprint'], family=family,
+                                 device=device, scenario=scenario, result=result), self.base, 1)
+            clientchecks.observe(state, pf.LABEL, row)
+        report = self.base | clientchecks.status(state, self.base)
+        self.assertEqual(report['retests'], [dict(device='A', family=6, scenario='silent')])
+        self.assertFalse(routing.reusable([], report, self.saved))
+        row = dict(row, scenario='silent', device='A')
+        clientchecks.observe(state, pf.LABEL, row)
+        self.assertTrue(routing.reusable([], self.base | clientchecks.status(state, self.base), self.saved))

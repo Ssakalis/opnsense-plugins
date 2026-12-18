@@ -11,6 +11,16 @@ quantum resistance is off by default and intended for lab use only.
 Plugin Changelog
 ================
 
+0.6.6
+
+* Keep unresolved client failures after history cleanup. Require a
+  matching retest and verify client isolation for non-reversible changes.
+* Recover interrupted transactions and local warnings after reboot.
+* Handle late catalogue updates, consecutive errors and lost workers.
+* Check active policy and user permissions. Protect unsaved wizard input.
+* Improve multihop retries and weekly sampling. Diagnose interrupted
+  helper installation. Recheck the optional package after upgrades.
+
 0.6.5
 
 * Recover interrupted kill switch changes and flag unconfirmed protection.

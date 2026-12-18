@@ -182,6 +182,7 @@ window.mvMullvad = function (context) {
     function suggestTunnels(box) {
         if (!box || !inventory.supported || !inventory.enabled || inventory.ha) return;
         if (!fresh()) {
+            if (!context.refresh) return;
             box.append(tools(button(t('Fetch catalogue and detect tunnels', 'Katalog laden und Tunnel erkennen'),
                 context.refresh), el('span', t('Downloads the public server list from Mullvad.',
                 'Lädt die öffentliche Serverliste von Mullvad.'))));

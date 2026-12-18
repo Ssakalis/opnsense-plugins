@@ -55,7 +55,7 @@ def _evidence(records, report, inventory, profile):
                 device=latest.get('device'), scenario=latest.get('scenario'))
 
 
-def _describe(service, row, now, relays, locations, fresh, waiting, helper):
+def _describe(service, row, now, relays, locations, fresh, waiting, helper, meta):
     eng = service.engine(row)
     p = eng.p
     state, live = eng.state, eng.live
@@ -66,24 +66,24 @@ def _describe(service, row, now, relays, locations, fresh, waiting, helper):
     check = checks[-1] if checks else {}
     watch = live.get('watchdog', {}).get('status', 'waiting') if running and p['watchdog'] else 'paused'
     guard_pending = eng.guard_pending()
-    critical = bool(guard_pending or state.get('critical') or state.get('quantum_pending')
-                    or service.store.path(eng.journal, False).exists())
+    journal = eng.journal_status(inv)
+    critical = bool(guard_pending or journal or state.get('quantum_pending'))
     pending = bool(state.get('quantum_pending') or (active and row['draft'] != row['active']))
     schedule = {}
     if running and not critical:
-        retry = service.refresh_state(inv['timezone']).get('retry_at') if waiting else None
-        schedule = service.schedule(eng, inv['timezone'], waiting, retry)
+        schedule = service.schedule(eng, inv['timezone'], waiting, meta)
     item = dict(
         id=row['id'], rev=row['rev'], name=p['name'], instance=p['instance'],
         multihop=p['multihop'], active=active, paused=row['paused'], pending=pending,
         status='manual' if critical or inv['issues'] else 'unverifiable',
         watchdog=watch, timezone=inv['timezone'], last_success=state.get('last_success'),
         next_run=schedule.get('next_run'), schedule_status=schedule.get('schedule_status'),
+        schedule_error=schedule.get('schedule_error'), catalog_success=meta.get('last_success'),
         samples=_samples(checks, now), check_time=check.get('time'), can_rotate=False,
         can_check=not (critical or inv['issues']), stale=True
     )
     if inv['issues'] or critical:
-        item['rotate_block'] = 'guard_unconfirmed' if guard_pending else 'manual_required'
+        item['rotate_block'] = 'guard_unconfirmed' if guard_pending else journal.get('critical', 'manual_required')
         return item
     peer = fields(inv, p)
     runtime = service.probes.snapshot(p, inv, peer)
@@ -111,12 +111,18 @@ def _describe(service, row, now, relays, locations, fresh, waiting, helper):
     elif confirmed.get('host') == pair[1]:
         item['confirmed'] = confirmed.get('time')
 
+    actions = eng.active_actions(report, inv, peer, runtime, fresh, relays, '', not p['quantum'] or helper())
+    reason = actions['rotate'] or ('draft_pending' if pending else '')
+    if reason:
+        item['rotate_block'] = reason
+    else:
+        item['can_rotate'] = True
     if not runtime.get('matches') or not runtime.get('loaded_endpoint'):
-        item.update(status='runtime', rotate_block='runtime_peer')
+        item['status'] = 'runtime'
         return item
     if active and p.get('quantum'):
         if runtime.get('quantum') is not True or runtime.get('quantum_suite') != quantum.SUITE:
-            item.update(status='runtime', rotate_block='runtime_peer')
+            item['status'] = 'runtime'
             return item
         item['quantum_suite'] = runtime['quantum_suite']
     if (check and check.get('runtime', {}).get('loaded_endpoint') == runtime['loaded_endpoint']
@@ -124,30 +130,6 @@ def _describe(service, row, now, relays, locations, fresh, waiting, helper):
             and 0 <= now - check['time'] <= max(600, 120 * p['interval'])):
         item['stale'] = False
         item['status'] = check['status']
-    # Keep the dashboard's extra operational restrictions separate from
-    # the same protection decision used for the active profile in the worker.
-    reason = report.get('guard_error')
-    if not reason:
-        if routing.blocked(state['records'], report):
-            reason = 'routing_conflict'
-        elif not report['probe_safe']:
-            reason = 'probe_path'
-        elif not report['verified']:
-            reason = 'manual_review_required'
-        elif not running:
-            reason = 'inactive'
-        elif pending:
-            reason = 'draft_pending'
-        elif not fresh:
-            reason = 'catalog_stale'
-        elif p.get('quantum') and not helper():
-            reason = 'quantum_unavailable'
-        elif not selection.managed_allowed(relays, peer, p):
-            reason = 'excluded_current'
-    if reason:
-        item['rotate_block'] = reason
-    else:
-        item['can_rotate'] = True
     return item
 
 
@@ -171,7 +153,7 @@ def dashboard(service):
     profiles = []
     for row in rows.values():
         try:
-            item = _describe(service, row, now, relays, locations, fresh, waiting, helper)
+            item = _describe(service, row, now, relays, locations, fresh, waiting, helper, meta)
         except (ValueError, KeyError, OSError):
             p = row['active'] or row['draft']
             item = dict(id=row['id'], name=p['name'], instance=p['instance'], status='unavailable')

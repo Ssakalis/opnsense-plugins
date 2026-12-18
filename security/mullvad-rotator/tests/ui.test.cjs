@@ -5,7 +5,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const {JSDOM} = require('jsdom');
 const read = file => fs.readFileSync(path.join(__dirname, '../src/opnsense', file), 'utf8');
-const {uuid,profile,badName,relay,server,inv,guardPlan,fullPlan} = require('./browser-fixture.cjs');
+const {allRights,activeActions,uuid,profile,badName,relay,server,inv,guardPlan,fullPlan} = require('./browser-fixture.cjs');
 const formXML = read('mvc/app/controllers/OPNsense/MullvadRotator/forms/profile.xml');
 const volt = read('mvc/app/views/OPNsense/MullvadRotator/index.volt');
 
@@ -62,9 +62,13 @@ async function page(lang = 'en-US', fresh = false, draft = false, variant = 'mul
     w.$ = {ajax:async request => {
         const endpoint = request.url.slice('/api/mullvadrotator/'.length);
         requests.push({endpoint,method:request.method || 'GET',body:request.data && JSON.parse(request.data)});
-        if (endpoint === 'status/index') return {ok:true,inventory:inv,notify_available:['native'],profiles:fresh ? [] : [status],
+        if (endpoint === 'status/index') {
+            const response = {ok:true,permissions:{...allRights},inventory:inv,notify_available:['native'],profiles:fresh ? [] : [status],
             settings_fields:['schedule','watchdog','target_ms','retention','preferred_hosts'],
             defaults:{...profile,multihop:false},catalog:{fetched:fresh ? 0 : 1000}, now:2000,...structuredClone(fixture)};
+            for (const row of response.profiles) row.state.actions ??= {...activeActions};
+            return response;
+        }
         const bound = (fixture.profiles || [status]).find(p=>p.id===endpoint.split('/')[2]);
         const scope = bound ? {id:bound.id,rev:bound.rev} : {};
         if (endpoint.startsWith('status/catalog')) return {ok:true,...scope,version:fixture.catalog?.version,fetched:fresh ? 0 : 1000,relays:fresh ? [] :
@@ -2350,6 +2354,337 @@ test('A mixed form UUID, catalogue version or incomplete history never becomes w
         assert.ok(button('Retry loading'));
         rotate().click();
         await tick();
+        assert.deepEqual(posts(),[]);
+    }
+});
+
+test('066 wizard keeps local input when the profile switch is cancelled', async t => {
+    const {w,get,button,select,picker,profiles:[,b],posts} = await switchPage(t);
+    button('Create tunnel').click();
+    await tick();
+    const input = () => [...get('tunnel_setup').querySelectorAll('input')]
+        .find(e => e.labels[0]?.textContent === 'Instance name');
+    input().value = 'Synthetic';
+    input().dispatchEvent(new w.Event('input',{bubbles:true}));
+    const original = picker().value;
+    let asks = 0;
+    w.confirm = () => { asks++; return false; };
+    select(b.id);
+    await tick();
+    assert.equal(asks, 1);
+    assert.equal(picker().value, original);
+    assert.ok(get('tunnel_setup')?.open);
+    assert.equal(input().value, 'Synthetic');
+    assert.deepEqual(posts(), []);
+    w.confirm = () => { asks++; return true; };
+    select(b.id);
+    await tick();
+    assert.equal(asks, 2);
+    assert.equal(picker().value, b.id);
+    assert.equal(get('name').value, b.draft.name);
+    assert.deepEqual(posts(), []);
+});
+
+for (const mode of ['catalog_stale','read_only','healthy']) {
+    test('066 action gate '+mode, async t => {
+        const profiles = profileSet();
+        const catalog = {version:'a'.repeat(64), fetched:1000};
+        if (mode === 'catalog_stale') catalog.error = 'catalog_stale';
+        const ui = await page('en',false,false,'multi',{
+            profiles, inventory:{...inv,servers:[...inv.servers,server(16,18,19)]},
+            catalog, can_operate:mode !== 'read_only'
+        });
+        t.after(() => ui.w.close());
+        const rotate = ui.button('Rotate now');
+        ui.w.confirm = () => true;
+        const enabled = !!rotate && !rotate.disabled && !rotate.hidden;
+        rotate?.click();
+        await tick();
+        const sent = ui.requests.filter(req=>req.method === 'POST').map(req=>req.endpoint);
+        assert.deepEqual([enabled,sent], mode === 'healthy' ? [true,['service/rotate']] : [false,[]]);
+    });
+}
+
+test('066 rights and fresh profile gates cover all POST controls, including keyboard events', async t=>{
+    for (const lang of ['en','de']) {
+        const denied = Object.fromEntries(Object.keys(allRights).map(k=>[k,false]));
+        const ui = await page(lang,false,false,'multi',{permissions:denied,profiles:profileSet(),
+            quantum_verifiable:true,quantum_helper:'unverified',quantum_installable:true});
+        t.after(()=>ui.w.close());
+        for (const title of lang==='de' ? ['Jetzt rotieren','Pausieren','Verlauf löschen','Befund speichern',
+            'Auf dieses Paar wechseln','Nur prüfen · ohne Reparatur','Paket erneut prüfen','Von Mullvad abrufen','Tunnel anlegen'] :
+            ['Rotate now','Pause','Clear history','Record observation','Switch to this pair','Check only · no repair',
+            'Recheck package','Fetch from Mullvad','Create tunnel']) {
+            const b = ui.button(title);
+            assert.ok(!b || b.disabled || b.hidden,title);
+            b?.dispatchEvent(new ui.w.MouseEvent('click',{bubbles:true}));
+        }
+        ui.get('name').value='should not write';
+        ui.get('name').dispatchEvent(new ui.w.Event('input'));
+        for (const b of ui.d.querySelectorAll('button.mv-save')) {
+            assert.ok(b.disabled);
+            b.dispatchEvent(new ui.w.KeyboardEvent('keydown',{key:'Enter'}));
+            b.click();
+        }
+        await tick();
+        assert.equal(ui.requests.filter(r=>r.method==='POST').length,0);
+    }
+    for (const update of ['permissions','actions','catalog']) {
+        const {rotate,intercept,posts}=await switchPage(t);
+        intercept((path,index)=>{
+            if (path==='status/index') {
+                if (update==='permissions') index.permissions.rotate=false;
+                if (update==='actions') index.profiles[0].state.actions.rotate='manual_review_required';
+                if (update==='catalog') index.catalog.error='catalog_stale';
+            }
+            return index;
+        });
+        rotate().click();
+        await tick();
+        assert.deepEqual(posts(),[]);
+        assert.ok(rotate().disabled);
+    }
+});
+
+test('066 missing action or capability fails closed',async t=>{
+    for (const fixture of [{permissions:{}},{profiles:profileSet().map(row=>({...row,state:{...row.state,actions:{}}}))}]) {
+        const ui=await page('en',false,false,'multi',fixture);
+        t.after(()=>ui.w.close());
+        const rotate=ui.button('Rotate now');
+        assert.ok(rotate.disabled);
+        rotate.click();
+        await tick();
+        assert.equal(ui.requests.filter(r=>r.method==='POST').length,0);
+    }
+});
+
+test('066 PQ interrupted install can retry only with permission and exact signed package, traces require manual repair',async t=>{
+    for (const lang of ['de','en']) {
+        const de=lang==='de';
+        for (const helper of ['incomplete','interrupted']) for (const allowed of [false,true]) {
+            const fixture={quantum_helper:helper,quantum_installable:allowed,quantum_verifiable:true};
+            const {w,get,button,requests}=await page(lang,true,false,'single',fixture);
+            t.after(()=>w.close());
+            assert.equal(button(de?'Paket erneut prüfen':'Recheck package'),undefined);
+            const install=button(de?'Hilfsprogramm installieren':'Install helper');
+            assert.equal(!!install,helper==='interrupted' && allowed);
+            assert.match(get('quantum_hint').textContent,de?/unvollständig|unterbrochen/:/incomplete|interrupted/i);
+            assert.ok(requests.every(r=>r.method==='GET'));
+            if (install) {
+                w.confirm=()=>false;
+                install.click();
+                await tick();
+                assert.ok(requests.every(r=>r.method==='GET'));
+                w.confirm=()=>true;
+                install.click();
+                await tick();
+                assert.deepEqual(requests.filter(r=>r.method==='POST'),[
+                    {endpoint:'settings/installhelper',method:'POST',body:{confirm:true}}]);
+            }
+        }
+    }
+});
+
+test('066 client retest and journal gates are distinct from stopped automation, DE/EN',async t=>{
+    for (const lang of ['de','en']) for (const gate of ['absent','loaded','unconfirmed']) {
+        const profiles=profileSet(), state=profiles[0].state;
+        const de=lang==='de';
+        Object.assign(state,{gate_status:gate,journal_own:true,critical:'reassign_failed',last_confirmed:['a','b']});
+        state.audit.retests=[{scenario:'silent',family:4,device:'B'}];
+        state.audit.verified=false;
+        const ui=await switchPage(t,lang,profiles);
+        const summary=ui.get('overview').textContent;
+        assert.match(summary,/a → b/);
+        assert.match(summary,gate==='loaded' ? (de?/Client-Sperre geladen/:/Client block loaded/) :
+            (de?/offline lassen/:/keep.*offline/i));
+        assert.match(ui.get('routing').textContent,de?/Erneut prüfen.*IPv4.*B.*Stummer Tunnel/:/Retest.*IPv4.*B.*Silent tunnel/);
+        assert.ok(ui.rotate().disabled);
+        assert.deepEqual(ui.posts(),[]);
+    }
+});
+
+test('066 clear warns about retained unresolved client findings in both languages', async t=>{
+    for (const lang of ['en','de']) {
+        const ui=await switchPage(t,lang);
+        let prompt;
+        ui.w.confirm=q=>{prompt=q;return false;};
+        ui.button(lang==='de'?'Verlauf löschen':'Clear history').click();
+        await tick();
+        assert.match(prompt,lang==='de'?/Offene Client-Befunde bleiben/:/Unresolved client findings remain/);
+        assert.deepEqual(ui.posts(),[]);
+    }
+});
+
+test('Exhausted catalogue attempts show the cause and action without an indefinite wait', async t => {
+    for (const [lang,stopped,action,reason,limit] of [
+        ['en','No further automatic catalogue update today','Refresh manually','Rate limited','Manual refresh possible from'],
+        ['de','Heute kein weiterer automatischer Katalogabruf','Manuell aktualisieren','Abruf begrenzt','Manueller Abruf möglich ab']
+    ]) {
+        const [row] = profileSet();
+        Object.assign(row.state,{schedule_status:'catalog_exhausted',schedule_error:'catalog_rate_limit',next_run:null});
+        const catalog = {error:'catalog_stale',exhausted:true,refresh_error:'catalog_rate_limit',manual_after:2200,
+            fetched:1000,refresh_status:'failed',last_success:1000,retry_at:null};
+        const {get,w,requests} = await page(lang,false,false,'multi',{profiles:[row],catalog});
+        t.after(() => w.close());
+        const panel = get('overview').textContent;
+        for (const label of [stopped,action,reason,limit]) assert.ok(panel.includes(label), label);
+        assert.doesNotMatch(panel,/Waiting for catalogue|Wartet auf Katalog|Next attempt|Nächster Versuch/);
+        assert.deepEqual(requests.filter(r=>r.method==='POST'),[]);
+    }
+});
+
+test('066 live Service.index fixture binds active rules independently of a notification draft and blocked native profile',async t=>{
+    const {execFileSync}=require('node:child_process');
+    const payload=execFileSync(process.env.PYTHON || 'python3',['-B','-c',`
+import json
+from unittest.mock import patch
+from test_protected_operations import ProtectedOperations
+from test_dashboard import DashboardTests
+with_native = DashboardTests()
+with_native.setUp()
+protected = ProtectedOperations()
+protected.setUp()
+try:
+    row = with_native.service.row(with_native.key)
+    with_native.service.engine(row).run('clear', {'rev':row['rev']})
+    protected.legacy('0.6.3')
+    protected.relabel()
+    profile = protected.lab.rows[protected.key]
+    protected.packet_filter.inv['servers'][0].update(peers=[profile['active']['peer']], name='Fixture')
+    profile['draft'] = dict(profile['active'], notify_channels=['native'])
+    runtime = dict(matches=True, quantum=True, quantum_suite='ML-KEM-1024 + HQC-256',
+                   loaded_endpoint='8.8.8.1:3015')
+    with patch.object(protected.lab,'snapshot',return_value=runtime):
+        print(json.dumps([with_native.service.index(),protected.service.index()]))
+finally:
+    with_native.doCleanups()
+    protected.doCleanups()
+`],{cwd:__dirname,encoding:'utf8'});
+    for (const [pos,index] of JSON.parse(payload).entries()) {
+        const [row]=index.profiles,allowed=pos===1;
+        assert.equal(row.state.actions.rotate,allowed ? '' : 'manual_review_required');
+        if (allowed) assert.equal(row.state.active_review.review_basis,'protection');
+        for (const lang of ['en','de']) {
+            const ui=await page(lang,false,false,'multi',index);
+            t.after(()=>ui.w.close());
+            const rotate=ui.button(lang==='de'?'Jetzt rotieren':'Rotate now');
+            assert.equal(rotate.disabled,!allowed);
+            rotate.click();
+            await tick();
+            assert.deepEqual(ui.requests.filter(r=>r.method==='POST'),allowed ? [
+                {endpoint:'service/rotate',method:'POST',body:{id:row.id,rev:row.rev}}] : []);
+        }
+    }
+});
+
+test('066 wizard and profile edits share a single discard decision and retain focus after cancellation',async t=>{
+    for (const lang of ['en','de']) {
+        const {w,d,button,get,profiles:[,b,c],select,picker,posts}=await switchPage(t,lang);
+        button(lang==='de'?'Tunnel anlegen':'Create tunnel').click();
+        await tick();
+        const panel=get('tunnel_setup'), secret=panel.querySelector('[type=password]');
+        const edited=panel.querySelector('input');
+        for (const field of [edited,get('name'),secret]) {
+            field.value='fixture';
+            field.dispatchEvent(new w.Event('input',{bubbles:true}));
+        }
+        edited.focus();
+        const decision=Promise.withResolvers();
+        let questions=0;
+        w.confirm=()=>{questions++;return decision.promise;};
+        select(b.id);
+        select(c.id);
+        decision.resolve(false);
+        await tick();
+        assert.equal(questions,1);
+        assert.equal(picker().value,'');
+        assert.equal(d.activeElement,edited);
+        assert.equal(get('name').value,'fixture');
+        assert.equal(secret.value,'fixture');
+        assert.ok(panel.open);
+        w.confirm=()=>{questions++;return true;};
+        select(b.id);
+        await tick();
+        assert.equal(questions,2);
+        assert.equal(secret.value,'');
+        assert.equal(picker().value,b.id);
+        assert.ok(!panel.isConnected);
+        panel.querySelector('button').click();
+        await tick();
+        assert.deepEqual(posts(),[]);
+    }
+});
+
+test('066 discarded wizard keys and late import do not survive an unsuccessful switch or attach to another profile',async t=>{
+    for (const [i,failure] of ['index','catalog','history','deleted'].entries()) for (const code of [503,0]) {
+        const lang=(i+code)%2 ? 'de':'en';
+        const {w,button,get,profiles:[,b,c],select,picker,intercept,posts}=await switchPage(t,lang);
+        button(lang==='de'?'Tunnel anlegen':'Create tunnel').click();
+        await tick();
+        const panel=get('tunnel_setup');
+        const pending=Promise.withResolvers();
+        const file=panel.querySelector('[type=file]');
+        Object.defineProperty(file,'files',{value:[{size:512,text:()=>pending.promise}]});
+        const reading=file.onchange();
+        const secret=panel.querySelector('[type=password]');
+        secret.value='fixture';
+        let questions=0;
+        w.confirm=()=>{questions++;return true;};
+        const endpoint='status/'+failure+(failure==='index'?'':'/'+b.id);
+        let first=true;
+        intercept((path,index)=>{
+            if (first && path===endpoint) {
+                first=false;
+                throw {status:code,statusText:code?'unavailable':'timeout'};
+            }
+            if (failure==='deleted' && path==='status/index') index.profiles=index.profiles.filter(r=>r.id!==b.id);
+            return index;
+        });
+        select(b.id);
+        await tick();
+        assert.equal(questions,1);
+        assert.equal(picker().value,'');
+        assert.equal(secret.value,'');
+        assert.ok(get('retry'));
+        select(c.id);
+        await tick();
+        pending.resolve('[Interface]\nPrivateKey='+Buffer.alloc(32,1).toString('base64')+
+            '\nAddress=10.1.2.3/32\n[Peer]\nPublicKey='+Buffer.alloc(32,2).toString('base64')+
+            '\nEndpoint=198.51.100.10:51820\nAllowedIPs=0.0.0.0/0');
+        await reading;
+        assert.equal(questions,1);
+        assert.equal(picker().value,c.id);
+        assert.equal(secret.value,'');
+        assert.ok(!panel.isConnected);
+        assert.deepEqual(posts(),[]);
+    }
+});
+
+test('066 untouched wizard causes no prompt and closing clears imported secrets before a new context',async t=>{
+    for (const imported of [false,true]) {
+        const {w,button,get,profiles:[,b],select,picker,posts}=await switchPage(t);
+        button('Create tunnel').click();
+        await tick();
+        const panel=get('tunnel_setup');
+        let questions=0;
+        w.confirm=()=>{questions++;return true;};
+        if (imported) {
+            const file=panel.querySelector('[type=file]');
+            const config='[Interface]\nPrivateKey='+Buffer.alloc(32,1).toString('base64')+
+                '\nAddress=10.1.2.3/32\n[Peer]\nPublicKey='+Buffer.alloc(32,2).toString('base64')+
+                '\nEndpoint=198.51.100.10:51820\nAllowedIPs=0.0.0.0/0';
+            Object.defineProperty(file,'files',{value:[{size:config.length,text:async()=>config}]});
+            await file.onchange();
+            assert.ok(panel.querySelector('[type=password]').value);
+            panel.open=false;
+            panel.dispatchEvent(new w.Event('toggle'));
+            panel.open=true;
+            assert.equal(panel.querySelector('[type=password]').value,'');
+        }
+        select(b.id);
+        await tick();
+        assert.equal(questions,Number(imported));
+        assert.equal(picker().value,b.id);
         assert.deepEqual(posts(),[]);
     }
 });

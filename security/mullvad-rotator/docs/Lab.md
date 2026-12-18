@@ -281,3 +281,65 @@ Alternativ das [manuelle Paket](Build.md) ausschließlich in einer Wegwerf-VM mi
 | Rückkehr | Ausfall aufheben. Schutz, neuen Datenpfad und Exit belegen. Erst dann Zeitplan aktivieren, nächsten Termin abwarten. | Ein bestätigter Tageswechsel, korrekte lokale Tagesbuchung. Nach Verlassen von PQ-Multihop ursprüngliche MTU. Widget und Übersicht stimmen bei gleicher Aktion überein. |
 
 Für jeden Versuch je Client und Familie die frischen TLS-, DNS- und lokalen Gegenproben aus B verwenden. Auf beiden Uplinks die zielbezogenen Blockzähler und bei Bedarf den eng gefilterten Mitschnitt aus C abgleichen. Auch den Kontrollclient zeitgleich prüfen. „Nur IPv4“ lässt IPv6 ausdrücklich ungeprüft. Je Zeile Zeit, Variante, Regelkennungen, Zählerdifferenz, beobachteten Datenweg und Ergebnis getrennt dokumentieren. Unbeobachtete Fälle als „nicht praktisch geprüft“ kennzeichnen. Bei einem Leak Clients isoliert lassen und auf den letzten konsistenten VM-Stand zurückgehen.
+
+## 0.6.6 · Clientsperre und Wiederanlauf abnehmen
+
+**Offene Betriebsabnahme.** Nur mit separatem Hypervisorzugriff, VM-Snapshot inklusive `/conf`, unabhängigem Managementnetz und eigener Laborinstanz beginnen. Die folgenden Schritte ergänzen die Abschnitte A bis C. Für diesen Durchlauf A als einziges Gerät im Testprofil fest binden. C ist Kontrollclient. Die neue zeitweise Sperre erfordert den eingerichteten Plugin-Kill-Switch. Native Mehrgerätepläne bleiben eine eigene Variante. Bei unklarer Adresszuordnung, CARP oder fehlender Sicherung abbrechen. Keine echten Zugangsdaten, Anwendungsinhalte oder fremden Geräte für eine Störung verwenden.
+
+### Vorbereitung und Abbruch
+
+1. Zwei getrennte WANs, erlaubten lokalen Dienst und zwei WireGuard-Instanzen wie oben aufbauen. Testnetz nach außen auf die notwendigen Laborziele begrenzen. Keine künstliche Sperre vor das zu prüfende Testziel setzen. Einen eigenen kontrollierten Echo-Dienst je Familie mit Zeitstempeln für TCP und UDP und einen Labor-DNS-Namen vorbereiten. Nur harmlose Marker mit Laufnummer und Testzeit senden.
+2. Vor jeder Störung im Normalbetrieb von A und C je einen TCP- und UDP-Datenstrom starten. Mit einem auf dem Testclient installierten `iperf3` und dem zugehörigen Laborserver beispielsweise in getrennten Terminals `iperf3 -c "$LAB_IP" -p 5201 -t 180 -i 1` und `iperf3 -c "$LAB_IP" -p 5202 -u -b 8K -t 180 -i 1` nutzen. Für C eigene Serverports wählen. Auf dem Ziel je Port einen Listener mit `iperf3 -s -p "$PORT"` starten. Neue Verbindungen und uncached DNS parallel nach Abschnitt B prüfen. Für IPv6 eigene Zieladresse und Ports verwenden.
+3. Die folgenden Variablen in der lokalen VM-Konsole auf die tatsächlichen Testwerte setzen. Auf LAN, WG und **beiden** direkten Uplinks jeweils einen begrenzten, rein beobachtenden Filter zum einzelnen Laborziel nutzen. In einem eigenen Durchgang DNS zum vereinbarten Resolver prüfen. Zeitmarken von Sender, Empfänger, Regelzählern und Journalphasen abgleichen. Nur anonymisierte Deltas ins Protokoll übernehmen.
+
+```sh
+opnsense-version -a
+freebsd-version -ku
+ifconfig "$WG_TEST" | head -n 1
+ifconfig "$WG_CONTROL" | head -n 1
+route -n get "$LAB_IP"
+pfctl -si
+pfctl -vvsr | grep -E -A 1 'MV_NO_WAN_|route-to |block drop in quick'
+pfctl -vvss | grep -F -A 5 -- "$LAB_IP"
+# Für jede Schnittstelle und Familie einzeln in einem eigenen Terminal.
+tcpdump -n -q -i "$DEV" -c 100 "host $LAB_IP and (tcp port 5201 or udp port 5202)"
+tcpdump -n -q -i "$DEV" -c 50 "host $DNS_IP and port 53"
+```
+
+Bei Zeitüberschreitung den einzelnen Mitschnitt beenden. Verschlüsselter Transport zum Relay auf WAN ist normal. Ein klar erkennbarer direkter Testfluss, ein unerwarteter DNS-Weg, ein Paket am ungeprüften Ersatz aus einer geschützten Clientverbindung, ein geänderter Kontrolltunnel oder der Verlust des Managementzugangs ist ein Abbruchgrund. Dann A unabhängig abtrennen, die Testautomatik über den isolierten Laborzugang stoppen, Belege sichern und zu einem konsistenten VM-Snapshot zurückkehren. Bei unvollständiger Messung das Ergebnis offen lassen. Kein globaler State-Flush, keine manuelle Journalbearbeitung und kein pauschaler WireGuard-Neustart.
+
+### Durchläufe und Sollwerte
+
+Alle Durchläufe mit Single-Hop und Multihop, anschließend bei vorhandenem geprüftem Paketpaar mit PQ wiederholen. Getrennte Protokolle für IPv4, IPv6-Block und IPv6-Tunnel führen. Für **Nur IPv4** nur IPv4 werten. Der Nachweis einer geladenen Regel, ein Handshake und empfangene Clientdaten sind drei getrennte Messpunkte.
+
+| Fall | Eingriff in der Laborumgebung | Sollwert und Messpunkt |
+|---|---|---|
+| Referenz | A und C nach Abschnitt B prüfen, DNS gegen den vorgesehenen Resolver, beide unabhängigen Tunnel beobachten. | A am erwarteten Exit, C unverändert über WAN. Richtige MTU, DNS-Weg, lokale Dienste und Managementzugang dokumentiert. |
+| Fehlender oder inaktiver Hop | Im isolierten Testadapter einen unveränderten eigenen Vorgänger aus der gültigen Testliste entfernen bzw. inaktiv melden. Vor dem bestätigten Ersatz am kontrollierten Gegenüber einmal falschen Exit, einmal keine Antwort und einmal nicht verfügbaren Prüfdienst vorgeben. Keine Produktionsantwort manipulieren. | Vor der ersten Peer-Änderung stehen auf jeder geschützten Familie die schnellen Blocks vor jedem Pass. Alte eindeutig zugeordnete A-States verschwinden, C und die gebundene Routerprobe bleiben erreichbar. Während des Haltens keine alten oder neuen A-Flüsse über WG oder WAN, einschließlich DNS. Auch geroutete lokale Dienste für A sind in dieser Phase gesperrt. Kein ungeprüftes Ziel als bestätigt anzeigen. |
+| Ausfall und Reload | Getrennt stillen Tunnel und erkanntes Gateway-down simulieren. Während der offenen Sperre Filter regulär neu laden. In separater instrumentierter VM die Hook-Ausgabe für eine Familie oder die WAN-Sperre nur eines Uplinks unvollständig liefern. | WAN- und Probewegsbefunde pro Familie stimmen mit PF überein. Kein Peer-Schreiben bei unvollständiger Vorbereitung. Unklarer Zustand bleibt als solcher markiert. Direkt vor und nach jedem Reload messen, insbesondere vor dem nächsten Tick. |
+| Abbruch und Boot | VM-Snapshot an den Phasen prepared, written, applied, verified, opening und restored anlegen. Jeweils Neustart mit flüchtigem Laufzeitverzeichnis. Währenddessen vom extern beobachteten Testclient kontinuierlich senden. | Solange keine dauerhafte Verifikation vorliegt, keine Pakete über das unbestätigte Ziel. Geschützter Vorzustand oder offene Sperre bleiben nachvollziehbar. Kein zweiter Wechsel, keine zweite Reparaturbuchung. Bei aktivierter lokaler Meldung eine Glocke, bei simuliertem Empfänger keine Doppelzustellung. |
+| Wiederaufnahme | Erst Prüfdienst wieder verfügbar machen und Sperrzeit abwarten. Dasselbe Ziel mit [resume-journal](Operations.md) nachprüfen. Im zweiten Lauf einen anderen zulässigen Ersatz ausdrücklich bestätigen. Davor eine veraltete Bestätigung als Negativkontrolle versuchen. | Veraltete Bestätigung scheitert ohne Eingriff. Nur ein neuer Eingriff zählt. Öffnung erst nach Prüfung von Peer, Route, MTU, ggf. PQ, erwarteter Exit-Identität und dauerhaftem Verifikationsvermerk. Danach normale WAN-Sperren und echte Verbindungen erneut testen. |
+| Tagesgrenze | Laborsystem auf lokale Zeitzone Europe/Berlin setzen. Abruf und Termin testweise beide 23:59. An getrennten Tagen Abruf vor bzw. nach Mitternacht beenden. Anschließend den normalen Nachttermin prüfen. | Genau ein Auftrag für jeden noch gültigen Termin, kein Nachholen eines abgelaufenen Tages. Bei bestehender Reservierung entscheidet nur das Journal. Keine Nebenwirkung auf C und die zweite Instanz. |
+
+### Paketmatrix der Wegwerf-VM
+
+Für 0.6.3, 0.6.4 und 0.6.5 jeweils getrennt Plugin allein und Plugin mit Helfer aufsetzen. In jeder VM auch den pausierten Zustand, einen separaten Entwurf, offene negative Clientprüfung, ursprüngliche MTU, Zeitplan, Sperrzeiten und explizit widerrufene Freigabe prüfen. Einen Durchlauf mit offenem alten Journal ausschließlich im getrennten Snapshot bei unabhängig isoliertem A durchführen. Vor dem Upgrade den Abschnitt „Paket und Wiederanlauf“ wiederholen. Eine kontrollierte lokale Quelle mit verifiziertem Testschlüssel und passenden 0.6.6-Artefakten ist Voraussetzung. Den Namen der Laborquelle als `LAB_REPO` setzen.
+
+```sh
+set -- os-mullvad-rotator
+if pkg info -e mullvad-rotator-pq; then set -- "$@" mullvad-rotator-pq; fi
+pkg version -t 0.6.5 0.6.6.a1780000000
+pkg version -t 0.6.6.a1780000000 0.6.6
+pkg version -t 0.6.9 0.6.10
+pkg upgrade -n -r "$LAB_REPO" "$@"
+```
+
+Dreimal `<` und ausschließlich die vorgesehenen Aktualisierungen auf 0.6.6 erwarten. Erst nach Kontrolle des Plans in dieser VM ausführen.
+
+```sh
+pkg upgrade -U -r "$LAB_REPO" "$@"
+pkg check -s "$@"
+pkg query '%n %v %q' "$@"
+```
+
+Keine durch den Paketwechsel ausgelöste Rotation, Helferinstallation oder Regeländerung. Bei PQ das Paketpaar und die Herkunft prüfen, dann **Profile → Quantenresistenz → Paket erneut prüfen** mit den erforderlichen Rechten ausführen. Bis dahin keine Helferausführung. Mit zwei Neustarts die einmalige Übernahme und die wiederholbare Anzeige verifizieren. Erst bei erfüllten Sollwerten die geplante Rotation im Labor freigeben.

@@ -12,11 +12,13 @@ After you confirm, the Rotator downloads the matching package from the signed re
 
 ### Package status and verification from 0.6.5
 
-Open **Profiles → Quantum resistance** to check local status.
+After installing or upgrading both packages, check their version, ABI, `product_hash` and `product_tree` against the same signed release. Keep automation paused and the kill switch enabled. If verification is pending, confirm **VPN → Mullvad Rotator → Profiles → Quantum resistance → Recheck package** with configuration and firmware privileges. Resume PQ only after **Package verified**. Check the live session and client path separately.
 
 | Status | Next step |
 | --- | --- |
 | Helper missing | Standard WireGuard needs no action. For a PQ lab, confirm installation separately if needed. |
+| Installation interrupted | Wait for any running job. With no helper registration or files left after an aborted installation, use **Install helper** to explicitly retry from the trusted signed feed. |
+| Installation incomplete | Keep the files and verification state intact. Diagnose and repair the partial installation before rechecking. |
 | Manual installation · lab only | This applies only to an unregistered local executable with no package traces. Check its provenance yourself. It must be executable, owned by root and protected from writes by others. |
 | Package check pending | Wait for a running job. After an interruption inspect the installation and choose **Recheck package**. |
 | Package not yet verified | After a paired upgrade or installation outside the GUI, check the package pair and choose **Recheck package**. |
@@ -25,7 +27,22 @@ Open **Profiles → Quantum resistance** to check local status.
 
 Before `pkg add`, the Rotator records a persistent block. Approval requires matching package ownership, version, ABI, commit, source tree, file list, `pkg check -s` and both SHA-256 digests. Only then does the Rotator run `version` as root and require `mvr-pq-2`. This call neither opens a network connection nor reads a private key. Only for manual lab installations can the overview repeat the local protocol test after checking file security and package ownership.
 
-A pending or failed operation blocks further PQ calls even after reboot. Updating starts no installation and leaves the tunnel alone. **Recheck package** requires firmware privileges and confirmation. It performs no download or installation. A PQ profile never falls back to ordinary WireGuard on failure. If installation is incomplete and the client is blocked, use the independent management connection and leave protection in place.
+A pending or failed operation blocks further PQ calls even after reboot. Updating starts no installation and leaves the tunnel alone. **Recheck package** performs no download or installation. A PQ profile never falls back to ordinary WireGuard on failure.
+
+### Recover an interrupted installation from 0.6.6
+
+Use the independent management connection, wait for the worker and keep affected clients offline. Inspect package records on the local console.
+
+```sh
+pkg query '%n %v %q %At=%Av' os-mullvad-rotator mullvad-rotator-pq
+pkg info -l mullvad-rotator-pq
+pkg which /usr/local/libexec/mullvad-rotator-pq
+pkg which /usr/local/share/doc/mullvad-rotator-pq/NOTICES.txt
+```
+
+An unregistered package may cause these queries to fail. Check the file paths separately. A database error cannot establish that a package is absent. Only a recorded installation attempt with neither registration nor files permits **Install helper** again. The retry checks the signed feed and exact package pair from scratch. A mere verification request cannot trigger it.
+
+For incomplete files, inconsistent ownership or an ambiguous older marker, inspect the [signed package pair](../../../distribution/README.md#5-register-install-and-update-in-opnsense) and restore the matching installation under administrator control. Never overwrite unknown files, delete the verification marker or run the program manually to diagnose it. If the origin is unclear, stop and restore a consistent isolated snapshot. After repair reload the page and confirm **Recheck package**.
 
 ## Why does it need root?
 

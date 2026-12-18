@@ -6,10 +6,13 @@ from unittest.mock import patch
 import test_engine as base
 import test_quantum as pq
 import selection
+from filter_fixture import Filter
 
 
 class Rescue(unittest.TestCase):
     def start(self, quantum=False, multihop=True, **settings):
+        self.gate = Filter()
+        self.enterContext(patch('engine.ClientGate', return_value=self.gate, create=True))
         fixture = pq.ProtectedRotation() if quantum else base.Transaction()
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()

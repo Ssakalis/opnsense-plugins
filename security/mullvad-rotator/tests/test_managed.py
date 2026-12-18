@@ -189,3 +189,28 @@ class ManagedGuard(unittest.TestCase):
         self.assertFalse(self.audit()['probe_safe'])
         self.assertFalse(routing.verified(evidence, self.audit()))
         self.assertEqual(routing.review_status(evidence, self.audit()), {'4': ['review_rules']})
+
+    def test_only_exact_profile_quarantine_is_excluded_from_evidence(self):
+        before = self.audit()
+        f = self.f
+        token = 'c' * 32
+        source = self.plan['sources'][0]
+        identity = hashlib.sha256(f'gate-v1:{fixture.LABEL}:{token}:{source}'.encode()).hexdigest()[:32]
+        gate = f'block drop in quick on igb1 inet from {source} to any label "{identity}"'
+        f.lines.insert(0, gate)
+        reverse = hashlib.sha256(f'gate-v1:to:{fixture.LABEL}:{token}:{source}'.encode()).hexdigest()[:32]
+        f.lines.insert(1, f'block drop in quick inet from any to {source} label "{reverse}"')
+        self.assertNotEqual(before['fingerprint'], self.audit()['fingerprint'])
+        f.inv['client_gates'] = {fixture.LABEL: dict(token=token, device='igb1', phase='hold')}
+        self.assertEqual(before['fingerprint'], self.audit()['fingerprint'])
+        self.assertEqual(before['protection_id'], self.audit()['protection_id'])
+        for bad in [gate.replace('quick', 'quick proto tcp'), gate.replace('igb1', 'igb0'),
+                    gate.replace(source, '192.0.2.11'), gate.replace(identity, '0' * 32), gate + ' tagged TEST']:
+            f.lines[0] = bad
+            self.assertNotEqual(before['fingerprint'], self.audit()['fingerprint'])
+        f.lines[0] = gate
+        f.lines.insert(0, 'pass in quick on igb1 inet all')
+        self.assertNotEqual(before['fingerprint'], self.audit()['fingerprint'])
+        f.lines.pop(0)
+        f.nat.append('nat on wg7 inet all -> 192.0.2.11')
+        self.assertNotEqual(before['fingerprint'], self.audit()['fingerprint'])

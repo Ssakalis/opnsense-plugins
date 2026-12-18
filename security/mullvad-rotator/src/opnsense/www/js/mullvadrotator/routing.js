@@ -11,7 +11,7 @@ window.mvClientCommands = (windows, ipv4Only = false) => {
             'dig +time=3 +tries=1 "mv-$(date +%s)-$$.example.org." A'
     ].filter(Boolean).join('\n');
 };
-window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api, job, notify, setGuard, confirm, viewCurrent}) {
+window.mvRouting = function (element, {actionButton, profile:p, inventory:inv, status, t, api, job, notify, setGuard, confirm, viewCurrent}) {
     const {el, table, selector, note, tools, button, reviewDetail, retainedReview} = window.mvUI;
     const tag = 'MV_NO_WAN_' + p.id.replaceAll('-', '').slice(0, 12).toUpperCase();
     const gateway = f => inv.gateways.find(g => g.uuid === p['gateway' + f]);
@@ -187,7 +187,7 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
                     'Geladene Regeln unbestätigt. Jeden Uplink über einen getrennten Verwaltungszugang prüfen.')));
             if (intended) {
                 const scope = [intended.lan, ...intended.sources, ...intended.uplinks].join(' · ');
-                guard.append(para(scope), button(t('Reconcile protection', 'Schutz abgleichen'), async () => {
+                guard.append(para(scope), actionButton('guard',t('Reconcile protection', 'Schutz abgleichen'), async () => {
                     if (await confirm([scope, t('Restore only this protection and reload the firewall? Check pending changes first.',
                         'Nur diesen Schutz wiederherstellen und die Firewall neu laden? Ausstehende Änderungen vorher prüfen.')].join('\n'))) {
                         return setGuard(true, intended);
@@ -233,7 +233,7 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
         else guard.append(para(t('Basic protection only. VPN routing requires separate configuration.',
             'Nur Basisschutz. VPN-Routing separat einrichten.')));
         const action = (label, enabled, selected = scope) => {
-            const control = button(label, async () => {
+            const control = actionButton('guard',label, async () => {
                 const impact = enabled ? t('Block direct connections. Internet access may stop without working VPN routing.',
                     'Direkte Verbindungen sperren. Ohne funktionierendes VPN-Routing kann der Internetzugang ausfallen.') :
                     selected.managed ? t('Remove the uplink protection and router probe rules. Direct internet access may be possible again.',
@@ -431,5 +431,5 @@ window.mvRouting = function (element, {profile:p, inventory:inv, status, t, api,
             t(' Record each client and scenario separately. Counter differences since A may include other traffic. Compare rule snapshots below. Step A shows whether the manual review still applies.',
                 ' Geräte und Szenarien einzeln protokollieren. Zählerdifferenzen seit A können Fremdverkehr enthalten. Die Tabelle vergleicht Regelstände. Ob die manuelle Prüfung weiter gilt, steht in A.')),
         clock, tools(field(t('Scenario', 'Szenario'), scenario), field('IP', family), field(t('Device', 'Gerät'), device), field(t('Result', 'Befund'), result)),
-        tools(local.label, dns.label, button(t('Record observation', 'Befund speichern'), save), button(t('Load log', 'Protokoll laden'), readLog)), history);
+        tools(local.label, dns.label, actionButton('record',t('Record observation', 'Befund speichern'), save), button(t('Load log', 'Protokoll laden'), readLog)), history);
 };

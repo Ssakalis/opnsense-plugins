@@ -249,3 +249,22 @@ test('Native creation checks the same view before either POST and cannot reload 
         if (l.posts.length) assert.match(l.d.getElementById('mv_msg').textContent,/Check WireGuard/);
     }
 });
+
+test('066 delayed import cannot revive discarded wizard fields after reopen', async t=>{
+    const f=lab();
+    t.after(()=>f.w.close());
+    const file=f.panel.querySelector('input[type=file]');
+    const pending=Promise.withResolvers();
+    Object.defineProperty(file,'files',{value:[{size:config.length,text:()=>pending.promise}]});
+    assert.equal(f.panel.unsaved(),false);
+    const loading=file.onchange();
+    assert.equal(f.panel.unsaved(),true);
+    f.panel.discard();
+    f.panel.open=true;
+    pending.resolve(config);
+    await loading;
+    assert.equal(f.panel.unsaved(),false);
+    assert.ok([...f.panel.querySelectorAll('input')].every(e=>e.value===''));
+    assert.equal(f.posts.length,0);
+    assert.equal(f.w.localStorage.length + f.w.sessionStorage.length,0);
+});

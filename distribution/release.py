@@ -24,6 +24,9 @@ import tarfile
 import tempfile
 
 FRAMEWORK = "79dbe8caaa0445850861a360923566638a10ec7f"
+# On retirement, review and add the exact previous pin here. Never use this
+# set for a new build, an unsigned input or a new candidate.
+HISTORICAL_FRAMEWORKS = frozenset()
 CE = "26.7"
 ARCH = "amd64"
 ABI = "FreeBSD:15:amd64"
@@ -186,6 +189,21 @@ def filename(release, name=PACKAGE):
     return f"{name}-{release['version']}.pkg"
 
 
+def signed_identity(parsed, channel, commit, *, history=False, current_platform=True):
+    """Constrain parsed metadata. Callers must still authenticate signature and inventory."""
+    expected = identity(channel, parsed["version"], commit, parsed["tree"], companion=parsed["schema"] == 2)
+    if history and parsed["framework"] in HISTORICAL_FRAMEWORKS:
+        expected["framework"] = parsed["framework"]
+    if not current_platform:
+        # GitHub release tags omit the platform. Only authenticated records
+        # may establish that this release belongs to a different feed.
+        require(history and re.fullmatch(r"[0-9]{2}\.[0-9]{1,2}", parsed["ce"])
+                and re.fullmatch(r"FreeBSD:[0-9]+:[a-z0-9_-]+", parsed["abi"]),
+                "Invalid signed platform")
+        expected.update(ce=parsed["ce"], abi=parsed["abi"])
+    return expected
+
+
 def validate(directory, channel, commit, *, digest=None, public=None, history=False):
     """Bind the entire artifact set to either its build digest or pinned release key."""
     files = inventory(directory)
@@ -200,14 +218,8 @@ def validate(directory, channel, commit, *, digest=None, public=None, history=Fa
             directory / META)
         files.pop(SIG)
     parsed = json.loads(raw)
-    expected = identity(channel, parsed["version"], commit, parsed["tree"], companion=parsed["schema"] == 2)
-    if history:
-        # A GitHub release tag omits the platform. Only authenticated records
-        # may establish that this release belongs to a different feed.
-        require(public is not None and re.fullmatch(r"[0-9]{2}\.[0-9]{1,2}", parsed["ce"])
-                and re.fullmatch(r"FreeBSD:[0-9]+:[a-z0-9_-]+", parsed["abi"]),
-                "Invalid signed platform")
-        expected.update(ce=parsed["ce"], abi=parsed["abi"])
+    require(not history or public is not None, "Unsigned history")
+    expected = signed_identity(parsed, channel, commit, history=history, current_platform=not history)
     required = {filename(expected, name) for name in packages(expected)}
     require(required <= files.keys(), "Missing package")
     others = files.keys() - required
@@ -448,7 +460,9 @@ def previous(link, channel, key):
     require(target == channel + "-" + sha(data), "Old feed identity changed")
     if sha(read(path / PUB)) != sha(read(key)):
         key = key_path("REPO_PREVIOUS_PUBLIC_KEY")
-    return validate(path, channel, json.loads(data)["commit"], public=key)
+    prior = validate(path, channel, json.loads(data)["commit"], public=key, history=True)
+    require((prior["ce"], prior["abi"]) == (CE, ABI), "Unexpected previous platform")
+    return prior
 
 
 def promote(args):

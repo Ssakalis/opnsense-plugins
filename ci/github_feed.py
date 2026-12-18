@@ -174,31 +174,105 @@ def download(channel, commit, directory, *, history=False):
     return verify(directory, channel, commit, history=history)
 
 
+def authenticated_release(channel, commit):
+    """Revalidate all signed files at the exact GitHub tag, including the package inventory."""
+    with tempfile.TemporaryDirectory() as tmp:
+        prior = download(channel, commit, Path(tmp), history=True)
+        require((prior["ce"], prior["abi"]) == (release.CE, release.ABI), "Unexpected release platform")
+        return manifest(Path(tmp))
+
+
+def compare_pages(channel, previous, candidate):
+    import verify_feed
+    live, record = previous
+    reference = os.environ.get(f"PRIOR_{channel.upper()}", "")
+    target = release.sha(release.encode(candidate))
+    floor = live or record
+    if floor is None:
+        # workflow_dispatch input scoped to a single channel, canonical signed
+        # target, and fresh administrator review. Never persist it in variables.
+        require(reference == "init:" + target and os.environ.get("GITHUB_RUN_ATTEMPT") == "1",
+                "Fresh administrator initialization of this exact signed channel required")
+    elif floor == verify_feed.UNCONFIRMED:
+        # Emergency removal with no usable history. The reviewer must supply
+        # independent proof of the last successful deployment *and* the target.
+        match = re.fullmatch(f"restore:({release.REV}):({release.HEX}):{target}", reference)
+        require(match and os.environ.get("GITHUB_RUN_ATTEMPT") == "1", "Unconfirmed previous deployment")
+        floor = authenticated_release(channel, match[1])
+        require(release.sha(release.encode(floor)) == match[2], "Incorrect restored reference")
+    else:
+        require(release.sha(release.encode(floor)) == reference, "Review the last deployed manifest SHA-256")
+        if live is None:
+            require(authenticated_release(channel, floor["commit"]) == floor, "Archived Release mismatch")
+    advanced = release.advances(floor, candidate)
+    require(not advanced or candidate["framework"] == release.FRAMEWORK, "Retired candidate framework")
+
+
 def pages(site):
     import verify_feed
+    require(release.absolute(site).is_dir(), "Use a fresh Pages output directory")
     # A Pages deployment replaces the entire site. A missing variable must never remove a feed.
     pins = {channel: os.environ.get(f"OPNSENSE_PAGES_{channel.upper()}", "") for channel in release.CHANNELS}
     require(all(pin == "off" or re.fullmatch(release.REV, pin) for pin in pins.values()),
             "Set both OPNSENSE_PAGES_STABLE and OPNSENSE_PAGES_DEVELOPMENT to a commit or 'off'")
     selected = {}
-    if all(pin == "off" for pin in pins.values()):
-        return selected
-    with release.output_dir(site / release.CE) as root:
-        for channel, commit in pins.items():
-            if commit != "off":
-                directory = root / release.ARCH / channel
-                directory.mkdir(parents=True)
-                selected[channel] = download(channel, commit, directory)
-                print("Verified", channel, commit)
+    if any(commit != "off" for commit in pins.values()):
+        admin()
+    with tempfile.TemporaryDirectory(dir=site.parent) as tmp:
+        stage = Path(tmp)
         deployed = {}
+        for channel, commit in pins.items():
+            disabled = commit == "off"
+            fingerprint = os.environ.get(f"OPNSENSE_{channel.upper()}_SHA256", "")
+            if not disabled:
+                directory = stage / release.CE / release.ARCH / channel
+                directory.mkdir(parents=True)
+                candidate = download(channel, commit, directory, history=True)
+                require(candidate["schema"] == 2 and (candidate["ce"], candidate["abi"]) ==
+                        (release.CE, release.ABI), "Expected a package pair for this platform")
+            elif not fingerprint:
+                # A never-enabled channel may have no key yet. No real feed
+                # can authenticate under this sentinel.
+                fingerprint = "0" * 64
+            try:
+                previous = verify_feed.observed(channel, fingerprint)
+                deployed[channel] = fingerprint, previous
+            except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+                if not disabled:
+                    raise
+                # Allow emergency shutdown even if authentication failed, but
+                # leave a blocking record instead of granting a fresh start.
+                previous = None, verify_feed.UNCONFIRMED
+            if disabled:
+                record = previous[0] or previous[1]
+                reference = os.environ.get(f"PRIOR_{channel.upper()}", "")
+                if reference and (not record or release.sha(release.encode(record)) != reference):
+                    record = verify_feed.UNCONFIRMED
+                if record == verify_feed.UNCONFIRMED:
+                    print("Unconfirmed previous deployment", channel)
+            else:
+                record = manifest(directory)
+                compare_pages(channel, previous, record)
+                selected[channel] = candidate
+                print("Verified", channel, commit, "release.json SHA-256", release.sha(release.encode(record)))
+            if record:
+                history = stage / verify_feed.HISTORY / release.CE / release.ARCH / channel
+                history.mkdir(parents=True)
+                (history / release.META).write_bytes(release.encode(record))
+        # A concurrent change to either Release, feed or record invalidates the entire site.
         for channel in selected:
-            fingerprint = os.environ[f"OPNSENSE_{channel.upper()}_SHA256"]
-            with tempfile.TemporaryDirectory() as tmp:
-                deployed[channel] = verify_feed.signed_snapshot(Path(tmp), channel, fingerprint)
-            release.advances(deployed[channel], manifest(root / release.ARCH / channel))
-        # A concurrent deployment invalidates the observed state of either feed.
-        for channel, previous in deployed.items():
-            verify_feed.recheck(channel, previous)
+            record = manifest(stage / release.CE / release.ARCH / channel)
+            require(authenticated_release(channel, pins[channel]) == record,
+                    "Selected GitHub Release changed during validation")
+            _, previous = deployed[channel]
+            if previous[0] is None:
+                compare_pages(channel, previous, record)
+        for channel, (fingerprint, previous) in deployed.items():
+            verify_feed.recheck(channel, fingerprint, previous)
+        require(not any((site / name).exists() or (site / name).is_symlink()
+                        for name in (release.CE, verify_feed.HISTORY)), "Use a fresh Pages output")
+        for child in stage.iterdir():
+            child.rename(site / child.name)
     return selected
 
 
@@ -207,9 +281,10 @@ def build_pages(site):
     from build import build
     with tempfile.TemporaryDirectory(dir=site.parent) as tmp:
         selected = pages(Path(tmp))
-        build(site, stable_version=selected.get("stable", {}).get("version", ""))
-        if selected:
-            (Path(tmp) / release.CE).rename(site / release.CE)
+        build(site, stable_version=selected.get("stable", {}).get("version", ""),
+              development_version=selected.get("development", {}).get("version", ""))
+        for child in Path(tmp).iterdir():
+            child.rename(site / child.name)
 
 
 if __name__ == "__main__":
@@ -226,5 +301,6 @@ if __name__ == "__main__":
         publish(os.environ["CHANNEL"], Path("signed"))
     elif sys.argv[1:] == ["pages"]:
         build_pages(Path(os.environ["RUNNER_TEMP"]) / "pages")
+        admin()
     else:
         raise SystemExit("Expected authorize, preflight, verify, release or pages")

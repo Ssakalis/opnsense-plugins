@@ -203,3 +203,35 @@ function authorize(array $inv, array $request): string
     }
     return uniqueRow($inv['servers'], 'uuid', $p['server'])['uuid'];
 }
+
+/**
+ * Return null only for an absent marker. A damaged marker still requests an
+ * ingress block on the original, independently validated profile addresses.
+ * The checksum detects corruption, not an attacker with write access to /conf.
+ */
+function clientGate(string $directory, string $id, array $guard): ?array
+{
+    if (!uuid($id)) {
+        return null;
+    }
+    $path = $directory . '/gate-' . $id . '.json';
+    if (!file_exists($path) && !is_link($path)) {
+        return null;
+    }
+    if (!is_file($path) || is_link($path)) {
+        return [];
+    }
+    $row = json_decode((string)@file_get_contents($path, false, null, 0, 2048), true, 8);
+    if (
+        !is_array($row) || ($row['version'] ?? null) !== 1 || ($row['id'] ?? null) !== $id ||
+        !is_string($row['token'] ?? null) || !preg_match('/\A[a-f0-9]{32}\z/', $row['token']) ||
+        !is_string($row['device'] ?? null) || !preg_match('/\A[A-Za-z][A-Za-z0-9._-]{0,30}\z/', $row['device']) ||
+        !in_array($row['phase'] ?? null, ['hold', 'opening'], true) ||
+        ($row['lan'] ?? null) !== ($guard['lan'] ?? null) || empty($guard['sources']) ||
+        ($row['sources'] ?? null) !== $guard['sources']
+    ) {
+        return [];
+    }
+    $sealed = ['gate-v1', $id, $row['token'], $row['phase'], $row['device'], $row['lan'], ...$row['sources']];
+    return ($row['seal'] ?? null) === hash('sha256', implode('|', $sealed)) ? $row : [];
+}

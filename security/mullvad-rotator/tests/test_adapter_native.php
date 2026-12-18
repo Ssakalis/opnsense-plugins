@@ -6,7 +6,7 @@ declare(strict_types=1);
 use OPNsense\Autoload\Loader;
 use OPNsense\Core\Config;
 use OPNsense\Core\Backend;
-use function MullvadRotator\{inventory, authorize, prepare, applyTarget, setRuntimeMtu, signaturesMatch, protectedHash};
+use function MullvadRotator\{inventory, authorize, prepare, applyTarget, setRuntimeMtu, signaturesMatch, protectedHash, reloadGate};
 
 require_once __DIR__ . '/../src/opnsense/scripts/MullvadRotator/native.php';
 
@@ -226,6 +226,32 @@ $conflict = static function () use ($read, &$reads) {
 };
 denied(fn() => applyTarget($req, $conflict, $backend), 'revision_conflict');
 check(count($backend->calls) === 5 && end($backend->calls)[0] === 'template reload', 'stale after template');
+// A client gate reload must belong to this guard, marker, revision,
+// device and peer. It must not reconfigure WireGuard or run aliases.
+$gateBackend = new class extends Backend {
+    public array $calls = [];
+    public function configdRun($event, $detach = false, $timeout = 120, $connect_timeout = 10)
+    {
+        $this->calls[] = [$event, $detach];
+        return 'OK';
+    }
+};
+$marker = ['token' => str_repeat('e', 32), 'phase' => 'hold'];
+$guard = ['lan' => 'lan', 'sources' => ['192.0.2.10'], 'uplinks' => ['wan']];
+$reload = ['op' => 'reload_gate', 'marker' => $marker, 'guard' => $guard,
+    'routing_hash' => $before['routing_hash']] + $req;
+$gateRead = static fn() => [
+    'guards' => (object)[$profile['id'] => $guard],
+    'client_gates' => (object)[$profile['id'] => $marker],
+] + $read();
+foreach (['marker' => [], 'guard' => null, 'routing_hash' => 'stale'] as $name => $bad) {
+    denied(fn() => reloadGate([$name => $bad] + $reload, $gateRead, $gateBackend), 'gate_scope');
+}
+denied(fn() => reloadGate(['revision' => 'stale'] + $reload, $gateRead, $gateBackend), 'revision_conflict');
+denied(fn() => reloadGate(['expected' => $req['next']] + $reload, $gateRead, $gateBackend), 'peer_changed');
+check(!$gateBackend->calls, 'reject before reload');
+check(reloadGate($reload, $gateRead, $gateBackend)['ok'], 'allowed gate reload');
+check($gateBackend->calls === [['filter reload skip_alias', false]], 'one synchronous reload');
 $req['profile']['server'] = $profile['peer'];
 denied(fn() => applyTarget($req, $read, $backend), 'identity_conflict');
 check(count($backend->calls) === 5, 'no actions on conflict');

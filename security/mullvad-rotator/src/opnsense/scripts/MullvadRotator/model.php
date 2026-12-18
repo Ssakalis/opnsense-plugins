@@ -132,6 +132,10 @@ function profiles(array $req): array
             }
         }
         if ($req['op'] === 'guard') {
+            $directory = (new AppConfig())->application->configDir . '/mullvadrotator';
+            if (MullvadRotator\clientGate($directory, $id, $rows[$id]['guard'] ?? []) !== null) {
+                return ['ok' => false, 'error' => 'gate_unconfirmed'];
+            }
             if (
                 !array_key_exists('guard', $req) || !is_string($req['next_rev'] ?? null) ||
                 !preg_match('/^[a-f0-9]{32}$/D', $req['next_rev']) || $req['next_rev'] === $req['rev']

@@ -87,7 +87,7 @@ def layout(lang, active, body, title, source=''):
                                source=tr('Quelle auf GitHub', 'Source on GitHub'))
 
 
-def landing(lang, version, stable_version=None):
+def landing(lang, version, stable_version=None, development_version=None):
     def tr(de, en):
         return de if lang == 'de' else en
 
@@ -115,6 +115,14 @@ def landing(lang, version, stable_version=None):
         availability = (tr('Stable-Kanal deaktiviert', 'Stable channel disabled') if stable_version == ''
                         else tr('Stable-Verfügbarkeit ungeprüft', 'Stable availability not checked'))
         action = tr('Anleitung für Stable', 'Stable installation guide')
+    if development_version:
+        if not re.fullmatch(r'[0-9]{1,5}(?:\.[0-9]{1,5}){2}\.a[1-9][0-9]{8,9}', development_version):
+            raise ValueError('Invalid Development version')
+        development = tr('Entwicklungskanal', 'Development channel') + ' · ' + development_version
+    elif development_version == '':
+        development = tr('Entwicklungskanal deaktiviert', 'Development channel disabled')
+    else:
+        development = tr('Entwicklungskanal ungeprüft', 'Development availability not checked')
     helper = tr('helper.html', 'helper-en.html')
     release = tr('Prüfe den Fingerabdruck des öffentlichen Schlüssels über einen unabhängigen Kontakt, bevor du die '
                  'Paketquelle SsakalisPlugins auf deiner Firewall aktivierst. Die experimentelle Quantenresistenz bleibt standardmäßig aus.',
@@ -146,6 +154,7 @@ def landing(lang, version, stable_version=None):
     <section class="feeds">
       <h2>{tr('Paketquellen', 'Package feeds')}</h2>
       <p><strong>{availability}</strong></p>
+      <p>{development}</p>
       <p>{release}</p>
       <div class="actions"><a class="primary" href="{stable}">{action} →</a>
         <a href="{REPOSITORY}/releases">GitHub Releases</a>
@@ -153,7 +162,7 @@ def landing(lang, version, stable_version=None):
     </section>"""
 
 
-def build(output, *, stable_version=None):
+def build(output, *, stable_version=None, development_version=None):
     if output.exists() and (not output.is_dir() or any(output.iterdir())):
         raise ValueError('Use a new or empty output directory')
     paths = {source: name + '.html' for source, name, _, _ in PAGES}
@@ -178,7 +187,8 @@ def build(output, *, stable_version=None):
     if not version:
         raise ValueError('Missing numeric plugin version')
     for lang, file in [('de', 'index.html'), ('en', 'en.html')]:
-        files[file] = layout(lang, '', landing(lang, version[1], stable_version), 'OPNsense Community Plugins')
+        home = landing(lang, version[1], stable_version, development_version)
+        files[file] = layout(lang, '', home, 'OPNsense Community Plugins')
     serialized = json.dumps(index, ensure_ascii=True, separators=(',', ':')).replace('<', '\\u003c')
     files['index.js'] = 'window.docsIndex=' + serialized + ';\n'
     for asset in ('search.js', 'docs.css', 'route.svg'):

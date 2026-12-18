@@ -149,3 +149,69 @@ class RotationRetry(unittest.TestCase):
                 self.assertEqual(len(f.lab.attempts), 2)
                 self.assertEqual(f.lab.values, base.BASE)
                 self.doCleanups()
+
+    def scheduled_failures(self, first, second, *, many_entries=False):
+        f = self.start(exit_fault=many_entries, attempts=3)
+        f.edit(preferred_hosts=[])
+        for relay in self.pool:
+            relay['active'] = False
+        self.pool.extend(catalog.parse([row(12, provider='A'), row(13, 'ch', provider='B')]))
+        f.lab.version = 'initial'
+        f.setup_review()
+        self.assertTrue(f.act('activate')['verified'])
+        old = f.lab.values.copy()
+        f.lab.now += 86400
+        f.lab.attempts.clear()
+        for relay in self.pool:
+            relay['active'] = True
+        f.lab.version = 'follow'
+        f.lab.measure = lambda p, inv, entries, now: {
+            r['hostname']: dict(time=now, ms=10, sent=3, received=3, loss=0, jitter=0)
+            for r in entries}
+        f.service.kwargs['rng'] = random.Random(2)
+        f.lab.fail = [first, None, second, None]
+        write, reservations = f.store.write, []
+
+        def observe(key, data, volatile=False):
+            if key == f.key and not volatile and data.get('day') != f.store.read(key).get('day'):
+                reservations.append(data['day'])
+            write(key, data, volatile)
+
+        f.store.write = observe
+        self.assertTrue(f.act('scheduled')['verified'])
+        self.assertEqual(len(f.lab.attempts), 5)
+        self.assertEqual(f.lab.attempts[1::2], [old, old])
+        self.assertEqual(len(reservations), 1)
+        attempts = [selection.identify(self.pool, v) for v in f.lab.attempts[::2]]
+        self.assertEqual(len(set(attempts)), 3)
+        self.assertTrue(all('|'.join(pair) in f.eng().state['blocked'] for pair in attempts[:2]))
+        return attempts
+
+    def test_mixed_exit_and_entry_faults(self):
+        first, second, third = self.scheduled_failures('exit_mismatch', 'tunnel_unresponsive')
+        self.assertNotEqual(first[1], second[1])
+        self.assertNotEqual(second[0], third[0])
+        self.assertNotEqual(first[1], third[1])
+
+    def test_mixed_entry_and_exit_faults(self):
+        first, second, third = self.scheduled_failures('tunnel_unresponsive', 'exit_mismatch', many_entries=True)
+        self.assertNotEqual(first[0], second[0])
+        self.assertNotEqual(second[1], third[1])
+        self.assertNotEqual(first[0], third[0])
+
+    def test_repeat_faults_stay_with_their_role(self):
+        for fault, role in (('exit_mismatch', 1), ('tunnel_unresponsive', 0)):
+            with self.subTest(fault=fault):
+                attempts = self.scheduled_failures(fault, fault, many_entries=role == 0)
+                self.assertEqual(len({pair[role] for pair in attempts}), 3)
+                self.doCleanups()
+
+    def test_only_one_pair_left_then_no_retry(self):
+        f = self.start(attempts=3)
+        f.edit(entry_hosts=[A], exit_hosts=[self.pool[2]['hostname']])
+        f.setup_review()
+        f.lab.fail = ['exit_mismatch', None]
+        with self.assertRaisesRegex(ValueError, 'exit_mismatch'):
+            f.act('activate')
+        self.assertEqual(len(f.lab.attempts), 2)
+        self.assertEqual(f.lab.values, base.BASE)

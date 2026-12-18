@@ -602,3 +602,40 @@ class ProtectedRotation(unittest.TestCase):
 
     def fail_guard(self):
         raise ValueError('changed')
+
+
+class IncompleteHelper(unittest.TestCase):
+    def test_interrupted_install_prevents_boot_rekey_and_watchdog_before_exchange(self):
+        real_available = quantum.available
+        for state in ('interrupted', 'incomplete', 'unverified', 'failed'):
+            with self.subTest(state=state):
+                t = ProtectedRotation()
+                try:
+                    t.setUp()
+                    self.assertTrue(t.edit(watchdog=True, threshold=1)['ok'])
+                    t.review()
+                    t.act('activate')
+                    before = t.lab.values.copy()
+                    t.lab.now += 600
+                    t.lab.actions.clear()
+                    t.lab.exchanges.clear()
+                    t.lab.running = False
+                    with patch.object(quantum, 'available', real_available), \
+                            patch('companion.status', return_value=state) as trust, \
+                            patch('companion.install') as install, patch('companion.recheck') as verify:
+                        t.service.tick(boot=True)
+                        job, = t.jobs
+                        t.service.worker(job)
+                        self.assertEqual(t.service.job(job)['error'], 'quantum_unavailable')
+                        t.lab.fail = ['tunnel_unresponsive', 'tunnel_unresponsive']
+                        with self.assertRaisesRegex(ValueError, 'quantum_unavailable'):
+                            t.act('watchdog')
+                        trust.assert_any_call(execution=True)
+                        install.assert_not_called()
+                        verify.assert_not_called()
+                        self.assertTrue(t.engine().p['quantum'])
+                        self.assertEqual(t.lab.values, before)
+                        self.assertFalse(t.lab.actions + t.lab.exchanges)
+                        self.assertFalse(t.engine().state.get('backoff', {}).get('repairs'))
+                finally:
+                    t.doCleanups()

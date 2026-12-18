@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 import unittest
 from xml.etree import ElementTree as ET
 
@@ -26,7 +27,7 @@ def probe_label(uplink):
 
 @unittest.skipUnless(PHP, 'php CLI required')
 class KillSwitchHook(unittest.TestCase):
-    def render(self, rows, native=False):
+    def render(self, rows, native=False, marker=None):
         root = ET.Element('opnsense')
         if rows:
             profiles = ET.SubElement(ET.SubElement(ET.SubElement(root, 'OPNsense'), 'MullvadRotator'), 'profiles')
@@ -36,8 +37,11 @@ class KillSwitchHook(unittest.TestCase):
                 if guard is not None:
                     value = guard if isinstance(guard, str) else b64encode(json.dumps(guard).encode()).decode()
                     ET.SubElement(row, 'guard').text = value
-        result = subprocess.run([PHP, str(HOOK)] + (['--native'] if native else []),
-                                input=ET.tostring(root, encoding='unicode'), capture_output=True, text=True, timeout=5)
+        with tempfile.TemporaryDirectory() as directory:
+            if marker is not None:
+                (Path(directory) / f'gate-{PROFILE}.json').write_text(json.dumps(marker))
+            result = subprocess.run([PHP, str(HOOK), '--native' if native else '--capture', directory],
+                                    input=ET.tostring(root, encoding='unicode'), capture_output=True, text=True, timeout=5)
         self.assertEqual((result.returncode, result.stderr), (0, ''))
         return result.stdout if native else json.loads(result.stdout)
 
@@ -147,3 +151,35 @@ class KillSwitchHook(unittest.TestCase):
             f'block out quick on igb2 inet6 from {{any}} to {{any}} tagged {TAG}',
             'pass in quick on igb1 inet from {192.0.2.10} to {any}',
         ])
+
+    @unittest.skipUnless(os.environ.get('OPNSENSE_CORE'), 'set OPNSENSE_CORE to the documented source checkout')
+    def test_reload_and_boot_quarantine_both_sources_before_pass_without_changing_guard(self):
+        import clientgate
+        for plan in [DUAL, dict(GUARD, managed=MANAGED)]:
+            marker = clientgate.marker(PROFILE, 'e' * 32, plan, 'igb1', 'hold')
+            reference = self.render([(PROFILE, plan)], native=True)
+            for record in [marker, {}, dict(marker, phase='opening')]:
+                # A torn/malformed marker or unsealed phase change must keep the block.
+                current = self.render([(PROFILE, plan)], native=True, marker=record)
+                rules = [line for line in current.splitlines() if not line.startswith('#')]
+                prefix = [r for r in rules if not r.startswith('no nat ')][:2 * len(plan['sources'])]
+                for addr, line, reverse in zip(plan['sources'], prefix[::2], prefix[1::2]):
+                    family = 'inet6' if ':' in addr else 'inet'
+                    self.assertTrue(line.startswith(f'block in quick on igb1 {family} from {{{addr}}} to {{any}} '), line)
+                    self.assertTrue(reverse.startswith(f'block in quick {family} from {{any}} to {{{addr}}} '), reverse)
+                    if record == marker:
+                        self.assertIn(clientgate.label(PROFILE, marker['token'], addr, reverse=True), reverse)
+                        self.assertIn(clientgate.label(PROFILE, marker['token'], addr), line)
+                self.assertEqual([r for r in rules if r not in prefix],
+                                 [r for r in reference.splitlines() if not r.startswith('#')])
+            releasing = clientgate.marker(PROFILE, 'e' * 32, plan, 'igb1', 'opening')
+            self.assertEqual(self.render([(PROFILE, plan)], native=True, marker=releasing), reference)
+
+    def test_corrupt_marker_never_grants_access_or_affects_another_profile(self):
+        other = '0' + PROFILE[1:]
+        rules = self.render([(PROFILE, DUAL), (other, dict(GUARD, sources=['192.0.2.11']))],
+                            marker={'phase': 'opening', 'sources': ['any']})
+        blocks = [r for priority, r in rules if priority < 0 and r['type'] == 'block' and r['quick']]
+        self.assertEqual([r['from'] for r in blocks[::2]], DUAL['sources'])
+        self.assertEqual([r['to'] for r in blocks[1::2]], DUAL['sources'])
+        self.assertTrue(all('gateway' not in r and r['direction'] == 'in' for r in blocks))

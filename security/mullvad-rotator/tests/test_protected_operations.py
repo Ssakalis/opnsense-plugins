@@ -565,3 +565,125 @@ class ProtectedOperations(unittest.TestCase):
         state['records'][0]['time'] = state['last_success'] + 5
         self.store.write(self.key, state)
         self.assertNotIn('relay_binding', self.service.engine(self.service.row(self.key)).state)
+
+    def open_fault(self, result='leak'):
+        self.record('silent', 'A', result)
+        self.lab.now += 3600
+        self.record('review', 'admin', 'passed')
+        self.assertFalse(self.status()['audit']['verified'])
+
+    def assert_client_veto(self):
+        before = self.store.read(self.key)
+        self.assertFalse(self.status()['audit']['verified'])
+        self.assertFalse(self.dashboard()['can_rotate'])
+        self.rejected()
+        state = self.store.read(self.key)
+        for key in ('day', 'backoff', 'managed', 'good'):
+            self.assertEqual(state.get(key), before.get(key))
+        report = self.status()['audit']
+        self.assertEqual(report['retests'], [dict(scenario='silent', device='A', family=4)])
+        self.assertNotIn('client_checks', self.status())
+
+    def test_leak_retention_and_boot(self):
+        self.open_fault()
+        self.lab.now += self.service.row(self.key)['active']['retention'] * 86400 - 3600 + 1
+        self.assertEqual(self.store.run.parent, self.store.durable.parent)
+        self.assertEqual(self.store.run.name, 'run')
+        for path in self.store.run.glob('*.json'):
+            path.unlink()
+        self.service.tick(boot=True)
+        self.assert_client_veto()
+
+    def test_leak_history_cap(self):
+        self.open_fault()
+        for _ in range(198):
+            self.lab.now += 60
+            self.record('normal', 'A', 'passed')
+        self.assertFalse(self.status()['audit']['verified'])
+        self.lab.now += 60
+        self.record('normal', 'A', 'passed')
+        self.assertEqual(len(self.store.read(self.key)['records']), 200)
+        self.assert_client_veto()
+
+    def test_clear_and_admin_only_do_not_resolve_failed_client_test(self):
+        self.open_fault('failed')
+        self.success('clear')
+        self.assertFalse(self.service.request('history', dict(id=self.key))['records'])
+        self.lab.now += 60
+        self.record('review', 'admin', 'passed')
+        self.assert_client_veto()
+
+    def test_correct_retest_allows_rotation(self):
+        self.open_fault()
+        self.record('silent', 'A', 'passed')
+        self.record('review', 'admin', 'passed')
+        self.assertTrue(self.status()['audit']['verified'])
+        self.assertTrue(self.dashboard()['can_rotate'])
+        self.assertTrue(self.success('rotate')['verified'])
+
+    def test_retest_needs_device_scenario_and_same_path_even_at_same_time(self):
+        self.open_fault()
+        self.record('silent', 'A', 'passed')
+        self.record('silent', 'A', 'failed')
+        self.record('silent', 'B', 'passed')
+        self.record('silent', 'A', 'untested')
+        self.record('restored', 'A', 'passed')
+        self.record('review', 'admin', 'passed')
+        self.relabel()
+        self.assert_client_veto()
+        self.lab.fail = []
+        self.record('silent', 'A', 'passed', report=self.success('audit'))
+        self.record('review', 'admin', 'passed', report=self.success('audit'))
+        self.assertTrue(self.success('rotate')['verified'])
+
+    def test_open_fault_survives_nat_return_after_clear_and_dhcp_change(self):
+        self.open_fault()
+        self.success('clear')
+        self.packet_filter.nat[-1] = pf.NAT.replace('1024:65535', '49152:65535')
+        report = self.success('audit')
+        self.record('silent', 'A', 'passed', report=report)
+        self.record('review', 'admin', 'passed', report=report)
+        self.assertTrue(self.status()['audit']['verified'])
+        self.packet_filter.nat[-1] = pf.NAT
+        self.packet_filter.inv['interfaces'][0]['addresses'] = ['198.51.100.88/24']
+        self.record('review', 'admin', 'passed', report=self.success('audit'))
+        self.assert_client_veto()
+
+    def test_guard_down_different_path_test_cannot_clear_previous_leak(self):
+        self.packet_filter.inv['skip_rules'] = True
+        self.packet_filter.inv['gateways'][0]['online'] = False
+        previous = self.packet_filter.lines.copy()
+        self.packet_filter.lines.remove(pf.PASS)
+        self.packet_filter.lines.remove(self.shield.policy)
+        self.record('down', 'B', 'leak', report=self.success('audit'))
+        self.success('clear')
+        self.packet_filter.inv['gateways'][0]['online'] = True
+        self.packet_filter.lines[:] = previous
+        self.record('review', 'admin', 'passed', report=self.success('audit'))
+        self.assertFalse(self.status()['audit']['verified'])
+        self.record('down', 'B', 'passed', report=self.success('audit'))
+        self.assertTrue(self.status()['audit']['verified'])
+        self.packet_filter.inv['gateways'][0]['online'] = False
+        self.packet_filter.lines.remove(pf.PASS)
+        self.packet_filter.lines.remove(self.shield.policy)
+        self.assertEqual(self.success('audit')['retests'], [dict(scenario='down', family=4, device='B')])
+
+    def test_notification_draft_retains_active_legacy_review_without_promotion(self):
+        self.legacy('0.6.3')
+        self.relabel()
+        row = self.lab.rows[self.key]
+        row['draft'] = dict(row['active'], notify_channels=['native'])
+        before = self.store.read(self.key)
+        runtime = dict(matches=True, quantum=True, quantum_suite='ML-KEM-1024 + HQC-256',
+                       loaded_endpoint='8.8.8.1:3015')
+        with patch.object(self.lab, 'snapshot', return_value=runtime):
+            state = self.status()
+        self.assertEqual(state['active_review']['review_basis'], 'protection')
+        self.assertFalse(state['audit']['verified'])
+        self.assertEqual(state['actions']['rotate'], '')
+        self.assertEqual(state['actions']['repair'], 'draft_pending')
+        self.assertEqual(state['actions']['manual'], 'draft_pending')
+        self.assertEqual(self.dashboard()['rotate_block'], 'draft_pending')
+        self.assertEqual(before, self.store.read(self.key))
+        self.assertTrue(self.success('rotate')['verified'])
+        self.assertEqual(self.service.row(self.key)['active']['notify_channels'], [])

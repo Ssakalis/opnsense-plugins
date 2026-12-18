@@ -85,6 +85,9 @@ window.mvStart = async function () {
     const describe = pair => Array.isArray(pair) ? (pair[0] === pair[1] ? pair[0] : pair.join(' → ')) : '—';
     const warnIP = t('Changing the public IP may interrupt connections. Continue?',
         'Die neue öffentliche IP kann Verbindungen unterbrechen. Fortfahren?');
+    const disruption = t('A temporary client block may interrupt even local services. Use independent management access.',
+        'Eine vorübergehende Client-Sperre kann auch lokale Dienste unterbrechen. Unabhängigen Verwaltungszugang verwenden.');
+    const transferWarning = () => (state().current_allowed === false || state().blocked?.[state().current?.join('|')]) && disruption;
     // Keep the last complete view intact until all three reads agree. A modal may
     // outlive its original tab, profile, revision or even a reload of the same row.
     const identity = row => JSON.stringify([row?.id,row?.rev,row?.paused,row?.guard,
@@ -98,6 +101,43 @@ window.mvStart = async function () {
         get('nav').inert = get('overview').parentNode.inert = busy || !ready;
         if (get('review')) get('review').disabled = busy || !ready || unconfirmed();
         get('work').textContent = busy ? t('Please wait…', 'Bitte warten…') : '';
+    }
+    const wizardDirty = () => get('tunnel_setup')?.unsaved?.() === true;
+    const discardWizard = () => get('tunnel_setup')?.discard?.();
+    const discardQuestion = t('Discard unsaved edits, including any tunnel inputs?',
+        'Ungespeicherte Eingaben einschließlich Tunnel-Assistent verwerfen?');
+    const activeReview = () => state().active_review || (!state().pending ? state().audit : undefined);
+    // Empty reason from the backend means this action may start preflight.
+    // Unknown permissions and missing or stale decisions never enable a write.
+    const activeActions = new Set(['rotate','manual','check','restore','release','baseline','resume']);
+    const needsCatalog = new Set(['rotate','manual','restore','reassign','measure','release','baseline','resume']);
+    const stale = index => index.catalog?.error === 'catalog_stale' || !Number.isFinite(index.now) ||
+        !Number.isFinite(index.catalog?.fetched) || !(index.catalog.fetched > 0) ||
+        !(index.now >= index.catalog.fetched && index.now - index.catalog.fetched <= 72*3600);
+    function block(action, index = data, row = status) {
+        const s = row?.state;
+        if (!['audit','preview'].includes(action) && index.permissions?.[action] !== true) return 'forbidden';
+        if (index.can_operate === false && !settings.has(action) && !['save','gateway','tunnel','audit','preview'].includes(action)) {
+            return 'forbidden';
+        }
+        if (['refresh','installhelper'].includes(action)) return '';
+        if (s?.critical && !(['guard','audit'].includes(action) && s.guard_status === 'unconfirmed')) return s.critical;
+        if (needsCatalog.has(action) && stale(index)) return 'catalog_stale';
+        if (activeActions.has(action)) {
+            const reason = s?.actions?.[action];
+            return typeof reason === 'string' ? reason : 'manual_required';
+        }
+        return '';
+    }
+    function actionButton(action, ...args) {
+        const b = button(...args);
+        const reason = block(action);
+        if (reason) {
+            b.disabled = true;
+            b.title = explain(reason);
+            b.setAttribute('aria-description',b.title);
+        }
+        return b;
     }
     const unconfirmed = () => state().guard_status === 'unconfirmed';
     async function confirm(prompt, token = binding()) {
@@ -120,10 +160,10 @@ window.mvStart = async function () {
     }
     function updateSave(b, direct) {
         b.textContent = direct ? t('Save settings','Einstellungen speichern') : b.dataset.draftLabel;
-        b.disabled = unconfirmed() || (!!status && !dirty && !direct);
+        b.disabled = !!block('save') || unconfirmed() || (!!status && !dirty && !direct);
     }
     const sync = () => {
-        get('dirty').textContent = dirty ? t('Unsaved edits', 'Ungespeicherte Änderungen') :
+        get('dirty').textContent = dirty || wizardDirty() ? t('Unsaved edits', 'Ungespeicherte Änderungen') :
             status?.active && state().pending ? t('Draft saved · not active yet', 'Entwurf gespeichert · noch nicht aktiv') : '';
         get('review').hidden = dirty || !needsReview() ||
             (current === 'rotation' && get('apply')?.disabled === false);
@@ -205,11 +245,15 @@ window.mvStart = async function () {
         const index = await api('status/index');
         const row = rowFor(index,token.id);
         if (!matches(token) || (token.id && identity(row) !== token.identity)) throw new Error(explain('revision_changed'));
-        if (row?.state?.guard_status === 'unconfirmed' && action !== 'guard') throw new Error(explain('guard_unconfirmed'));
+        const reason = block(action,index,row);
+        if (reason) throw new Error(explain(reason));
+        if (row?.state?.guard_status === 'unconfirmed' && !['guard','audit'].includes(action)) throw new Error(explain('guard_unconfirmed'));
         return index;
     }
     async function boundPost(path, body, token) {
         const action = path.split('/')[1];
+        const reason = block(action);
+        if (reason) throw new Error(explain(reason));
         const global = action === 'installhelper' || action === 'refresh';
         const read = action === 'audit' || action === 'preview';
         if (!global && !token.id && action !== 'save') throw new Error(saveHint);
@@ -244,11 +288,11 @@ window.mvStart = async function () {
             const path = controller + '/' + action;
             const body = installing ? {confirm:true,...extra} : action === 'refresh' ? {} :
                 {...extra,id:token.id,rev:token.rev};
-            const data = await boundPost(path, body, token);
-            if (installing && !data.job) throw new Error(explain('quantum_install'));
-            if (!data.job) return data;
+            const response = await boundPost(path, body, token);
+            if (installing && !response.job) throw new Error(explain('quantum_install'));
+            if (!response.job) return response;
             const stop = Date.now() + 600000;
-            const id = data.job;
+            const id = response.job;
             notify('');
             do {
                 const info = await api('status/job/' + encodeURIComponent(id));
@@ -261,8 +305,19 @@ window.mvStart = async function () {
                         return result;
                     }
                     if ((action === 'record' || action === 'audit') && status && result.fingerprint) {
+                        if (status.state.active_review && !unconfirmed()) {
+                            // Refresh action eligibility without rebuilding the in-progress evidence form.
+                            const next = await freshIndex(token, 'audit');
+                            const current = rowFor(next,token.id).state;
+                            status.state.actions = current.actions;
+                            status.state.active_review = current.active_review;
+                            status.state.guard_loaded = current.guard_loaded;
+                            data.permissions = next.permissions;
+                            data.can_operate = next.can_operate;
+                        } else if (typeof result.guard_loaded === 'boolean') {
+                            status.state.guard_loaded = result.guard_loaded;
+                        }
                         status.state.audit = result;
-                        if (typeof result.guard_loaded === 'boolean') status.state.guard_loaded = result.guard_loaded;
                         renderOverview();
                         renderRotation();
                         renderWatchdog();
@@ -285,6 +340,11 @@ window.mvStart = async function () {
         const token = binding();
         if (busy || !matches(token)) return;
         if (unconfirmed() && !['audit','guard','refresh'].includes(action)) return notify(explain('guard_unconfirmed'),true);
+        if (block(action)) return notify(explain(block(action)),true);
+        if (wizardDirty()) {
+            if (!await confirm(discardQuestion,token)) return;
+            discardWizard();
+        }
         if (prompt && !await confirm(prompt,token)) return;
         if (!matches(token) || busy) return;
         try {
@@ -319,6 +379,11 @@ window.mvStart = async function () {
         const token = binding();
         const direct = canSaveSettings();
         if (busy || !matches(token) || unconfirmed() || (status && !dirty && !direct)) return;
+        if (block('save')) return;
+        if (wizardDirty()) {
+            if (!await confirm(discardQuestion,token)) return;
+            discardWizard();
+        }
         const saved = await exclusive(async () => {
             const payload = {...draft};
             if (status) Object.assign(payload, {id:token.id, rev:token.rev});
@@ -345,7 +410,7 @@ window.mvStart = async function () {
     }
     function footer(review = false) {
         const check = review && !!status?.active;
-        const submit = button(check ? t('Save and review','Speichern und prüfen') : t('Save draft','Entwurf speichern'),
+        const submit = actionButton('save', check ? t('Save and review','Speichern und prüfen') : t('Save draft','Entwurf speichern'),
             () => save(check), 'primary');
         submit.classList.add('mv-save');
         submit.dataset.draftLabel = submit.textContent;
@@ -405,8 +470,8 @@ window.mvStart = async function () {
             el('strong','Mullvad Rotator'), select,
             button(t('New profile','Neues Profil'), async () => {
                 if (!busy && await reload('',true)) show('profiles');
-            }), button(t('Create tunnel','Tunnel anlegen'), async () => {
-                if (busy || !ready || unconfirmed()) return;
+            }), actionButton('tunnel',t('Create tunnel','Tunnel anlegen'), async () => {
+                if (busy || !ready || unconfirmed() || block('tunnel')) return;
                 if (!get('tunnel_setup') && !await reload('',true)) return;
                 show('profiles');
                 const setup = get('tunnel_setup');
@@ -421,6 +486,9 @@ window.mvStart = async function () {
                 status.paused ? t('Profile paused','Profil pausiert') : t('Profile active','Profil aktiv')),
             tunnelState(), dirtyLabel, review
         );
+        if (block('save') === 'forbidden' && block('rotate') === 'forbidden') {
+            get('toolbar').append(el('span',t('Read-only access','Nur Leserechte')));
+        }
         sync();
         get('nav').replaceChildren(...Object.entries(sections).map(([id,title]) => {
             const li = el('li');
@@ -453,10 +521,11 @@ window.mvStart = async function () {
         return links;
     }
     function renderCatalog() {
-        window.mvCatalog(get('catalog'), {catalog,cache:data.catalog,draft,change,confirm,field,age,refresh:() => run('refresh'),footer:() => footer(true),
+        window.mvCatalog(get('catalog'), {catalog,cache:data.catalog,draft,change,confirm,field,age,refresh:block('refresh') ? null : () => run('refresh'),footer:() => footer(true),
             modeChanged: !sameMode(draft,status?.draft || data.defaults)});
     }
     function renderProfile() {
+        const wizard = get('tunnel_setup');
         const inv = inventory;
         const interfaces = inv.interfaces.map(i => [i.id, i.name + ' · ' + i.id + ' (' + i.device + ')']);
         const aliases = inv.aliases.map(a => [a.name, a.name + ' · ' + a.type]);
@@ -480,9 +549,9 @@ window.mvStart = async function () {
         };
         function gatewaySetup() {
             const panel = get('gateway4').closest('tr').lastElementChild;
-            if (unconfirmed()) return panel.replaceChildren();
+            if (unconfirmed() || block('gateway')) return panel.replaceChildren();
             window.mvGatewaySetup(panel, {
-                inventory:inv, draft, exclusive, confirm, read:async () => (await freshIndex(binding())).inventory,
+                inventory:inv, draft, exclusive, confirm, read:async () => (await freshIndex(binding(),'gateway')).inventory,
                 select:gateway => {
                     inv.gateways.push(gateway);
                     change('gateway4',gateway.uuid);
@@ -549,13 +618,27 @@ window.mvStart = async function () {
                 manual:t('Manual installation · lab only','Manuelle Installation · nur im Labor'),
                 verified:t('Package verified','Paket verifiziert'),
                 missing:t('Helper missing','Hilfsprogramm fehlt'),
+                interrupted:t('Installation interrupted. No registered helper or files remain.',
+                    'Installation unterbrochen. Kein registriertes Hilfspaket und keine Dateien vorhanden.'),
+                incomplete:t('Installation incomplete. Preserve files and verification state. Repair the matching package from a trusted source, reload and recheck.',
+                    'Installation unvollständig. Dateien und Prüfstatus erhalten. Passendes Paket aus vertrauenswürdiger Quelle reparieren, neu laden und erneut prüfen.'),
                 checking:t('Package check pending','Paketprüfung nicht abgeschlossen'),
                 unverified:t('Package not yet verified','Paket noch nicht verifiziert'),
                 incompatible:t('Package incompatible','Paket inkompatibel'),
                 failed:explain('quantum_verify')
             };
             if (labels[helper]) hint.append(' ',el('strong',labels[helper]));
-            if (helperReady()) return;
+            if (helperReady() || helper === 'incomplete') return;
+            if (block('installhelper')) {
+                hint.append(' ',t('Configuration and firmware permissions required.',
+                    'Konfigurations- und Firmware-Rechte erforderlich.'));
+                return;
+            }
+            if (helper === 'interrupted' && data.quantum_installable !== true) {
+                hint.append(' ',t('Check Firmware for the signed matching package pair before retrying.',
+                    'Vor einem neuen Versuch unter Firmware das passende signierte Paketpaar prüfen.'));
+                return;
+            }
             const verify = ['checking','unverified','incompatible','failed'].includes(helper);
             if (verify && data.quantum_verifiable !== true) {
                 hint.append(' ',t('Ask an administrator with configuration and firmware permissions to recheck the package.',
@@ -665,13 +748,14 @@ window.mvStart = async function () {
         const actions = get('profile_actions');
         actions.replaceChildren(footer());
         actions.append(window.mvMullvad({inventory, catalog, status, draft, now:data.now, opened, change,
-            suggestions, profiles:data.profiles, confirm, refresh:() => run('refresh'),
+            suggestions, profiles:data.profiles, confirm, refresh:block('refresh') ? null : () => run('refresh'),
             redraw:() => { renderProfile(); renderCatalog(); renderOverview(); renderRotation(); }}));
-        if (suggestions) {
-            suggestions.append(window.mvTunnelSetup({inventory, exclusive, confirm, reload:async () => {
+        if (!status && !block('tunnel') && (suggestions || wizard)) {
+            const setup = wizard || window.mvTunnelSetup({inventory, exclusive, confirm, changed:sync, hasDraft:() => dirty, reload:async () => {
                 if (!await reload('')) return;
                 return inventory;
             }, select:(server,peer) => {
+                get('tunnel_setup')?.remove();
                 change('name', server.name);
                 change('server', server.uuid);
                 change('instance', server.instance);
@@ -681,25 +765,29 @@ window.mvStart = async function () {
                 renderCatalog();
                 renderRotation();
                 renderOverview();
-            }}));
+            }});
+            // Editing a draft removes suggestions. Keep the wizard itself
+            // separate so that neither form can silently discard the other.
+            get('profile_intro').after(setup);
         }
         if (!status) return;
         const admin = tools();
         if (status.active && !state().released && !state().quantum_pending && !(status.paused && state().reassignment)) {
-            admin.append(status.paused ? button(t('Resume','Wiederaufnehmen'), () => run('resume')) :
-                button(t('Pause','Pausieren'), () => run('pause')));
+            admin.append(status.paused ? actionButton('resume',t('Resume','Wiederaufnehmen'), () => run('resume')) :
+                actionButton('pause',t('Pause','Pausieren'), () => run('pause')));
         }
         if (state().reassignment) {
             admin.append(el('span',explain(state().reassignment.reason)),button('Rotation',() => show('rotation')));
         } else if (quantumProtected()) {
             admin.append(el('span',explain('quantum_required')));
         } else if (state().managed && !state().released) {
-            admin.append(button(t('Release current connection','Aktuelle Verbindung zurückgeben'), () =>
+            admin.append(actionButton('release',t('Release current connection','Aktuelle Verbindung zurückgeben'), () =>
                 run('release',{},t('Verify the current connection and return management to WireGuard?', 'Aktuelle Verbindung prüfen und Verwaltung an WireGuard zurückgeben?'))),
-                button(t('Release with baseline','Mit Baseline zurückgeben'), () =>
-                    run('baseline',{},t('Restore the original peer fields and release management?', 'Ursprüngliche Peer-Felder wiederherstellen und Verwaltung abgeben?') + ' ' + warnIP)));
+                actionButton('baseline',t('Release with baseline','Mit Baseline zurückgeben'), () =>
+                    run('baseline',{},[t('Restore the original peer fields and release management?', 'Ursprüngliche Peer-Felder wiederherstellen und Verwaltung abgeben?'),
+                        transferWarning(),warnIP].filter(Boolean).join('\n'))));
         } else {
-            admin.append(button(t('Remove profile','Profil entfernen'), () =>
+            admin.append(actionButton('remove',t('Remove profile','Profil entfernen'), () =>
                 run('remove',{},t('Remove this profile and its local records?', 'Dieses Profil und seine lokalen Einträge entfernen?')), 'danger'));
         }
         actions.append(admin);
@@ -714,7 +802,22 @@ window.mvStart = async function () {
             panel.append(note([t('Check the relay catalogue', 'Relay-Katalog prüfen'), age(data.catalog.fetched),
                 data.catalog.error && explain(data.catalog.error)].filter(Boolean).join(' · '),'warning'));
         }
-        const audit = s.audit || {};
+        const audit = activeReview() || s.audit || {};
+        if (s.gate_status) {
+            const gate = s.gate_status === 'loaded' ?
+                t('Client block loaded. Rules and states checked. Confirm client traffic separately.',
+                  'Client-Sperre geladen. Regeln und States geprüft. Clientverkehr separat nachweisen.') :
+                s.gate_status === 'absent' ?
+                t('No additional client block confirmed. Keep affected clients offline until verified.',
+                  'Keine zusätzliche Client-Sperre bestätigt. Betroffene Clients bis zur Prüfung offline lassen.') :
+                explain('gate_unconfirmed');
+            const help = s.critical === 'orphan_critical' ?
+                t('Use review-critical on the local console only after comparing the saved and running peer.',
+                  'Erst gespeicherten und laufenden Peer vergleichen, dann lokal review-critical verwenden.') :
+                t('Use inspect-journal on the local console. After verification use resume-journal for the same target or confirm another eligible target with replace-journal. Never delete the journal.',
+                  'An der lokalen Konsole inspect-journal nutzen. Nach Prüfung mit resume-journal dasselbe Ziel oder mit replace-journal ein anderes zulässiges Ziel bestätigen. Journal nie löschen.');
+            panel.append(note([gate,t('Last confirmed target','Zuletzt bestätigtes Ziel') + ' · ' + describe(s.last_confirmed),help].join(' '),'warning'));
+        }
         const problems = [...new Set([s.critical,quantumIssue(status?.active),...(s.issues || [])].filter(Boolean))];
         if (problems.length) panel.append(note(explain(problems), 'danger'));
         if (s.error && s.error !== 'manual_review_required' && !problems.includes(s.error)) {
@@ -825,13 +928,15 @@ window.mvStart = async function () {
                     data.catalog.refresh_error && explain(data.catalog.refresh_error)].filter(Boolean).join(' · ')],
                 ...(data.catalog.retry_at && s.schedule_status !== 'waiting_catalog' ?
                     [[t('Next catalogue attempt','Nächster Katalogversuch'),localDate(data.catalog.retry_at)]] : []),
+                ...(data.catalog.manual_after ?
+                    [[t('Manual refresh possible from','Manueller Abruf möglich ab'),localDate(data.catalog.manual_after)]] : []),
                 [t('Last successful catalogue update','Letzte erfolgreiche Katalogaktualisierung'),localDate(data.catalog.last_success)]
             ] : []),
             ['Watchdog',explain(status.paused ? 'paused' : wd.status)],
             [t('Next check','Nächste Prüfung'),localDate(wd.next_check)],
             ...(wd.retry_after ? [[t('Next repair attempt at earliest','Nächste Reparatur frühestens'),localDate(wd.retry_after)]] : []),
             [t('Last rule audit','Letzte Regelprüfung'),audit.errors ? t('Contradiction', 'Widerspruch') :
-                audit.fingerprint ? t('See findings', 'Siehe Befunde') : explain('unchecked')],
+                audit.fingerprint || typeof audit.verified === 'boolean' ? t('See findings', 'Siehe Befunde') : explain('unchecked')],
             [t('Manual review','Manuelle Prüfung'),reviewDetail(audit) || retainedReview(audit) ||
                 (audit.verified ? t('Documented','Dokumentiert') : explain('unchecked'))],
             [t('Practical kill switch test','Praktischer Kill-Switch-Test'),button(t('See evidence per device','Nachweise pro Gerät ansehen'),() => show('routing'),'link')]
@@ -871,7 +976,7 @@ window.mvStart = async function () {
         if (!status || modeChanged) {panel.append(note(saveHint)); return;}
         panel.append(el('h3',t('Saved draft','Gespeicherter Entwurf') + ' · ' + mode(status.draft)),
             tools(button(t('Preview','Vorschau'),() => run('preview'), status.active && s.pending ? 'default' : 'primary'),
-                button(two ? t('Actively measure entries over WAN','Entries aktiv über WAN messen') :
+                actionButton('measure',two ? t('Actively measure entries over WAN','Entries aktiv über WAN messen') :
                     t('Actively measure servers over WAN','Server aktiv über WAN messen'),() => run('measure',{},
                     t('Send ICMP probes to selected server addresses via the uplink?', 'ICMP-Proben über den Uplink an ausgewählte Serveradressen senden?')))),
             el('p',t('Preview uses existing measurements. It never switches peers. Lower scores rank first. Only the tunnel column measures an entire path.',
@@ -934,7 +1039,8 @@ window.mvStart = async function () {
             status.active ? t('Apply and switch now','Übernehmen und wechseln') :
             t('Apply rules and switch now','Regeln mit sofortigem Wechsel anwenden'),
             () => run('activate',{},[mode(status.draft), warning, mtuHint(status.draft), status.active && status.paused &&
-                t('This resumes the profile.', 'Das Profil wird fortgesetzt.'), status.draft.ipv6 === 'ipv4_only' && explain('ipv4_only'), warnIP]
+                t('This resumes the profile.', 'Das Profil wird fortgesetzt.'), status.draft.ipv6 === 'ipv4_only' && explain('ipv4_only'),
+                status.active && transferWarning(), warnIP]
                 .filter(Boolean).join('\n')), reapply && !status.paused ? 'default' : 'primary');
         activate.id = 'mv_apply';
         const outdated = (preview.version && preview.version !== data.catalog.version) || (preview.rev && preview.rev !== status.rev);
@@ -950,11 +1056,16 @@ window.mvStart = async function () {
             data.catalog.error === 'catalog_stale' ? 'catalog_stale' :
             !replacement.allowed ? replacement.reason :
             (!replacement.catalog || data.catalog.version !== replacement.catalog) && 'catalog_changed');
-        const switchIssue = s.critical || guardIssue || replaceIssue || quantumIssue(status.active) || (!needsReview() && auditIssue);
-        const issue = s.critical || guardIssue || replacement?.reason || quantumIssue(status.draft) || (data.catalog.error === 'catalog_stale' && 'catalog_stale') ||
+        const currentAudit = activeReview();
+        const activeIssue = currentAudit?.guard_error || (currentAudit?.errors && 'routing_conflict') ||
+            (currentAudit?.probe_safe === false && 'probe_path') || (currentAudit && !currentAudit.verified && 'manual_review_required');
+        const switchIssue = s.critical || (status.guard && s.guard_loaded !== true && (currentAudit?.guard_error || 'guard_unloaded')) ||
+            (currentAudit?.guard_loaded === false && (currentAudit.guard_error || 'guard_unloaded')) ||
+            replaceIssue || quantumIssue(status.active) || activeIssue || block(replacement ? 'reassign' : 'rotate');
+        const issue = s.critical || block('activate') || guardIssue || replacement?.reason || quantumIssue(status.draft) || (stale(data) && 'catalog_stale') ||
             auditIssue || reasons[0];
-        const issueText = code => code === 'manual_review_required' ?
-            [reviewDetail(s.audit),explain(code)].filter(Boolean).join(' · ') : explain(code);
+        const issueText = (code,audit=s.audit) => ['manual_review_required','routing_conflict'].includes(code) ?
+            [reviewDetail(audit),explain(code)].filter(Boolean).join(' · ') : explain(code);
         const inspectRules = () => button(t('Check routing','Routing prüfen'),() => {
             show('routing');
             const read = get('read_rules');
@@ -995,14 +1106,14 @@ window.mvStart = async function () {
         const actions = tools();
         const canRotate = !replacement && (!s.pending || notificationDraft());
         const consequence = replacement && [explain(replacement.reason), describe(replacement.previous),
-            t('The previous target is unavailable. No automatic rollback. If verification fails, the tunnel stays blocked.',
-                'Bisheriges Ziel nicht verfügbar. Keine automatische Rücknahme. Bei fehlgeschlagener Prüfung bleibt der Tunnel gesperrt.'),
+            t('The previous target is unavailable. No automatic rollback. Check the client block in Overview after a failed verification.',
+                'Bisheriges Ziel nicht verfügbar. Keine automatische Rücknahme. Nach fehlgeschlagener Prüfung die Client-Sperre in der Übersicht kontrollieren.'),disruption,
             status.paused && t('The profile remains paused.', 'Das Profil bleibt pausiert.')].filter(Boolean).join(' · ');
         if (replacement) controls.append(note(replacement.allowed ? consequence :
             [explain(replacement.reason),describe(replacement.previous)].join(' · '),'warning'));
-        const switchAction = (title, task, css) => {
-            const action = button(title,task,css);
-            action.disabled = !!switchIssue;
+        const switchAction = (name, title, task, css) => {
+            const action = actionButton(name,title,task,css);
+            action.disabled ||= !!switchIssue;
             if (switchIssue || canRotate) action.setAttribute('aria-describedby','mv_switch_status');
             return action;
         };
@@ -1014,24 +1125,25 @@ window.mvStart = async function () {
                 'Bestätigen zwei Prüfungen einen Ausfall, wird der Tunnel beim Wechsel unter dem gespeicherten und geladenen Kill Switch repariert.') :
             t('A healthy tunnel can switch normally. Automatic repair during an outage requires a saved and loaded kill switch.',
                 'Ein intakter Tunnel kann normal wechseln. Für die automatische Reparatur bei Ausfall muss der Kill Switch gespeichert und geladen sein.');
-        const switchPrompt = recovery + '\n' + warnIP;
-        if (canRotate) actions.append(switchAction(t('Rotate now','Jetzt rotieren'),() => run('rotate',{},switchPrompt), 'primary'));
-        if (!replacement) actions.append(switchAction(multi(status.active) ? t('Restore last working pair','Letztes funktionierendes Paar wiederherstellen') :
-            t('Restore last working server','Letzten funktionierenden Server wiederherstellen'),() => run('restore',{},warnIP)));
+        const switchPrompt = [recovery,transferWarning(),
+            warnIP].filter(Boolean).join('\n');
+        if (canRotate) actions.append(switchAction('rotate',t('Rotate now','Jetzt rotieren'),() => run('rotate',{},switchPrompt), 'primary'));
+        if (!replacement) actions.append(switchAction('restore',multi(status.active) ? t('Restore last working pair','Letztes funktionierendes Paar wiederherstellen') :
+            t('Restore last working server','Letzten funktionierenden Server wiederherstellen'),() => run('restore',{},[transferWarning(),warnIP].filter(Boolean).join('\n'))));
         controls.append(el('h3',t('Active rules','Aktive Regeln') + ' · ' + mode(status.active)));
         const message = el('div');
         message.id = 'mv_switch_status';
         message.setAttribute('role','status');
         if (switchIssue) {
             const blocked = note('', 'warning');
-            message.append(el('strong', t('Switch blocked', 'Wechsel gesperrt')), el('p', issueText(switchIssue)));
+            message.append(el('strong', t('Switch blocked', 'Wechsel gesperrt')), el('p', issueText(switchIssue,currentAudit)));
             const next = s.critical && !unconfirmed() ? button(sections.overview, () => show('overview')) :
                 switchIssue === 'quantum_unavailable' || switchIssue === replacement?.reason ?
                     button(sections.profiles, () => show('profiles')) : inspectRules();
             blocked.append(message, next);
             controls.append(blocked);
         } else {
-            const retained = !s.pending && retainedReview(s.audit);
+            const retained = retainedReview(currentAudit);
             if (retained) message.append(el('p',retained));
             if (canRotate) message.append(el('p',recovery));
             controls.append(message);
@@ -1044,7 +1156,7 @@ window.mvStart = async function () {
         const exit = two ? selector('Exit',choices('exit'),'',()=>{}) : null;
         const label = replacement ? t('Confirm replacement','Ersatz verbindlich zuordnen') :
             two ? t('Switch to this pair','Auf dieses Paar wechseln') : t('Switch to this server','Auf diesen Server wechseln');
-        controls.append(tools(entry,...(two ? [exit] : []),switchAction(label, () => {
+        controls.append(tools(entry,...(two ? [exit] : []),switchAction(replacement ? 'reassign' : 'manual',label, () => {
             if (!entry.value || (two && !exit.value)) throw new Error(two ?
                 t('Select both relays.', 'Beide Relays auswählen.') : t('Select a server.','Server auswählen.'));
             const selection = two ? {entry:entry.value,exit:exit.value} : {entry:entry.value};
@@ -1067,7 +1179,7 @@ window.mvStart = async function () {
             field('grace', t('Grace period · 30–3600 s','Schonfrist · 30–3600 s'),'number'),
             field('cooldown',t('Minimum cooldown · 1–120 min','Mindestabstand · 1–120 min'),'number'),
             field('limit', t('Repairs per hour · 1–6','Reparaturen pro Stunde · 1–6'),'number'));
-        const retained = !state().pending && state().guard_loaded && retainedReview(state().audit);
+        const retained = state().guard_loaded && retainedReview(activeReview());
         panel.replaceChildren(el('h3', 'Watchdog'), settings, footer(),
             retained ? el('p',retained) : '',
             el('p',t('Automatic recovery after a confirmed outage requires a saved and loaded kill switch.',
@@ -1080,7 +1192,7 @@ window.mvStart = async function () {
                 ['Google','8.8.8.8','2001:4860:4860::8888']
             ].map(probeColumns)));
         if (!status) return;
-        panel.append(tools(button(t('Check only · no repair', 'Nur prüfen · ohne Reparatur'), () => run('check'), 'primary'),
+        panel.append(tools(actionButton('check',t('Check only · no repair', 'Nur prüfen · ohne Reparatur'), () => run('check'), 'primary'),
             el('span',[explain(status.paused ? 'paused' : wd.status),wd.reason === 'manual_review_required' && retained ?
                 t('Review valid again. Awaiting the next check.', 'Prüfung wieder gültig. Nächsten Zyklus abwarten.') :
                 wd.reason && explain(wd.reason),
@@ -1091,12 +1203,12 @@ window.mvStart = async function () {
     }
     function notificationButton() {
         if (state().settings_with_notifications) {
-            return button(t('Apply settings and notifications without changing the tunnel',
+            return actionButton('activate',t('Apply settings and notifications without changing the tunnel',
                 'Einstellungen und Benachrichtigungen ohne Tunnelwechsel übernehmen'),
                 () => run('activate',{},t('Apply the saved settings and notifications?',
                     'Gespeicherte Einstellungen und Benachrichtigungen übernehmen?')), 'primary');
         }
-        return button(t('Apply notifications without changing the tunnel','Benachrichtigungen ohne Tunnelwechsel übernehmen'),
+        return actionButton('activate',t('Apply notifications without changing the tunnel','Benachrichtigungen ohne Tunnelwechsel übernehmen'),
             () => run('activate',{},t('Apply the saved notification settings?','Gespeicherte Meldungseinstellungen übernehmen?')), 'primary');
     }
     function renderNotifications() {
@@ -1144,7 +1256,7 @@ window.mvStart = async function () {
         if (notificationDraft()) panel.append(notificationButton());
         panel.append(el('h4',t('Active channels','Aktive Kanäle') + ' · ' + labels(activeChannels)));
         if (activeChannels.length) {
-            panel.append(tools(button(t('Send test notification','Testbenachrichtigung senden'), () =>
+            panel.append(tools(actionButton('notifytest',t('Send test notification','Testbenachrichtigung senden'), () =>
                 run('notifytest', {}, t('Send a test to these active channels?', 'Test an diese aktiven Kanäle senden?') +
                     '\n' + labels(activeChannels)))));
         }
@@ -1168,23 +1280,34 @@ window.mvStart = async function () {
                 link.download = 'mullvad-rotator.json';
                 link.click();
                 setTimeout(() => URL.revokeObjectURL(link.href), 1500);
-            }), state().quantum_pending ? '' : button(t('Clear history','Verlauf löschen'),() =>
-                run('clear',{},t('Delete local history including checks and manual evidence? You must verify the rules again.', 'Verlauf einschließlich Prüfungen und manueller Nachweise löschen? Die Regeln müssen erneut verifiziert werden.')),'danger')),
+            }), state().quantum_pending ? '' : actionButton('clear',t('Clear history','Verlauf löschen'),() =>
+                run('clear',{},t('Delete local history, checks and positive approvals? Unresolved client findings remain. Repeat the matching client tests and rule review.', 'Verlauf, Prüfungen und positive Freigaben löschen? Offene Client-Befunde bleiben gesperrt. Passende Client-Tests und Regelprüfung wiederholen.')),'danger')),
             table([zone,t('Trigger','Auslöser'),t('Old','Alt'),t('New','Neu'),t('Latency','Latenz'),t('Loss','Verlust'),
                 t('Decision','Entscheidung'),t('Error','Fehler'),t('Rollback','Rücknahme')],
                 rows.map(e => [localDate(e.time),e.trigger === 'manual' ? t('Manual selection','Manuelle Wahl') : explain(e.trigger),describe(e.old),describe(e.new),number(e.ms),number(e.loss,' %'),
                     explain(e.decision),e.error ? explain(e.error) : '—',!e.rollback ? '—' : explain(e.rollback)]),true));
     }
+    let discardPending;
     async function reload(id, ask = false) {
-        const seq = ++generation, wasReady = ready;
+        const seq = ++generation, wasReady = discardPending?.ready ?? ready;
+        const focus = discardPending?.focus || document.activeElement;
+        let cancelled = false;
         ready = false;
         controls();
         try {
-            if (ask && dirty && !await window.confirm(t('Discard unsaved edits?', 'Ungespeicherte Eingaben verwerfen?'))) {
-                if (seq === generation) ready = wasReady;
-                return false;
+            if (ask && (dirty || wizardDirty())) {
+                // A second picker event can arrive before an async confirmation
+                // resolves. Keep one question and let only the last view commit.
+                discardPending ??= {answer:window.confirm(discardQuestion),ready:wasReady,focus};
+                if (!await discardPending.answer) {
+                    cancelled = true;
+                    if (seq === generation) ready = wasReady;
+                    return false;
+                }
             }
             if (seq !== generation) return false;
+            discardPending = null;
+            if (ask) discardWizard();
             const started = performance.now();
             const next = await api('status/index');
             if (seq !== generation) return false;
@@ -1212,10 +1335,16 @@ window.mvStart = async function () {
             get('toolbar').append(retry);
             return false;
         } finally {
-            if (seq === generation) controls();
+            if (seq === generation) {
+                discardPending = null;
+                controls();
+                if (cancelled && focus?.isConnected) focus.focus({preventScroll:true});
+            }
         }
     }
     function present(next, row, relays, events, started) {
+        discardWizard();
+        get('tunnel_setup')?.remove();
         data = next;
         opened = started;
         inventory = data.inventory;
@@ -1241,7 +1370,7 @@ window.mvStart = async function () {
         const route = get('routing');
         route.replaceChildren();
         if (status) {
-            window.mvRouting(route, {profile:profile(),inventory,status,t,api,job,notify,confirm,
+            window.mvRouting(route, {actionButton,profile:profile(),inventory,status,t,api,job,notify,confirm,
                 viewCurrent:() => ready && status === row,
                 setGuard:(enabled,plan) => run('guard',{enabled,plan})});
         } else route.append(note(saveHint), setupLinks());
@@ -1253,7 +1382,7 @@ window.mvStart = async function () {
     }
     get('profile_form').onsubmit = e => {e.preventDefault();};
     window.addEventListener('beforeunload',event => {
-        if (dirty) {event.preventDefault(); event.returnValue = '';}
+        if (dirty || wizardDirty()) {event.preventDefault(); event.returnValue = '';}
     });
     try {
         const query = new URLSearchParams(window.location.search);

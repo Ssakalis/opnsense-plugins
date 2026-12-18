@@ -26,6 +26,7 @@ class Publishing(unittest.TestCase):
         self.metadata = {}
         self.releases = {}
         self.live = {}
+        self.history = {}
         self.enterContext(patch.object(verify_feed, 'download', self.https))
         self.stable = self.fixture("stable", "1.2.3")
         self.dev = self.fixture("development", "1.2.4.a1800000000")
@@ -35,6 +36,7 @@ class Publishing(unittest.TestCase):
                          OPNSENSE_STABLE_SHA256=r.sha(b"stable"), OPNSENSE_DEVELOPMENT_SHA256=r.sha(b"development"))
         env.start()
         self.addCleanup(env.stop)
+        os.environ.update(GITHUB_RUN_ATTEMPT="1", PRIOR_STABLE="", PRIOR_DEVELOPMENT="")
         source = patch.object(feed.unsigned, "source", side_effect=lambda channel, sha: self.metadata[channel])
         source.start()
         self.addCleanup(source.stop)
@@ -66,10 +68,28 @@ class Publishing(unittest.TestCase):
 
     def https(self, url, path, limit):
         channel = url.rsplit('/', 1)[1]
+        if '/feed-history/' in url:
+            self.assertEqual(url, f'{verify_feed.BASE}/feed-history/{r.CE}/{r.ARCH}/{channel}')
+            if channel not in self.history:
+                raise HTTPError(url, 404, 'missing file', {}, None)
+            path.write_bytes(r.read(self.history[channel] / path.name, limit))
+            return
         self.assertEqual(url, r.endpoint(verify_feed.BASE, channel))
         if channel not in self.live or not (self.live[channel] / path.name).exists():
             raise HTTPError(url, 404, 'missing file', {}, None)
         path.write_bytes(r.read(self.live[channel] / path.name, limit))
+
+    def trust(self, previous, channel="stable", *, initial=False):
+        digest = r.sha(r.read(previous / r.META))
+        os.environ["PRIOR_" + channel.upper()] = ("init:" if initial else "") + digest
+
+    def deploy(self, output):
+        for root, mapping in [(output, self.live), (output / 'feed-history', self.history)]:
+            mapping.clear()
+            for channel in r.CHANNELS:
+                directory = root / r.CE / r.ARCH / channel
+                if directory.is_dir():
+                    mapping[channel] = directory
 
     def released(self, version, commit='b'*40, channel='stable'):
         self.releases[feed.tag_name(channel, commit)] = d = self.fixture(channel, version, commit)
@@ -215,6 +235,7 @@ class Publishing(unittest.TestCase):
 
     def test_combined_site_renders_exact_selected_release_or_disabled(self):
         self.released('1.2.10')
+        self.trust(self.stable, initial=True)
         feed.build_pages(self.root / 'bundle')
         self.assertIn('Installable Stable version · 1.2.3', (self.root / 'bundle/en.html').read_text())
         self.assertTrue((self.root / 'bundle' / r.CE / r.ARCH / 'stable' / r.SIG).exists())
@@ -226,6 +247,7 @@ class Publishing(unittest.TestCase):
     def test_pages_compares_deployed_channel_not_pending_release_and_labels_stable(self):
         self.released('1.2.10')
         self.live['stable'] = self.fixture('stable', '1.2.2', 'c'*40)
+        self.trust(self.live['stable'])
         selected = feed.pages(self.site)
         self.assertEqual(selected['stable']['version'], '1.2.3')
         self.assertNotIn('development', selected)
@@ -233,9 +255,11 @@ class Publishing(unittest.TestCase):
 
     def test_pages_rejects_downgrade_and_changed_equal_version_even_in_second_channel(self):
         self.live['stable'] = self.fixture('stable', '1.2.10', 'c'*40)
+        self.trust(self.live['stable'])
         with self.assertRaisesRegex(ValueError, 'strictly newer'):
             feed.pages(self.site)
         self.live['stable'] = self.stable
+        self.trust(self.stable)
         self.live['development'] = self.fixture('development', '1.2.4.a1800000000', self.commit)
         (self.live['development'] / r.META).unlink()
         (self.live['development'] / r.SIG).unlink()
@@ -243,6 +267,7 @@ class Publishing(unittest.TestCase):
         data = dict(self.metadata['development'], files=r.inventory(self.live['development']))
         (self.live['development'] / r.META).write_bytes(r.encode(data))
         (self.live['development'] / r.SIG).write_bytes(SIGNATURE)
+        self.trust(self.live['development'], 'development')
         with patch.dict(os.environ, OPNSENSE_PAGES_DEVELOPMENT=self.commit), self.assertRaisesRegex(ValueError, 'strictly newer'):
             feed.pages(self.site)
         self.assertFalse((self.site/r.CE).exists())
@@ -250,6 +275,7 @@ class Publishing(unittest.TestCase):
 
     def test_pages_rejects_broken_current_publication_and_https_outage(self):
         previous = self.released('1.2.2')
+        self.trust(previous)
         self.live['stable'] = previous
         for name in (r.PUB, r.META, r.SIG, 'data.pkg'):
             data = (previous / name).read_bytes()
@@ -272,6 +298,7 @@ class Publishing(unittest.TestCase):
         old = self.released('1.2.2')
         new = self.released('1.2.4', 'c'*40)
         self.live['stable'] = old
+        self.trust(old)
         pending = set(r.inventory(old))
         def update(*args):
             self.https(*args)
@@ -284,6 +311,7 @@ class Publishing(unittest.TestCase):
 
     def test_pages_allows_identical_documentation_rebuild(self):
         self.live['stable'] = self.stable
+        self.trust(self.stable)
         feed.pages(self.site)
         self.assertEqual(r.inventory(self.site/r.CE/r.ARCH/'stable'), r.inventory(self.stable))
 
@@ -353,6 +381,8 @@ class Publishing(unittest.TestCase):
 
     def test_pages_keeps_docs_and_both_channels(self):
         os.environ["OPNSENSE_PAGES_DEVELOPMENT"] = self.commit
+        self.trust(self.stable, initial=True)
+        self.trust(self.dev, 'development', initial=True)
         feed.pages(self.site)
         self.assertEqual((self.site/"index.html").read_text(), "docs")
         for directory in [self.stable, self.dev]:
@@ -369,16 +399,19 @@ class Publishing(unittest.TestCase):
 
     def test_pages_rechecks_signed_assets_before_merging(self):
         os.environ["OPNSENSE_PAGES_DEVELOPMENT"] = self.commit
+        self.trust(self.stable, initial=True)
+        self.trust(self.dev, 'development', initial=True)
         (self.dev/r.SIG).write_bytes(b"tampered")
         with self.assertRaises(ValueError):
             feed.pages(self.site)
         self.assertFalse((self.site/r.CE).exists())
 
     def test_pages_rejects_moved_tag_draft_or_unsafe_asset(self):
+        self.trust(self.stable, initial=True)
         for error in ["moved", "draft", "name", "size", "id"]:
             def altered(*args):
                 result = self.github(*args)
-                if error == "moved" and "/git/ref/" in args[1]:
+                if error == "moved" and "/git/ref/tags/" in args[1]:
                     return json.dumps({"object":{"type":"commit","sha":"b"*40}})
                 if "/releases/tags/" in args[1]:
                     info = json.loads(result)
@@ -393,3 +426,185 @@ class Publishing(unittest.TestCase):
                 feed.pages(self.site)
             self.assertFalse((self.site/r.CE).exists())
         self.assertFalse(any("/assets/" in call.args[1] for call in self.gh.call_args_list))
+
+    def test_absence_after_off_is_not_blanket_approval(self):
+        self.live['stable'] = self.released('1.2.10')
+        os.environ['OPNSENSE_PAGES_STABLE'] = 'off'
+        self.assertEqual(feed.pages(self.site), {})
+        self.live.clear()
+        os.environ['OPNSENSE_PAGES_STABLE'] = self.commit
+        with self.assertRaises(ValueError, msg='1.2.3 must not silently replace 1.2.10 after off'):
+            feed.pages(self.site)
+
+    def test_missing_previous_with_signed_prior_digest_cannot_reset_on_disable(self):
+        high = self.released('1.2.10')
+        self.trust(high)
+        # A GitHub release can exist even though both HTTPS surfaces return 404.
+        with self.assertRaisesRegex(ValueError, 'initialization'):
+            feed.pages(self.site)
+        with patch.dict(os.environ, OPNSENSE_PAGES_STABLE='off'):
+            feed.build_pages(self.root / 'absent')
+            self.deploy(self.root / 'absent')
+        self.assertIn('stable', self.history)
+        self.assertEqual(feed.manifest(self.history['stable']), verify_feed.UNCONFIRMED)
+        self.trust(self.stable, initial=True)
+        with self.assertRaisesRegex(ValueError, 'Unconfirmed'):
+            feed.pages(self.site)
+
+    def test_replay_during_deactivation_cannot_replace_reviewed_reference(self):
+        self.trust(self.released('1.2.10'))
+        replay = self.live['stable'] = self.released('1.2.1', 'c'*40)
+        with patch.dict(os.environ, OPNSENSE_PAGES_STABLE='off'):
+            feed.build_pages(self.root / 'replay')
+            self.deploy(self.root / 'replay')
+        self.assertEqual(feed.manifest(self.history['stable']), verify_feed.UNCONFIRMED)
+        self.trust(replay)
+        with self.assertRaisesRegex(ValueError, 'Unconfirmed'):
+            feed.pages(self.site)
+
+    def test_off_twice_preserves_floor_for_both_channels_across_deployments(self):
+        newer = self.released('1.2.10')
+        self.live.update(stable=newer, development=self.dev)
+        self.trust(newer)
+        self.trust(self.dev, 'development')
+        for index, pin in enumerate((self.commit, 'off', 'off')):
+            with patch.dict(os.environ, OPNSENSE_PAGES_STABLE='off', OPNSENSE_PAGES_DEVELOPMENT=pin):
+                output = self.root / str(index)
+                feed.build_pages(output)
+                self.deploy(output)
+                self.assertEqual(set(self.live), {'development'} if index == 0 else set())
+                self.assertIn('Stable channel disabled', (output / 'en.html').read_text())
+                self.assertEqual(set(self.history), set(r.CHANNELS))
+                for channel, expected in [('stable', newer), ('development', self.dev)]:
+                    self.assertEqual(list(self.history[channel].iterdir()), [self.history[channel] / r.META])
+                    self.assertEqual(feed.manifest(self.history[channel]), feed.manifest(expected))
+        with self.assertRaisesRegex(ValueError, 'strictly newer'):
+            feed.pages(self.site)
+        with patch.dict(os.environ):
+            self.trust(self.stable, initial=True)
+            with self.assertRaises(ValueError):
+                feed.pages(self.site)
+        self.released('1.2.10', 'c'*40)
+        with patch.dict(os.environ, OPNSENSE_PAGES_STABLE='c'*40), self.assertRaisesRegex(ValueError, 'strictly newer'):
+            feed.pages(self.site)
+        self.released('1.2.11', 'd'*40)
+        with patch.dict(os.environ, OPNSENSE_PAGES_STABLE='d'*40):
+            feed.build_pages(self.root / 'failed-deployment')
+        # A failed deployment has no effect on a retry of the previous version.
+        with patch.dict(os.environ, OPNSENSE_PAGES_STABLE='b'*40, OPNSENSE_PAGES_DEVELOPMENT=self.commit):
+            feed.build_pages(self.root / 'retry')
+            self.deploy(self.root / 'retry')
+            self.assertEqual(r.inventory(self.live['stable']), r.inventory(newer))
+            self.assertEqual(r.inventory(self.live['development']), r.inventory(self.dev))
+
+    def test_first_activation_needs_fresh_channel_bound_admin_confirmation(self):
+        for prior in ('', 'init:' + '0'*64, r.sha(r.read(self.stable/r.META)),
+                      'init:' + r.sha(r.read(self.dev/r.META))):
+            with patch.dict(os.environ, PRIOR_STABLE=prior), self.assertRaises(ValueError):
+                feed.pages(self.site)
+        self.trust(self.stable, initial=True)
+        with patch.dict(os.environ, GITHUB_RUN_ATTEMPT='2'), self.assertRaises(ValueError):
+            feed.pages(self.site)
+        self.gh.side_effect = lambda *a: b'{"permission":"write"}' if "/other/" in a[1] else self.github(*a)
+        with self.assertRaisesRegex(ValueError, 'administrators'):
+            feed.pages(self.site)
+        self.gh.side_effect = self.github
+        self.assertEqual(feed.pages(self.site)['stable']['version'], '1.2.3')
+
+    def test_replay_key_change_platform_drift_or_interrupted_off_history_stops_activation(self):
+        high = self.released('1.2.10')
+        self.trust(high)
+        stale = self.released('1.2.1', 'c'*40)
+        for mapping in (self.live, self.history):
+            mapping['stable'] = stale
+            with self.assertRaises(ValueError):
+                feed.pages(self.site)
+            mapping.clear()
+        self.history['stable'] = high
+        for key in ('OPNSENSE_STABLE_SHA256', 'PRIOR_STABLE'):
+            with patch.dict(os.environ, {key: 'd'*64}), self.assertRaises(ValueError):
+                feed.pages(self.site)
+        original = feed.manifest(high)
+        for key, value in (('ce', '26.1'), ('abi', 'FreeBSD:14:amd64'), ('abi', 'FreeBSD:15:arm64')):
+            with self.subTest(key=key, value=value):
+                (high / r.META).write_bytes(r.encode(dict(original, **{key: value})))
+                self.trust(high)
+                with self.assertRaises(ValueError):
+                    feed.pages(self.site)
+        (high / r.META).write_bytes(b'{')
+        with self.assertRaises(ValueError):
+            feed.pages(self.site)
+
+    def test_broken_feed_can_be_disabled_but_cannot_be_silently_reset(self):
+        damaged = self.live['stable'] = self.released('1.2.10')
+        (self.live['stable'] / r.SIG).write_bytes(b'x' * 384)
+        with patch.dict(os.environ, OPNSENSE_PAGES_STABLE='off'):
+            feed.build_pages(self.root / 'emergency')
+            self.deploy(self.root / 'emergency')
+        self.assertFalse(self.live)
+        self.assertTrue(self.history)
+        self.trust(self.stable, initial=True)
+        with self.assertRaises(ValueError):
+            feed.pages(self.site)
+        reference = f"restore:{'b'*40}:{r.sha(r.read(damaged/r.META))}:"
+        # A reviewed last deployment still needs its valid signature, and
+        # explicit recovery never overrides the monotonic version check.
+        with patch.dict(os.environ, PRIOR_STABLE=reference + r.sha(r.read(self.stable / r.META))):
+            with self.assertRaisesRegex(ValueError, 'Invalid signature'):
+                feed.pages(self.site)
+            (damaged / r.SIG).write_bytes(SIGNATURE)
+            with self.assertRaisesRegex(ValueError, 'strictly newer'):
+                feed.pages(self.site)
+            newer = self.released('1.2.11', 'd'*40)
+            os.environ['OPNSENSE_PAGES_STABLE'] = 'd'*40
+            with self.assertRaisesRegex(ValueError, 'Unconfirmed'):
+                feed.pages(self.site)
+            os.environ['PRIOR_STABLE'] = reference + r.sha(r.read(newer / r.META))
+            self.assertEqual(feed.pages(self.site)['stable']['version'], '1.2.11')
+
+    def test_change_in_disabled_channel_history_invalidates_entire_snapshot(self):
+        self.trust(self.stable, initial=True)
+        self.history['development'] = self.dev
+        changed = self.released('1.2.4.a1800000001', 'e'*40, 'development')
+
+        def race(url, path, limit):
+            self.https(url, path, limit)
+            if '/feed-history/' in url and url.endswith('/development'):
+                self.history['development'] = changed
+
+        with patch.object(verify_feed, 'download', race), self.assertRaisesRegex(ValueError, 'changed'):
+            feed.pages(self.site)
+        self.assertEqual(list(self.site.iterdir()), [self.site / 'index.html'])
+
+    def test_changed_release_before_upload_aborts_both_channels(self):
+        self.trust(self.stable, initial=True)
+        self.trust(self.dev, 'development', initial=True)
+        os.environ['OPNSENSE_PAGES_DEVELOPMENT'] = self.commit
+
+        def race(*args):
+            if '/releases/tags/opnsense-development-' in args[1]:
+                (self.stable / r.SIG).write_bytes(b'x' * 384)
+            return self.github(*args)
+
+        self.gh.side_effect = race
+        with self.assertRaisesRegex(ValueError, 'Invalid signature'):
+            feed.pages(self.site)
+        self.assertEqual(list(self.site.iterdir()), [self.site / 'index.html'])
+
+    def test_historical_framework_rebuild_allowed_only_for_identical_approved_content(self):
+        before = self.live['stable'] = self.stable
+        self.trust(before)
+        old = r.FRAMEWORK
+        self.released('1.2.4', 'c'*40)
+        with patch.object(r, 'FRAMEWORK', 'f'*40), patch.object(r, 'HISTORICAL_FRAMEWORKS', {old}, create=True):
+            with patch.dict(os.environ, OPNSENSE_PAGES_STABLE='c'*40), self.assertRaises(ValueError):
+                feed.pages(self.site)
+            with patch.object(r, 'HISTORICAL_FRAMEWORKS', {'e'*40}), self.assertRaises(ValueError):
+                feed.pages(self.site)
+            with self.assertRaises(ValueError):
+                feed.verify(self.stable, 'stable', self.commit)
+            feed.build_pages(self.root / 'rebuild')
+            self.assertEqual(r.inventory(self.root/'rebuild'/r.CE/r.ARCH/'stable'), r.inventory(before))
+            self.released('1.2.5', 'd'*40)
+            with patch.dict(os.environ, OPNSENSE_PAGES_STABLE='d'*40):
+                self.assertEqual(feed.pages(self.site)['stable']['version'], '1.2.5')

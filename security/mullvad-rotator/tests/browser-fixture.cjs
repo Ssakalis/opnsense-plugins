@@ -29,4 +29,6 @@ const fullPlan = {...guardPlan,managed:{
     alias:'CLIENTS',local:'LOCAL',probe:'10.0.0.1',gateway:'VPN_GW',device:'wg7',next_hop:'10.0.0.2'
 }};
 
-module.exports = {uuid,profile,badName,relay,server,inv,guardPlan,fullPlan};
+const allRights = Object.fromEntries(('save activate pause resume remove release baseline clear record notifytest installhelper guard tunnel gateway rotate manual reassign restore check measure refresh').split(' ').map(k=>[k,true]));
+const activeActions = Object.fromEntries(('rotate manual restore check repair watchdog baseline release resume').split(' ').map(k=>[k,'']));
+module.exports = {allRights,activeActions,uuid,profile,badName,relay,server,inv,guardPlan,fullPlan};

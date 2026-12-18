@@ -20,7 +20,7 @@ window.mvCatalog = function (element, context) {
     const grid = el('div');
     element.replaceChildren(
         tools(el('h3', t('Worldwide WireGuard relays', 'WireGuard-Relays weltweit')),
-            button(t('Fetch from Mullvad', 'Von Mullvad abrufen'), refresh),
+            refresh ? button(t('Fetch from Mullvad', 'Von Mullvad abrufen'), refresh) : el('span',explain('forbidden')),
             el('span', t('Cache age', 'Cachealter') + ' · ' + age(cache.fetched))),
         el('p', t('HTTPS to api.mullvad.net over the firewall’s normal route. The host list is public.',
             'HTTPS zu api.mullvad.net über die normale Route der Firewall. Die Serverliste ist öffentlich.'))

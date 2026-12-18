@@ -79,13 +79,30 @@ window.mvTunnelSetup = function (context) {
     keepalive.inputMode = 'numeric';
     const privateKey = input(t('Private key','Privater Schlüssel'),'password');
     const publicKey = input(t('Peer public key','Öffentlicher Schlüssel des Peers'),'password');
-    let selection = 0;
+    let selection = 0, loading = false;
+    // Keep input values, especially keys, confined to this particular panel.
+    // The parent only needs to know whether discarding would lose edits.
+    panel.unsaved = () => loading || [...fields.querySelectorAll('input')].some(input => input.value !== '');
     function clear() {
         selection++;
+        loading = false;
         privateKey.value = publicKey.value = file.value = '';
     }
-    panel.ontoggle = () => {if (!panel.open) clear();};
-    for (const field of [hop,endpoint,keepalive,privateKey,publicKey]) field.oninput = () => {selection++;};
+    panel.discard = () => {
+        clear();
+        for (const input of fields.querySelectorAll('input')) input.value = '';
+        panel.open = false;
+    };
+    fields.addEventListener('input', () => context.changed?.());
+    panel.ontoggle = () => {
+        if (!panel.open) {
+            clear();
+            if (panel.isConnected) context.changed?.();
+        }
+    };
+    for (const field of [hop,endpoint,keepalive,privateKey,publicKey]) {
+        field.oninput = () => {selection++; loading = false;};
+    }
     const validInterval = value => !value || (/^[1-9]\d{0,4}$/.test(value) && Number(value) <= 65535);
     const validKey = key => /^[A-Za-z0-9+/]{43}=$/.test(key) && btoa(atob(key)) === key && !/^A{43}=$/.test(key);
     // CE's peer generator and diagnostics use server.pubkey. Apply never fills it.
@@ -119,6 +136,7 @@ window.mvTunnelSetup = function (context) {
     const split = value => value.split(',').map(s => s.trim());
     addresses.oninput = () => {
         selection++;
+        loading = false;
         const ip = address(split(addresses.value)[0]);
         const parts = ip.split('.').map(Number);
         for (let i=3; i>=0 && --parts[i]<0; i--) parts[i]=255;
@@ -170,11 +188,15 @@ window.mvTunnelSetup = function (context) {
         clear();
         endpoint.value = addresses.value = hop.value = keepalive.value = '';
         const serial = selection;
+        loading = true;
+        context.changed?.();
         let values;
         try {
             if (local?.size && local.size <= 65536) values = decode(await local.text());
         } catch { /* Do not forward file or parsing errors. */ }
         if (serial !== selection || !panel.isConnected || !panel.open) return;
+        loading = false;
+        context.changed?.();
         if (!values) {
             notify(t('Use a simple Mullvad .conf with one peer and default AllowedIPs, or enter the fields manually.',
                 'Einfache Mullvad-.conf mit einem Peer und Standardrouten verwenden oder Felder von Hand ausfüllen.'),true);
@@ -182,11 +204,12 @@ window.mvTunnelSetup = function (context) {
         }
         [addresses.value,endpoint.value,privateKey.value,publicKey.value,keepalive.value] = values;
         addresses.oninput();
+        context.changed?.();
         notify('');
     };
 
     const create = button(t('Create disabled','Deaktiviert anlegen'), async () => {
-        if (!panel.open || !panel.isConnected) return;
+        if (loading || !panel.open || !panel.isConnected) return;
         const label = name.value.trim();
         const peerName = label + '_peer';
         const data = parse(addresses.value, endpoint.value, privateKey.value, publicKey.value);
@@ -214,13 +237,20 @@ window.mvTunnelSetup = function (context) {
                 'Freie private oder CGNAT-IPv4-Adresse wählen, die sich von Tunnel und öffentlichem Endpoint unterscheidet.'),true);
             return;
         }
-        const question = [t('Save a disabled instance and peer in WireGuard?', 'Deaktivierte Instanz und Peer in WireGuard speichern?'),
+        const question = [context.hasDraft?.() && t('Creating the new tunnel discards the edited profile draft.',
+            'Beim Anlegen des Tunnels wird der bearbeitete Profilentwurf verworfen.'),
+            t('Save a disabled instance and peer in WireGuard?', 'Deaktivierte Instanz und Peer in WireGuard speichern?'),
             label + ' · ' + peerName + ' · ' + endpoint.value, data.hosts.join(', ') + ' · AllowedIPs ' + data.allowed,
             'WireGuard · Gateway ' + (gateway || '—') + ' · Keepalive ' + (interval ? interval + ' s' : t('off','aus')),
             t('The private key goes to the native WireGuard API on this firewall and will be included in configuration backups. No service changes.',
-                'Der private Schlüssel geht an die native WireGuard-API dieser Firewall und ist in Konfigurationssicherungen enthalten. Keine Dienständerung.')].join('\n');
+                'Der private Schlüssel geht an die native WireGuard-API dieser Firewall und ist in Konfigurationssicherungen enthalten. Keine Dienständerung.')].filter(Boolean).join('\n');
         const secret = privateKey.value, pub = publicKey.value;
-        if (!await context.confirm(question)) return;
+        const serial = selection;
+        if (!await context.confirm(question)) {
+            if (serial === selection) clear();
+            return;
+        }
+        if (serial !== selection) return;
         if (!panel.isConnected || !panel.open || secret !== privateKey.value || pub !== publicKey.value) return;
         return exclusive(async valid => {
             clear();
@@ -275,6 +305,8 @@ window.mvTunnelSetup = function (context) {
             'Tunnel und Peer starten deaktiviert. Die Adressen bestimmen die Standardrouten in AllowedIPs. DNS bleibt unverändert. „Disable Routes“ ist aktiv.')),
         el('p',t('Check the proposed gateway (tunnel IP minus one). Clear it to skip. Create the system gateway here after enabling and assigning the interface.',
             'Gateway-Vorschlag prüfen (Tunnel-IP minus eins). Zum Überspringen leeren. Nach Aktivierung und Interface-Zuweisung hier das System-Gateway anlegen.')),
+        el('p',t('Closing this form or cancelling creation clears both keys.',
+            'Beim Schließen des Formulars oder Abbrechen der Anlage werden beide Schlüsselfelder geleert.')),
         fields, tools(create));
     return panel;
 };

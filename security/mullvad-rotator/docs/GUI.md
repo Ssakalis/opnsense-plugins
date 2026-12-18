@@ -24,6 +24,13 @@ dasselbe Ziel noch einmal abzurufen. **Neu laden** lädt die bisher angezeigte A
 Ein gelöschtes Profil wird nicht automatisch durch ein anderes ersetzt. Bei ungespeicherten
 Eingaben das Verwerfen erst bestätigen, wenn die Änderungen entfallen dürfen.
 
+Ab 0.6.6 gilt eine gemeinsame Rückfrage für **Tunnel anlegen** und Profilentwurf.
+Bei **Abbrechen** bleiben Profil und Eingaben im aktuellen Formular erhalten.
+Bei bestätigtem Verwerfen schließt der Assistent, verwirft Schlüssel und ignoriert
+verspätete Dateiimporte. Das gilt auch bei einem anschließenden Ladefehler.
+Erneutes Öffnen beginnt mit leeren Schlüsselfeldern. Vor dem Schließen des
+Assistenten die Originaldatei sicher aufbewahren. Sein Inhalt gehört zu keinem Profilentwurf.
+
 Vor einem Wechsel den Profilnamen und die WireGuard-Instanz im Dialog prüfen.
 Nach einem Profil- oder Reiterwechsel, einer Änderung des Ziels oder einem erneuten Laden
 gilt ein alter Dialog nicht mehr. Bei einer zwischenzeitlich geänderten Revision den neuen
@@ -34,7 +41,12 @@ Stand prüfen und die gewünschte Aktion erneut auswählen.
 * Unabhängigen Administrationszugang und eine verschlüsselte Sicherung bereithalten.
 * Für die Weboberfläche das Recht **Status and diagnostics** vergeben. **Configuration and activation**
   erlaubt Entwürfe, Aktivierung und Verwaltung der Nachweise. **Operate** erlaubt aktive Messungen,
-  Katalogabruf, Prüfung und manuellen Wechsel. Eine abgewiesene Aktion ändert keine Berechtigung.
+  Katalogabruf, Prüfung und manuellen Wechsel. Ab 0.6.6 berücksichtigt die Anzeige für jede
+  Aktion die nativen Rechte und den allgemeinen Schreibschutz. Für Änderungen an Firewall,
+  WireGuard, Gateway oder Firmware gelten zusätzlich die jeweiligen nativen Rechte.
+  Die Freigabe am aktiven Tunnel wird getrennt von der Entwurfsprüfung berechnet. Ein
+  positiver Entwurf gibt keine Änderung am aktiven Tunnel frei. Vor dem Absenden prüft
+  die Oberfläche Profil und Freigabe nochmals. Die endgültige Prüfung erfolgt im Auftrag.
 * Einen funktionierenden Peer mit IP als Endpoint verwenden. Bei einer Einzelverbindung
   muss der Port 51820 zum verifizierten Relay gehören. Bei Multihop gehört die IP zum Entry,
   der Port und öffentliche Schlüssel zum Exit. Nie einen unbekannten Peer versuchsweise aktivieren.
@@ -250,6 +262,22 @@ fehlgeschlagener Verifikation bleibt der Eingriff gesperrt und erfordert manuell
 Eine vorhandene Pause bleibt bestehen. Vor **Wiederaufnehmen** den neuen Endpoint, den
 erwarteten Exit, die Schutzregeln und den Clientweg prüfen.
 
+Ab 0.6.6 kann beim Wechsel von einem nicht mehr zulässigen oder gesperrten Ziel
+eine zusätzliche Client-Sperre auch lokale Dienste unterbrechen. Einen unabhängigen
+Verwaltungszugang vorhalten. Bei einem offenen Vorgang in der **Übersicht** das
+zuletzt bestätigte Ziel und den Sperrstatus prüfen.
+
+* **Client-Sperre geladen** bestätigt den geprüften Regel- und State-Zustand.
+  Die Wirkung auf Clientverkehr separat im Labor belegen.
+* Bei fehlender oder unbestätigter Sperre die betroffenen Geräte offline halten.
+  Regeln und States auf allen direkten Uplinks kontrollieren.
+* An der lokalen Konsole zuerst `inspect-journal` verwenden. Nur nach Prüfung und
+  expliziter Bestätigung denselben Auftrag mit `resume-journal` fortsetzen oder
+  mit `replace-journal` ein zulässiges Ersatzziel wählen. Bei kritischem Status ohne
+  Journal vor `review-critical` Ursache, Eigentum und Peer-Zustand prüfen.
+  Die genauen Voraussetzungen stehen im [Betriebshandbuch](Operations.md).
+  Journal, Sperrmarker und Nachweise aufbewahren.
+
 ## Von Europa auf weltweite Server umstellen
 
 1. Im aktiven Multihop-Profil **Server und Länder** öffnen. Bei **Entry und Exit** einmal **Weltweit** wählen und die Auswahl bestätigen.
@@ -278,6 +306,17 @@ installierten Paketpaars prüfen. **Paket erneut prüfen** führt nach ausdrück
 Bestätigung ausschließlich eine lokale Nachprüfung aus. Dafür sind dieselben Rechte wie
 für die Installation nötig. Der Helfer bleibt bis zum Erfolg gesperrt. Die Prüfung
 aktiviert die Quantenresistenz nicht und ändert kein laufendes Profil.
+
+Nach einem Installationsabbruch unterscheidet 0.6.6 zwei Fälle.
+
+* **Installation unterbrochen** ohne Registrierung und ohne verbliebene Dateien erlaubt
+  über **Hilfsprogramm installieren** einen ausdrücklich bestätigten neuen Versuch,
+  sofern die passende signierte Quelle verfügbar ist. Sonst das passende Paket unter
+  **System → Firmware** prüfen.
+* **Installation unvollständig** mit Resten erfordert zuerst die manuelle Reparatur
+  aus vertrauenswürdiger signierter Quelle. Dateien und Prüfstatus erhalten, danach
+  die Oberfläche neu laden und **Paket erneut prüfen** wählen. Version und Commit
+  müssen zum Plugin passen. Details im [Helferhandbuch](Helper.md).
 
 **Die Schaltfläche fehlt?** Ist das Hilfsprogramm bereits verfügbar, wird die Installation nicht erneut angeboten. Andernfalls die folgenden Punkte prüfen.
 
@@ -315,7 +354,7 @@ Wer die MTU zuvor selbst auf 1280 gesetzt hat, behält diesen Wert nach dem Wech
 
 **Nach einem Neustart oder Neuladen von WireGuard** kann die Verbindung bis zur neuen Aushandlung gesperrt bleiben. Bei laufendem Profil und gültigen Prüfungen versucht der Rotator den Wiederaufbau über seinen Minutentakt. Bei pausiertem Profil unter **Rotation** eine neue **Vorschau** erstellen und **Erneut anwenden und wechseln** bestätigen. Das setzt die Automatik fort.
 
-**Zurück zu normalem WireGuard** geht es unter **Profile**. Quantenresistenz ausschalten, speichern, prüfen und den Wechsel bestätigen. Erst nach erfolgreicher Übernahme und Verbindungskontrolle den Tunnel zurückgeben, den Kill Switch entfernen, eine ältere Version installieren oder das Plugin deinstallieren.
+**Zurück zu normalem WireGuard** geht es unter **Profile**. Quantenresistenz ausschalten, speichern, prüfen und den Wechsel bestätigen. Erst nach erfolgreicher Übernahme und Verbindungskontrolle den Tunnel zurückgeben, den Kill Switch entfernen oder das Plugin deinstallieren. Vor einem Versionswechsel offene Vorgänge und Sperren mit dem passenden Werkzeug klären. Ältere Versionen können neuere Journale und Sperrmarker nicht sicher auswerten.
 
 ## Betrieb und Rückgabe
 
@@ -330,8 +369,14 @@ Verbindung im selben Modus mit passender äußerer IP-Familie.
 
 **Verlauf und Diagnose** ist nach dem oben gewählten Profil gefiltert. Der JSON-Download
 enthält nur die sichtbaren Verlaufsfelder. **Verlauf löschen** entfernt auch die manuellen
-Nachweise und die separat gespeicherte Freigabe für unveränderten Schutz. Vor der nächsten Änderung erneut prüfen. Eine Löschung entfernt keine nativen
-OPNsense-Konfigurationssicherungen.
+Prüfprotokolle und die Freigabe für unveränderten Schutz. Vor dem nächsten Wechsel die
+Konfiguration für jede betroffene Familie erneut prüfen und dokumentieren.
+Ab 0.6.6 bleiben offene negative Befunde als separate Sperren erhalten. Im angegebenen
+Szenario mit demselben Gerät, derselben IP-Familie und demselben Pfad erneut prüfen.
+Bei unvollständigen Nachweisen die betroffenen Geräte offline halten und die letzte
+vertrauenswürdige Sicherung isoliert prüfen. Vor dem Update bereits verlorene Befunde
+lassen sich daraus nur bei ausreichender Sicherung rekonstruieren. Native
+OPNsense-Konfigurationssicherungen bleiben beim Löschen erhalten.
 
 Eine aktive [Quantenresistenz](#quantenresistenz-im-labor) zuerst ausschalten und den Wechsel bestätigen.
 Vor dem Entfernen **Aktuelle Verbindung zurückgeben** oder bei ausdrücklich gewünschtem Rückwechsel

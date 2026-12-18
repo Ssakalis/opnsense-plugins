@@ -295,3 +295,90 @@ class GuardChanges(unittest.TestCase):
             self.disable()
         self.assertTrue(self.confirmed())
         self.assertFalse(self.t.act('audit')['verified'])
+
+    def test_restored_guard_does_not_clear_aged_leak(self):
+        t = self.t
+        self.row.update(active=self.row['draft'].copy(), paused=False)
+        t.act('record', record=dict(fingerprint='lab', family=4, result='leak',
+                                    scenario='silent', device='A'))
+        self.failure = 'second'
+        with self.assertRaisesRegex(ValueError, 'guard_restored'):
+            self.disable()
+        self.assertTrue(self.confirmed())
+        t.lab.now += 3600
+        for family in (4, 6):
+            t.act('record', record=dict(fingerprint='lab', family=family, result='passed',
+                                        scenario='review', device='admin'))
+        self.assertFalse(t.act('audit')['verified'])
+        t.lab.now += self.row['active']['retention'] * 86400 - 3600 + 1
+        self.restart()
+        t.service.tick(boot=True)
+        t.service.tick()
+        self.assertFalse(t.act('audit')['verified'])
+
+    def test_unconfirmed_guard_restores_native_warning(self):
+        t = self.t
+        self.row.update(active=self.row['draft'].copy(), paused=False)
+        self.row['active']['notify_channels'] = ['native', 'ntfy']
+        self.failure = 'partial'
+        bell = 'bell-' + t.key
+        with patch('notifications._external',return_value=['ntfy']) as external:
+            def worker(enabled, plan):
+                args = dict(id=t.key, rev=self.row['rev'], enabled=enabled, plan=plan)
+                job = t.service.request('guard', args)['job']
+                t.service.worker(job)
+                return t.service.job(job)
+
+            self.assertEqual(worker(False, None)['error'], 'guard_unconfirmed')
+            first = t.store.read(bell, True)
+            self.assertEqual(first['reason'], 'guard_unconfirmed')
+            self.assertEqual(first['time'], t.lab.now)
+            blocked = list(self.calls)
+            old = t.store.read('notified-' + t.key)
+            self.assertEqual(sorted(old['last']['delivered']), ['native', 'ntfy'])
+            for _ in range(2):
+                t.lab.now += 3600
+                self.restart()
+                self.assertFalse(t.store.read(bell, True))
+                t.service.tick(boot=True)
+                t.service.tick()
+                self.assertTrue(t.eng().guard_pending())
+                self.assertFalse(t.act('audit')['verified'])
+                self.assertEqual(t.store.read(bell, True), first)
+                self.assertEqual(t.store.read('notified-' + t.key), old)
+                self.assertEqual(self.calls, blocked)
+                external.assert_called_once()
+            self.failure = None
+            self.assertEqual(worker(True, self.plan)['status'], 'done')
+            self.assertTrue(self.confirmed())
+            self.assertFalse(t.store.read(bell, True))
+            self.assertFalse(t.store.read('notified-' + t.key).get('problem'))
+            external.assert_called_once()  # successful filter check alone is not a verified tunnel
+            self.failure = 'partial'
+            self.assertEqual(worker(False, None)['error'], 'guard_unconfirmed')
+            self.assertEqual(external.call_count, 2)
+            self.assertEqual(t.store.read(bell, True)['time'], t.lab.now)
+
+    def test_uncertain_filter_without_delivery_marker_recovers_locally(self):
+        t = self.t
+        self.row.update(active=self.row['draft'].copy(), paused=False)
+        self.row['active']['notify_channels'] = ['native', 'ntfy']
+        self.failure = 'partial'
+        with self.assertRaisesRegex(ValueError, 'guard_unconfirmed'):
+            self.disable()  # worker lost before its final dispatch
+        self.assertFalse(t.store.read('notified-' + t.key))
+        when = t.lab.now
+        t.lab.now += 120
+        self.restart()
+        with patch('notifications._external') as send:
+            t.service.tick(boot=True)
+            t.service.tick()
+            bell = t.store.read('bell-' + t.key, True)
+            self.assertEqual(bell.get('reason'), 'guard_unconfirmed')
+            self.assertEqual(bell.get('time'), when)
+            send.assert_not_called()
+            self.failure = None
+            args = dict(id=t.key, rev=self.row['rev'], enabled=True, plan=self.plan)
+            t.service.worker(t.service.request('guard', args)['job'])
+            self.assertFalse(t.store.read('bell-' + t.key, True))
+            send.assert_not_called()

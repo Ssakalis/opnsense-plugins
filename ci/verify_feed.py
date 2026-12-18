@@ -44,7 +44,7 @@ def signed_snapshot(directory, channel, fingerprint, commit=None):
         if commit is not None or err.code != 404:
             raise
         # A missing manifest beside any remaining feed file is an error.
-        # Only explicit HTTPS 404s count as a new or intentionally disabled feed.
+        # A completely absent feed is still not authority to initialize a channel.
         for name in (r.SIG, r.PUB, 'meta.conf', 'data.pkg', 'packagesite.pkg'):
             try:
                 download(url, directory / name, r.MAX_FILE)
@@ -64,7 +64,7 @@ def signed_snapshot(directory, channel, fingerprint, commit=None):
     manifest = json.loads(r.read(directory / r.META))
     if commit is None:
         commit = manifest['commit']
-    target = r.identity(channel, manifest['version'], commit, manifest['tree'], companion=manifest['schema'] == 2)
+    target = r.signed_identity(manifest, channel, commit, history=True)
     files = manifest['files']
     r.require(isinstance(files, dict) and len(files) <= 18 and manifest == dict(target, files=files),
               'Unexpected signed release')
@@ -72,22 +72,54 @@ def signed_snapshot(directory, channel, fingerprint, commit=None):
     for name in files.keys() - {r.PUB}:
         r.require(name in packages or r.CATALOG.fullmatch(name), 'Unexpected signed filename')
         download(url, directory / name, r.MAX_FILE)
-    r.validate(directory, channel, commit, public=public)
+    r.validate(directory, channel, commit, public=public, history=True)
     return manifest
 
 
-def recheck(channel, previous):
-    """Match the final bytes to the authenticated manifest immediately before upload."""
+# No package or catalogue files are published here. A record is *not* a
+# trust anchor. Activation also needs an independent reviewed manifest hash
+# and a complete signed Release matching this inventory.
+HISTORY = 'feed-history'
+UNCONFIRMED = {'unconfirmed': True}
+
+
+def archived(directory, channel):
+    """Constrain historical metadata even when only copying it through another off."""
+    path = directory / r.META
+    try:
+        download(r.endpoint(BASE + '/' + HISTORY, channel), path, 65536)
+    except HTTPError as error:
+        if error.code == 404:
+            return None
+        raise
+    data = r.read(path)
+    if data == r.encode(UNCONFIRMED):
+        return UNCONFIRMED
+    manifest = json.loads(data)
+    target = r.signed_identity(manifest, channel, manifest['commit'], history=True)
+    files = manifest['files']
+    packages = {r.filename(target, name) for name in r.packages(target)}
+    r.require(isinstance(files, dict) and len(files) <= 18 and packages | {r.PUB, 'meta.conf'} <= files.keys()
+              and {'data.pkg', 'packagesite.pkg'} & files.keys()
+              and all((name in packages or name == r.PUB or r.CATALOG.fullmatch(name))
+                      and re.fullmatch(r.HEX, digest) for name, digest in files.items())
+              and data == r.encode(dict(target, files=files)), 'Invalid Pages history')
+    return manifest
+
+
+def observed(channel, fingerprint):
+    """Read both surfaces. A normal active channel may predate the history feature."""
     with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / r.META
-        try:
-            download(r.endpoint(BASE, channel), path, 65536)
-        except HTTPError as error:
-            if previous is None and error.code == 404:
-                return
-            raise
-        r.require(previous is not None and r.read(path) == r.encode(previous),
-                  'Deployed feed changed during validation')
+        live = signed_snapshot(Path(tmp), channel, fingerprint)
+    with tempfile.TemporaryDirectory() as tmp:
+        record = archived(Path(tmp), channel)
+    r.require(not live or not record or record == live, 'Pages history and active feed disagree')
+    return live, record
+
+
+def recheck(channel, fingerprint, previous):
+    """Revalidate both surfaces, including files and absent feeds, immediately before upload."""
+    r.require(observed(channel, fingerprint) == previous, 'Deployed feed changed during validation')
 
 
 def snapshot(directory, channel, commit, fingerprint):

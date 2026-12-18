@@ -12,11 +12,13 @@ Nach deiner Bestätigung lädt der Rotator das passende Paket aus der signierten
 
 ### Paketstatus und Nachprüfung ab 0.6.5
 
-Unter **Profile → Quantenresistenz** zeigt der Rotator den lokalen Status.
+Nach Installation oder Aktualisierung beider Pakete Version, ABI, `product_hash` und `product_tree` mit demselben signierten Release vergleichen. Die Automatik pausiert und den Kill Switch aktiviert lassen. Bei ausstehender Prüfung unter **VPN → Mullvad Rotator → Profile → Quantenresistenz → Paket erneut prüfen** mit Konfigurations- und Firmware-Rechten bestätigen. Erst bei **Paket verifiziert** das PQ-Profil wieder aufnehmen. Laufende Sitzung und Clientpfad separat prüfen.
 
 | Anzeige | Nächster Schritt |
 | --- | --- |
 | Hilfsprogramm fehlt | Für normalen WireGuard-Betrieb nichts tun. Für einen PQ-Labortest bei Bedarf die Installation separat bestätigen. |
+| Installation unterbrochen | Laufenden Auftrag abwarten. Fehlen nach einem abgebrochenen Installationsversuch sowohl Paketregistrierung als auch Dateien, über **Hilfsprogramm installieren** ausdrücklich einen neuen Versuch aus der vertrauenswürdigen signierten Quelle bestätigen. |
+| Installation unvollständig | Dateien und Prüfstatus erhalten. Die Teilinstallation vor der Nachprüfung untersuchen und reparieren. |
 | Manuelle Installation · nur im Labor | Nur für eine lokale, unregistrierte Programmdatei ohne Paketspuren. Herkunft selbst prüfen. Die Datei muss root gehören, ausführbar und vor Schreibzugriffen anderer geschützt sein. |
 | Paketprüfung nicht abgeschlossen | Einen laufenden Auftrag abwarten. Nach einem Abbruch den installierten Stand kontrollieren und **Paket erneut prüfen** wählen. |
 | Paket noch nicht verifiziert | Nach einem gemeinsamen Upgrade oder einer Installation außerhalb der GUI das Paketpaar kontrollieren und **Paket erneut prüfen** wählen. |
@@ -25,7 +27,22 @@ Unter **Profile → Quantenresistenz** zeigt der Rotator den lokalen Status.
 
 Vor `pkg add` setzt der Rotator einen dauerhaften Sperrvermerk. Zur Freigabe müssen Paketzuordnung, Version, ABI, Commit, Quellbaum, Dateiliste, `pkg check -s` und beide SHA-256-Werte stimmen. Erst dann ruft der Rotator als root `version` auf und erwartet `mvr-pq-2`. Dieser Aufruf öffnet keine Netzwerkverbindung und liest keinen privaten Schlüssel. Nur bei manueller Laborinstallation kann die Übersicht den lokalen Protokolltest nach Prüfung von Dateisicherheit und Paketzuordnung wiederholen.
 
-Ein ungeklärter oder fehlgeschlagener Vorgang sperrt weitere PQ-Aufrufe auch nach Neustart. Das Update startet keine Installation und ändert keinen Tunnel. **Paket erneut prüfen** erfordert Firmware-Rechte und eine Bestätigung. Dabei erfolgen weder Download noch Neuinstallation. Ein bestehendes PQ-Profil wechselt bei einem Fehler nicht selbstständig auf gewöhnliches WireGuard. Bei unvollständiger Installation und blockiertem Client zuerst den unabhängigen Managementzugang verwenden und den Schutz bestehen lassen.
+Ein ungeklärter oder fehlgeschlagener Vorgang sperrt weitere PQ-Aufrufe auch nach Neustart. Das Update startet keine Installation und ändert keinen Tunnel. **Paket erneut prüfen** führt weder Download noch Neuinstallation aus. Ein bestehendes PQ-Profil wechselt bei einem Fehler nicht selbstständig auf gewöhnliches WireGuard.
+
+### Unterbrochene Installation ab 0.6.6 beheben
+
+Den unabhängigen Managementzugang verwenden, den laufenden Auftrag abwarten und betroffene Clients offline halten. Die Paketzuordnung an der lokalen Konsole prüfen.
+
+```sh
+pkg query '%n %v %q %At=%Av' os-mullvad-rotator mullvad-rotator-pq
+pkg info -l mullvad-rotator-pq
+pkg which /usr/local/libexec/mullvad-rotator-pq
+pkg which /usr/local/share/doc/mullvad-rotator-pq/NOTICES.txt
+```
+
+Bei fehlender Registrierung können die Abfragen fehlschlagen. Beide Dateipfade separat prüfen. Ein Datenbankfehler belegt kein fehlendes Paket. Nur bei dokumentiertem Installationsversuch ohne Registrierung und ohne Dateien steht **Hilfsprogramm installieren** erneut zur Verfügung. Beim neuen Versuch prüft der Rotator die signierte Paketquelle und das passende Paketpaar von Grund auf. Eine reine Nachprüfung kann diesen Versuch nicht auslösen.
+
+Bei unvollständigen Dateien, unklarer Zuordnung oder einem mehrdeutigen älteren Prüfvermerk das [signierte Paketpaar](../../../distribution/README.md#5-register-install-and-update-in-opnsense) kontrollieren und die passende Installation administrativ wiederherstellen. Keine fremden Dateien überschreiben, keine Sperrvermerke löschen und den Helfer nicht zur Diagnose ausführen. Bei unklarer Herkunft abbrechen und einen konsistenten isolierten Snapshot wiederherstellen. Nach der Reparatur die Seite neu laden und **Paket erneut prüfen** bestätigen.
 
 ## Warum benötigt es root?
 

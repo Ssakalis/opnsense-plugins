@@ -16,6 +16,17 @@ abstract class BridgeController extends ApiControllerBase
             && $acl->isPageAccessible($user, '/api/core/firmware/install/mullvad-rotator-pq');
     }
 
+    protected function mayChangeGuard(): bool
+    {
+        $acl = new \OPNsense\Core\ACL();
+        $user = $this->getUserName();
+        return $acl->isPageAccessible($user, '/api/mullvadrotator/settings/guard')
+            && $acl->isPageAccessible($user, '/api/firewall/filter/add_rule/')
+            && $acl->isPageAccessible($user, '/api/firewall/filter/set_rule/')
+            && $acl->isPageAccessible($user, '/api/firewall/source_nat/add_rule/')
+            && $acl->isPageAccessible($user, '/api/firewall/filter/apply');
+    }
+
     // Only the random one-use reference reaches configd's command line and action log.
     protected function dispatchRequest(string $action, ?array $payload = null): array
     {

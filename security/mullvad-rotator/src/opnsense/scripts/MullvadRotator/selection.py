@@ -362,7 +362,8 @@ def _preferences(relays, p):
 
 
 def rank(relays, profile, current, now, history=(), blocked=None, entries=None,
-         samples=(), rng=None, planned=True, exclude=(), avoid_entries=(), avoid_exits=(), prefer_exit=False):
+         samples=(), rng=None, planned=True, exclude=(), attempted=(),
+         avoid_entries=(), avoid_exits=(), prefer_exit=False):
     """Return a sorted shortlist. Inputs are successful history and comparable path samples only."""
     p = _policy(profile)
     rng = rng or random.SystemRandom()
@@ -378,7 +379,11 @@ def rank(relays, profile, current, now, history=(), blocked=None, entries=None,
         for role in ROLES:
             host = event[role]
             recent[host] = max(recent[host], remaining)
-    top, exploration, tier = [], None, (8, True, True)
+    # Within equivalent fallback tiers prefer a fresh host for a role
+    # already affected. An attempted host alone is never a diagnosed fault.
+    seen_entries = {h for h, _ in attempted} if avoid_entries else set()
+    seen_exits = {k for _, k in attempted} if avoid_exits else set()
+    top, exploration, tier = [], None, (True, True, 8, 3)
     for a in pool:
         h = a['hostname']
         observed = entries.get(h) or {}
@@ -389,10 +394,11 @@ def rank(relays, profile, current, now, history=(), blocked=None, entries=None,
             if not _available(a, b, p, blocked, now, exclude):
                 continue
             days = max(recent[h], recent[k])
-            # Within the best eligible history tier prefer an independent
-            # path after a target failure, even outside the previous top five.
+            # A known fault outranks the soft recency preference. If no
+            # independent pair remains, avoid the most recent fault first.
             used_entry, used_exit = h in avoid_entries, k in avoid_exits
-            candidate = (days, used_exit, used_entry) if prefer_exit else (days, used_entry, used_exit)
+            faults = (used_exit, used_entry) if prefer_exit else (used_entry, used_exit)
+            candidate = (*faults, days, (h in seen_entries) + (k in seen_exits))
             if candidate > tier:
                 continue
             if candidate < tier:

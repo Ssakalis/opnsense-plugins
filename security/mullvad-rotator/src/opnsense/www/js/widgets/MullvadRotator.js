@@ -55,8 +55,23 @@ const errors = {
     inactive: t('Profile paused or inactive.', 'Profil pausiert oder inaktiv.'),
     draft_pending: t('Apply or revert the draft before selecting a server', 'Vor der Serverwahl den Entwurf anwenden oder zurücknehmen'),
     catalog_stale: t('Refresh the relay catalog.', 'Serverkatalog aktualisieren.'),
+    catalog_network: t('Catalogue connection failed', 'Katalog nicht erreichbar'),
+    catalog_http: t('Mullvad API request failed', 'Abruf bei der Mullvad-API fehlgeschlagen'),
+    catalog_rate_limit: t('Rate limited. Wait before refreshing.', 'Abruf begrenzt. Vor Aktualisierung warten.'),
+    timeout: t('Timeout', 'Zeitüberschreitung'),
     excluded_current: t('Current target excluded.', 'Aktuelles Ziel ausgeschlossen.'),
     preflight_failed: t('Preflight failed. Check the tunnel.', 'Vorprüfung fehlgeschlagen. Tunnel prüfen.'),
+    gate_unconfirmed: t('Client block unconfirmed. Keep affected clients offline and verify rules and states on all uplinks.',
+        'Client-Sperre unbestätigt. Betroffene Clients offline lassen und Regeln und States auf allen Uplinks prüfen.'),
+    recovery_required: t('Recovery required. Check the native peer and the last interrupted operation.',
+        'Wiederherstellung erforderlich. Nativen Peer und letzten abgebrochenen Vorgang prüfen.'),
+    orphan_critical: t('Open error without journal. Verify ownership locally.',
+        'Offener Fehler ohne Journal. Besitz lokal prüfen.'),
+    reassign_failed: t('Replacement unverified. Inspect the journal from the console.',
+        'Ersatz nicht bestätigt. Vorgang an der Konsole prüfen.'),
+    rescue_cooldown: t('Repair cooldown active. Wait before retrying.', 'Abkühlzeit nach Reparatur läuft. Vor erneutem Versuch warten.'),
+    rescue_limit: t('Hourly repair limit reached.', 'Stündliches Reparaturlimit erreicht.'),
+    guard_required: t('Enable and check the kill switch.', 'Kill Switch einschalten und prüfen.'),
     forbidden: t('Operation not permitted.', 'Berechtigung fehlt.')
 };
 
@@ -118,6 +133,11 @@ function spark(samples, key, title, unit, zone) {
         graph.append(bar);
     });
     return graph;
+}
+
+function eligible(data, row, action) {
+    return data?.permissions?.[action] === true && (action === 'check' ? row?.can_check === true :
+        action === 'rotate' && data.catalog_ok === true && row?.can_rotate === true && !row.pending && !row.paused);
 }
 
 export default class MullvadRotator extends BaseWidget {
@@ -306,6 +326,11 @@ export default class MullvadRotator extends BaseWidget {
         line(t('Last rotation', 'Letzter Wechsel'), timestamp(row.last_success,row.timezone));
         if (row.schedule_status === 'waiting_catalog') {
             line(t('Waiting for catalog', 'Wartet auf Katalog'), timestamp(row.next_run,row.timezone));
+        } else if (row.schedule_status === 'catalog_exhausted') {
+            line(errors[row.schedule_error] || t('Catalogue failed', 'Katalogfehler'),
+                t('No more automatic attempts today. Check details and refresh manually.',
+                  'Heute kein weiterer automatischer Versuch. Details prüfen und manuell aktualisieren.'), 'text-warning');
+            line(t('Last catalogue update', 'Letzter Katalogabruf'), timestamp(row.catalog_success,row.timezone));
         } else {
             const next = row.schedule_status === 'retry' ? t('Next attempt', 'Nächster Versuch') :
                 t('Next rotation', 'Nächster Wechsel');
@@ -317,7 +342,7 @@ export default class MullvadRotator extends BaseWidget {
         const controls = element('div');
         const links = element('div');
         controls.style.cssText = links.style.cssText = 'display:flex;flex:1 1 155px;gap:6px';
-        if (this.data.can_operate === true) {
+        if (this.data.permissions) {
             const act = (action, text) => {
                 const button = element('button', text, 'btn btn-xs btn-default');
                 button.type = 'button';
@@ -326,11 +351,11 @@ export default class MullvadRotator extends BaseWidget {
                 button.addEventListener('click', () => this.run(action,row));
                 controls.append(button);
             };
-            if (row.can_rotate) act('rotate',t('Rotate now','Jetzt wechseln'));
-            if (row.can_check) act('check',t('Check only','Nur prüfen'));
+            if (eligible(this.data,row,'rotate')) act('rotate',t('Rotate now','Jetzt wechseln'));
+            if (eligible(this.data,row,'check')) act('check',t('Check only','Nur prüfen'));
         }
-        if (!row.can_rotate || this.data.can_operate !== true) {
-            const reason = this.data.can_operate === true ? row.rotate_block : 'forbidden';
+        if (!eligible(this.data,row,'rotate')) {
+            const reason = this.data.permissions?.rotate === true ? row.rotate_block : 'forbidden';
             line(t('Rotation blocked', 'Rotation gesperrt'), errors[reason] || labels.manual, 'text-warning');
         }
         if (controls.childElementCount) actions.append(controls);
@@ -347,10 +372,10 @@ export default class MullvadRotator extends BaseWidget {
 
     async run(action, row) {
         const {id:profile,rev,name,instance} = row;
-        const stale = () => this.closed || this.busy || this.data.can_operate !== true ||
+        const stale = () => this.closed || this.busy || !eligible(this.data,row,action) ||
             row.id !== profile || row.rev !== rev || row.name !== name || row.instance !== instance ||
             profile !== this.selected ||
-            !this.data.profiles.includes(row) || !(action === 'check' ? row.can_check : action === 'rotate' && row.can_rotate);
+            !this.data.profiles.includes(row);
         if (stale()) return;
         if (action === 'rotate' && !window.confirm(name + ' · wg' + instance + ' · ' +
             t('The new public IP may interrupt connections. Rotate now?',
@@ -362,8 +387,15 @@ export default class MullvadRotator extends BaseWidget {
         this.render();
         let id = '';
         try {
+            const fresh = await this.ajaxCall(apiUrl + 'status/dashboard');
+            const selected = fresh?.profiles?.filter(item => item.id === profile);
+            if (this.closed) return;
+            if (!fresh?.ok || this.selected !== profile || selected?.length !== 1 || selected[0].rev !== rev ||
+                selected[0].name !== name || selected[0].instance !== instance || !eligible(fresh,selected[0],action)) {
+                throw new Error('revision_changed');
+            }
             const submitted = await this.ajaxCall(apiUrl + 'service/' + action,
-                JSON.stringify({id:row.id,rev:row.rev}), 'POST');
+                JSON.stringify({id:profile,rev}), 'POST');
             if (!submitted?.ok || !submitted.job) throw new Error(submitted?.error);
             id = submitted.job;
             const deadline = Date.now() + 600000;

@@ -46,17 +46,37 @@ def main():
         feed = release.repository(stage.as_uri(), public), public, public.read_bytes()
         plugin = stage / release.filename(target)
         native = companion.pkg
+        adds = []
 
         def query(*args, **kwargs):
             # Inspect the parent archive instead of installing its OPNsense dependencies or hooks.
             if args[0] == 'query' and args[-1] == release.PACKAGE:
                 return native('query', '-F', plugin, args[1])
+            if args[0] == 'add':
+                adds.append(args[1])
+                if len(adds) == 1:
+                    # Lose the first add before it can register any files.
+                    raise subprocess.CalledProcessError(1, args)
             return native(*args, **kwargs)
 
         with patch.object(companion, 'repository', return_value=feed), patch.object(companion, 'pkg', query):
             store = companion.Store(base / 'config', base / 'runtime')
+            try:
+                companion.install(store)
+            except ValueError as exc:
+                release.require(str(exc) == 'quantum_install', 'Unexpected installation error')
+            store = companion.Store(base / 'config', base / 'restart')
+            release.require(companion.status(store) == 'interrupted', 'Missing interrupted installation marker')
+            try:
+                companion.recheck(store)
+            except ValueError as exc:
+                release.require(str(exc) == 'quantum_verify', 'Unexpected verification error')
+            else:
+                raise ValueError('Verified a missing package')
+            release.require(adds == ['-I'], 'Recheck tried to add the package')
             companion.install(store)
             companion.recheck(store)
+            release.require(adds == ['-I', '-I'], 'Unexpected number of installation attempts')
             release.require(companion.status(store, execution=True) == 'verified', 'Companion verification failed')
         helper = companion.quantum.HELPER
         release.require(release.sha(helper.read_bytes()) == Path('SHA256').read_text().strip(),

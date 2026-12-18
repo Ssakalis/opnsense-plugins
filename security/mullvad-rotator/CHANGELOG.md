@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.6 · client protection and interrupted operations
+
+- Retain unresolved client failures independently of history and require a matching retest. Check surviving evidence before the first retention pass after upgrade.
+- When there is no safe rollback target, require a verified client traffic block before replacing a peer. Distinguish the blocked operation from loaded rules. Recheck the journal and the verified path before completing recovery.
+- Reevaluate the current day after a catalogue refresh, count consecutive failures and restore local warnings after a reboot.
+- Use active policy and action permissions for the main page and widget. Confirm before discarding wizard inputs.
+- Track entry and exit failures separately. Advance latency samples with measurement runs.
+- Require a trusted reference for reactivating a disabled package channel. Distinguish interrupted helper installation from package verification.
+- Installation remains passive. After a paired upgrade, confirm **Recheck package** when required before resuming PQ. Inspect and retest any uncertain client history. Use the [isolated lab](docs/Lab.md) before deployment.
+
 ## 0.6.5 · protection recovery and reliable rotation
 
 - Journal filter changes separately from WireGuard. Recheck loaded protection on each uplink after a failed change. Block dependent operations until an uncertain result is reconciled. Preserve valid evidence after a proven refusal without changes.

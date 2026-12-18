@@ -235,10 +235,16 @@ function inventory(
                 ? explode("\n", (string)$node->content) : [],
         ];
     }
-    $guards = [];
+    $guards = $gates = [];
+    $directory = (new AppConfig())->application->configDir . '/mullvadrotator';
     foreach ($root->OPNsense->MullvadRotator->profiles->profile ?? [] as $profile) {
         if ((string)$profile->guard !== '') {
-            $guards[(string)$profile['uuid']] = json_decode(base64_decode((string)$profile->guard, true), true, 16, JSON_THROW_ON_ERROR);
+            $id = (string)$profile['uuid'];
+            $guards[$id] = json_decode(base64_decode((string)$profile->guard, true), true, 16, JSON_THROW_ON_ERROR);
+            $gate = clientGate($directory, $id, $guards[$id]);
+            if ($gate !== null) {
+                $gates[$id] = $gate;
+            }
         }
     }
     $filter = new Filter();
@@ -253,7 +259,7 @@ function inventory(
         'timezone' => (string)$root->system->timezone ?: 'UTC',
         'enabled' => (string)(new General())->enabled === '1', 'ha' => $ha,
         'servers' => $servers, 'clients' => $clients, 'gateways' => $gateways,
-        'guards' => (object)$guards,
+        'guards' => (object)$guards, 'client_gates' => (object)$gates,
         'gateway_switching' => isset($root->system->gw_switch_default),
         'gateway_groups' => array_map('strval', $root->xpath('gateways/gateway_group/name')),
         'aliases' => $aliases, 'interfaces' => interfaces($root, $live),
@@ -413,8 +419,34 @@ function applyTarget(array $req, callable $inspect, Backend $backend): array
     return ['ok' => true];
 }
 
+function reloadGate(array $req, callable $inspect, Backend $backend): array
+{
+    $verify = static function () use ($req, $inspect) {
+        $inv = $inspect($req);
+        authorize($inv, $req);
+        $id = $req['profile']['id'];
+        $gate = ((array)$inv['client_gates'])[$id] ?? null;
+        if (
+            !$gate || $gate !== ($req['marker'] ?? null) ||
+            (((array)$inv['guards'])[$id] ?? null) != ($req['guard'] ?? null) ||
+            $inv['routing_hash'] !== ($req['routing_hash'] ?? null)
+        ) {
+            throw new Refusal('gate_scope');
+        }
+    };
+    $verify();
+    if (trim($backend->configdRun('filter reload skip_alias', false, 25, 2)) !== 'OK') {
+        throw new Refusal('gate_unconfirmed');
+    }
+    $verify();
+    return ['ok' => true];
+}
+
 function dispatch(array $req): array
 {
+    if ($req['op'] === 'reload_gate') {
+        return reloadGate($req, __NAMESPACE__ . '\\inspect', new Backend());
+    }
     if ($req['op'] === 'reload_guard') {
         $inventory = inspect($req);
         $id = $req['profile']['id'] ?? '';

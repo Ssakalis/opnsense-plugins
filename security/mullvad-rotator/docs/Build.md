@@ -1,6 +1,6 @@
 # Build and test os-mullvad-rotator
 
-Source version 0.6.5 targets **OPNsense Community 26.7 amd64**. For a signed installation follow the [stable channel instructions](../../../distribution/README.md#stable-channel-installation). The procedures below cover isolated lab builds and acceptance tests.
+Source version 0.6.6 targets **OPNsense Community 26.7 amd64**. For a signed installation follow the [stable channel instructions](../../../distribution/README.md#stable-channel-installation). The procedures below cover isolated lab builds and acceptance tests.
 The [release notes](https://github.com/opnsense/changelog/blob/master/community/26.7/26.7)
 and [build settings](https://github.com/opnsense/tools/blob/master/config/26.7/build.conf)
 specify FreeBSD 15.1, PHP 8.5 and Python 3.13. Check the actual patch levels
@@ -28,11 +28,11 @@ For CE 26.7 amd64, [download and verify the single .pkg](../../../ci/README.md#m
 
 The experimental **Quantum resistance** option requires a separate executable. With a matching [signed SsakalisPlugins feed](../../../distribution/README.md) already enabled, choose **Profiles → Install helper** and confirm. The installer fetches only `mullvad-rotator-pq` through an isolated native pkg catalog, checks the version, commit, tree, ABI and file list against the installed plugin and adds it without package scripts. This does not save a draft or enable quantum resistance. Both configuration and firmware privileges are required. No package feed is enabled by default.
 
-[Review the helper’s permissions, network traffic and executable digest](Helper.en.md) before installation.
+[Review the helper’s permissions, network traffic and executable digest](Helper.en.md) before installation. If the matching pair was installed outside the GUI, check its version, ABI, commit and tree. For a pending verification confirm **VPN → Mullvad Rotator → Profiles → Quantum resistance → Recheck package** before enabling PQ.
 
 ### Manual alternative
 
-Build the 0.6.5 helper on a trusted FreeBSD 15.1 amd64 builder with Go 1.27.5 and the system C compiler. Use the same reviewed commit as the plugin. Go provides `crypto/mlkem` and cgo builds the bundled PQClean HQC-256 code. Start in `security/mullvad-rotator`. The first run downloads Go modules.
+Build the 0.6.6 helper on a trusted FreeBSD 15.1 amd64 builder with Go 1.27.5 and the system C compiler. Use the same reviewed commit as the plugin. Go provides `crypto/mlkem` and cgo builds the bundled PQClean HQC-256 code. Start in `security/mullvad-rotator`. The first run downloads Go modules.
 
 ```sh
 set -eu
@@ -49,10 +49,12 @@ sha256 "$out/mullvad-rotator-pq"
 
 Alternatively, open a successful [FreeBSD quantum transport](https://github.com/Ssakalis/opnsense-plugins/actions/workflows/quantum.yml) push run for that commit. Within seven days, extract `mullvad-rotator-pq` and `SHA256` from `mullvad-rotator-pq-freebsd-amd64-<commit>`. Use a trusted build source. A matching digest alone cannot authenticate a download.
 
-Copy the executable over SSH to `/root/mullvad-rotator-pq` on the isolated CE 26.7 amd64 lab appliance. Compare `sha256 -q /root/mullvad-rotator-pq` against the original build digest. Only after a match, install it as root.
+Use only a clean lab appliance with no existing helper, package records or verification marker. For a partial installation use [package recovery](Helper.en.md) instead. Copy the executable over SSH to `/root/mullvad-rotator-pq` on the isolated CE 26.7 amd64 lab appliance. Compare `sha256 -q /root/mullvad-rotator-pq` against the original build digest. Only after a match, install it as root.
 
 ```sh
-install -o root -g wheel -m 0755 /root/mullvad-rotator-pq /usr/local/libexec/mullvad-rotator-pq
+dest=/usr/local/libexec/mullvad-rotator-pq
+test ! -e "$dest" && test ! -L "$dest" &&
+    install -o root -g wheel -m 0755 /root/mullvad-rotator-pq "$dest"
 ```
 
 Reload the GUI and follow the [profile procedure](../README.en.md#experimental-quantum-resistance). A successful build alone leaves live negotiation, the OPNsense lifecycle and client failure handling unverified. A manually installed helper is outside pkg management. When upgrading, review its compatibility separately. Before removing it, turn off quantum resistance on every affected profile, apply the changes and verify regular WireGuard connectivity.
@@ -80,7 +82,7 @@ git clone --branch stable/26.7 --single-branch https://github.com/opnsense/plugi
 git -C /usr/plugins-rotator checkout --detach 79dbe8caaa0445850861a360923566638a10ec7f
 python3 -B tests/test_package.py -v
 sh tools/build.sh /usr/plugins-rotator
-pkg info -l -F work/pkg/os-mullvad-rotator-0.6.5.pkg
+pkg info -l -F work/pkg/os-mullvad-rotator-0.6.6.pkg
 ```
 
 The helper stages a copy under the framework's `security` directory,
@@ -97,6 +99,24 @@ and registration hooks. The `install` target alone only copies files and
 skips package registration. For a full distribution build see
 [opnsense/tools](https://github.com/opnsense/tools).
 
+## Reproduce the 0.6.5 upgrade fixture
+
+The regular offline tests use the captured JSON. To reproduce it, start at
+the repository root with the original `0cf0accd75e1bd01a84e1afba276750c680036f9`
+commit already available locally. The script runs only its synthetic fixtures
+from a temporary Git archive. It needs no package installation or signing key.
+
+```sh
+set -eu
+capture=$(mktemp)
+trap 'rm -f "$capture"' EXIT
+python3 -IB security/mullvad-rotator/tests/capture_upgrade_065.py > "$capture"
+cmp "$capture" security/mullvad-rotator/tests/upgrade-065.json
+```
+
+Expect identical bytes. Separate the [package solver checks](../../../distribution/README.md)
+and the native installation and network checks below from these state migrations.
+
 ## Exercise the lifecycle in an isolated VM
 
 Take a VM snapshot and an encrypted configuration backup. Keep console
@@ -105,9 +125,9 @@ to the VM, compare its digest with the builder output and inspect its contents.
 Local packages are unsigned. Confirm their provenance before installing.
 
 ```sh
-sha256 ./os-mullvad-rotator-0.6.5.pkg
-pkg info -l -F ./os-mullvad-rotator-0.6.5.pkg
-pkg add ./os-mullvad-rotator-0.6.5.pkg &&
+sha256 ./os-mullvad-rotator-0.6.6.pkg
+pkg info -l -F ./os-mullvad-rotator-0.6.6.pkg
+pkg add ./os-mullvad-rotator-0.6.6.pkg &&
     /usr/local/opnsense/scripts/firmware/register.php install os-mullvad-rotator
 pkg info -l os-mullvad-rotator
 configctl configd actions | grep mullvadrotator
@@ -128,9 +148,9 @@ Confirm that **System → Firmware → Plugins** lists it without a misconfigura
    twice and verify no rotation or WireGuard reload. On a configured system
    this command can perform real work. The startup hook invokes
    `configctl mullvadrotator recover` before the core starts cron.
-4. To test an upgrade, start from a separate 0.1.0, 0.2.0, 0.3.0, 0.4.0, 0.4.1, 0.4.2, 0.4.3, 0.4.4, 0.4.5, 0.5.0, 0.5.1, 0.6.0, 0.6.1, 0.6.2, 0.6.3 or 0.6.4 snapshot. Pause all
+4. To test an upgrade, start from a separate 0.1.0, 0.2.0, 0.3.0, 0.4.0, 0.4.1, 0.4.2, 0.4.3, 0.4.4, 0.4.5, 0.5.0, 0.5.1, 0.6.0, 0.6.1, 0.6.2, 0.6.3, 0.6.4 or 0.6.5 snapshot. Pause all
    profiles, confirm there is no pending recovery and install the reviewed
-   package with `pkg add -f ./os-mullvad-rotator-0.6.5.pkg`. After a successful
+   package with `pkg add -f ./os-mullvad-rotator-0.6.6.pkg`. After a successful
    upgrade, repeat the registration command above. Verify that
    legacy drafts and active policies without the `multihop` field still use
    multihop. A blank GUI draft should default to single-hop on UDP 51820
@@ -143,15 +163,17 @@ Confirm that **System → Firmware → Plugins** lists it without a misconfigura
    profile to negotiate both algorithms and check the new session.
    Reapplying resumes the profile. Verify that
    the upgrade preserves existing schedules, IPv6 policies and kill switches.
-   Exercise both 0.6.3 and 0.6.4 snapshots with the plugin alone and then
+   Exercise 0.6.3, 0.6.4 and 0.6.5 snapshots with the plugin alone and then
    with the matching package pair in separate runs. Use the
    [signed package pair upgrade](../../../distribution/README.md#5-register-install-and-update-in-opnsense)
-   for the latter. Verify package versions, ABI, commit and tree before
-   resuming. Record the original MTU, peer, loaded rules on each uplink,
+   for the latter. Verify package versions, ABI, commit and tree. If verification
+   is pending, confirm **VPN → Mullvad Rotator → Profiles → Quantum resistance → Recheck package**
+   with configuration and firmware privileges. Resume PQ only after **Package verified**.
+   Record the original MTU, peer, loaded rules on each uplink,
    review status, pause state, cooldowns and daily slot before and after.
    Check the [isolated recovery plan](Lab.md) for interrupted jobs separately.
    Preserve an independent console and an untouched control tunnel.
-   For upgrades from 0.6.3 or 0.6.4, repeat [the review and recovery tests](Lab.md#konfigurationsprüfung-bei-unverändertem-schutz-ab-064).
+   For upgrades from 0.6.3, 0.6.4 or 0.6.5, repeat [the review and recovery tests](Lab.md#konfigurationsprüfung-bei-unverändertem-schutz-ab-064).
    Confirm that manual rotation and the watchdog can use an existing review
    when protection is unchanged and the saved kill switch is active.
    For 0.6.2, check that an exact match of the previous policy and loaded
@@ -175,7 +197,9 @@ Confirm that **System → Firmware → Plugins** lists it without a misconfigura
    reload and reboot, including while rotation is paused. Inspect existing
    states and test fresh client connections with the tunnel up, silent and
    unavailable after gateway recalculation. Also test a separate control client.
-6. Before removal, turn off quantum resistance on affected profiles,
+6. Resolve pending recovery and confirm the temporary client block has been
+   safely released. Never remove state files to bypass a failed check.
+   Before removal, turn off quantum resistance on affected profiles,
    apply and verify the standard connection. Arrange and verify independent protection for the
    client, then turn off the plugin kill switch. Without the plugin hook,
    the next filter reload cannot regenerate the WAN blocks or probe rules.

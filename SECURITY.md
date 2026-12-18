@@ -10,7 +10,9 @@ Never attach firewall backups, `config.xml`, WireGuard dumps, private or preshar
 
 ## Deployment status
 
-Mullvad Rotator source version 0.6.5 targets OPNsense CE 26.7 amd64. Confirm availability in the verified channel before planning an upgrade. For the [stable channel](distribution/README.md#stable-channel-installation), independently authenticate the SHA-256 fingerprint of the public PEM before registration. A key and fingerprint obtained from the same download source cannot establish trust. Stop if the fingerprint, release commit, signature or expected package version differs. Report suspected key compromise privately.
+Mullvad Rotator source version 0.6.6 targets OPNsense CE 26.7 amd64. Confirm availability in the verified channel before planning an upgrade. For the [stable channel](distribution/README.md#stable-channel-installation), independently authenticate the SHA-256 fingerprint of the public PEM before registration. A key and fingerprint obtained from the same download source cannot establish trust. Stop if the fingerprint, release commit, signature or expected package version differs. Report suspected key compromise privately.
+
+Open client failures survive history cleanup from 0.6.6. An upgrade cannot recover evidence discarded by earlier versions. Repeat uncertain tests on an isolated client. Keep safety records and journals intact. Earlier code cannot interpret new client blocks or recovery phases. Avoid downgrading with pending work.
 
 If protection is unconfirmed, keep affected clients offline. Check pending firewall changes and loaded rules on every uplink before reconciling protection. A failed helper integrity check blocks quantum sessions until authorized verification succeeds.
 

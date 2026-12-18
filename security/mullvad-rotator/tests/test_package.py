@@ -29,7 +29,7 @@ class SchedulerFiles(unittest.TestCase):
         firmware = re.findall(r'^\d+\.\d+\.\d+$', (PLUGIN / 'pkg-descr').read_text(), re.M)
         self.assertEqual(changes[0], version)
         self.assertEqual(changes[:len(firmware)], firmware)
-        for previous in ('0.6.3', '0.6.4'):
+        for previous in ('0.6.3', '0.6.4', '0.6.5'):
             self.assertIn(previous, firmware[1:])
             self.assertGreater(tuple(map(int, version.split('.'))), tuple(map(int, previous.split('.'))))
         expected = f'os-{PLUGIN.name}-{version}.pkg'
@@ -75,6 +75,7 @@ class PackageLifecycle(unittest.TestCase):
         # Neither pkg nor configd is run on the test host.
         replacements = {
             '/var/run/mullvadrotator': shlex.quote(str(self.runtime)),
+            '/conf/mullvadrotator': shlex.quote(str(self.root / 'durable')),
             '/usr/local/etc/rc.d/configd': shlex.quote(str(self.configd)),
             '/usr/local/sbin/opnsense-version -a': 'echo ' + shlex.quote(abi),
             '/usr/local/bin/flock': shlex.quote(shutil.which('flock') or 'flock'),
@@ -122,6 +123,23 @@ class PackageLifecycle(unittest.TestCase):
         for name in ('+PRE_INSTALL', '+PRE_DEINSTALL'):
             self.assertNotEqual(subprocess.run(self.command(name), cwd=self.root).returncode, 0)
         self.assertFalse(self.marker.exists())
+
+    def test_upgrade_preserves_client_gate_and_standalone_removal_warns(self):
+        marker = self.root / 'durable' / 'gate-profile.json'
+        marker.parent.mkdir()
+        marker.write_text('pending')
+        command = self.command('+PRE_DEINSTALL')
+        env = dict(os.environ, PKG_UPGRADE='true')
+        self.hook('+PRE_INSTALL')
+        subprocess.run(command, cwd=self.root, env=env, check=True, timeout=5)
+        self.hook('+POST_INSTALL.post')
+        self.assertFalse(self.marker.exists())
+        denied = subprocess.run(command, cwd=self.root, env=dict(env, PKG_UPGRADE=''),
+                                capture_output=True, timeout=5)
+        self.assertNotEqual(denied.returncode, 0)
+        self.assertIn(b'client gate', denied.stderr)
+        self.assertFalse(self.marker.exists())  # if aborted, allow journal recovery
+        self.assertEqual(marker.read_text(), 'pending')
 
     def test_worker_respects_package_gate(self):
         with patch.object(sys, 'path', [str(SRC / 'opnsense/scripts/MullvadRotator'), *sys.path]):

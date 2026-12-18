@@ -1,0 +1,1683 @@
+{
+  "commit": "0cf0accd75e1bd01a84e1afba276750c680036f9",
+  "guard": {
+    "active": {
+      "alias6": "",
+      "at": "04:00",
+      "attempts": 3,
+      "ban_minutes": 60,
+      "cooldown": 15,
+      "days": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "different_countries": true,
+      "different_providers": false,
+      "entry_cities": [],
+      "entry_countries": [
+        "AD",
+        "AL",
+        "AT",
+        "BA",
+        "BE",
+        "BG",
+        "BY",
+        "CH",
+        "CY",
+        "CZ",
+        "DE",
+        "DK",
+        "EE",
+        "ES",
+        "FI",
+        "FR",
+        "GB",
+        "GR",
+        "HR",
+        "HU",
+        "IE",
+        "IS",
+        "IT",
+        "LI",
+        "LT",
+        "LU",
+        "LV",
+        "MC",
+        "MD",
+        "ME",
+        "MK",
+        "MT",
+        "NL",
+        "NO",
+        "PL",
+        "PT",
+        "RO",
+        "RS",
+        "RU",
+        "SE",
+        "SI",
+        "SK",
+        "SM",
+        "UA",
+        "VA",
+        "XK"
+      ],
+      "entry_hosts": [],
+      "entry_mode": "include",
+      "entry_owned": "any",
+      "entry_providers": [],
+      "excluded_countries": [],
+      "excluded_providers": [],
+      "exit_cities": [],
+      "exit_countries": [
+        "AD",
+        "AL",
+        "AT",
+        "BA",
+        "BE",
+        "BG",
+        "BY",
+        "CH",
+        "CY",
+        "CZ",
+        "DE",
+        "DK",
+        "EE",
+        "ES",
+        "FI",
+        "FR",
+        "GB",
+        "GR",
+        "HR",
+        "HU",
+        "IE",
+        "IS",
+        "IT",
+        "LI",
+        "LT",
+        "LU",
+        "LV",
+        "MC",
+        "MD",
+        "ME",
+        "MK",
+        "MT",
+        "NL",
+        "NO",
+        "PL",
+        "PT",
+        "RO",
+        "RS",
+        "RU",
+        "SE",
+        "SI",
+        "SK",
+        "SM",
+        "UA",
+        "VA",
+        "XK"
+      ],
+      "exit_hosts": [],
+      "exit_mode": "include",
+      "exit_owned": "any",
+      "exit_providers": [],
+      "gateway4": "00000000-0000-4000-8000-000000000003",
+      "gateway6": "",
+      "grace": 120,
+      "id": "00000000-0000-4000-8000-00000000000e",
+      "instance": 7,
+      "interface": "opt7",
+      "interval": 5,
+      "ipv6": "block",
+      "limit": 3,
+      "local_alias": "LOCAL",
+      "multihop": true,
+      "name": "B\u00fcro",
+      "no_swap": true,
+      "notify_channels": [],
+      "notify_events": [
+        "problem",
+        "recovery"
+      ],
+      "notify_summary": "off",
+      "outer": 4,
+      "peer": "00000000-0000-4000-8000-000000000002",
+      "prefer_owned": false,
+      "preferred_cities": [],
+      "preferred_hosts": [],
+      "quantum": false,
+      "ram_only": false,
+      "refresh_at": "03:45",
+      "retention": 30,
+      "retries": 1,
+      "schedule": true,
+      "server": "00000000-0000-4000-8000-000000000001",
+      "source_alias": "CLIENTS",
+      "source_interfaces": [
+        "lan"
+      ],
+      "target_ms": 50,
+      "targets": [
+        "cloudflare",
+        "quad9"
+      ],
+      "threshold": 3,
+      "uplinks": [
+        "wan",
+        "wan2"
+      ],
+      "wan": "wan",
+      "watchdog": false
+    },
+    "guard": {
+      "lan": "lan",
+      "sources": [
+        "10.0.0.2",
+        "fe80::2"
+      ],
+      "uplinks": [
+        "wan",
+        "wan2"
+      ]
+    },
+    "guard-job": {
+      "digest": "4b59399a3bed7a80ec3c3b2a340df20d1f86bafd4f65b6a4644e1151db6cdb37",
+      "payload": {
+        "after": "0000000000000000000000000000003d",
+        "before": "0000000000000000000000000000003c",
+        "id": "00000000-0000-4000-8000-00000000000e",
+        "new": null,
+        "old": {
+          "lan": "lan",
+          "sources": [
+            "10.0.0.2",
+            "fe80::2"
+          ],
+          "uplinks": [
+            "wan",
+            "wan2"
+          ]
+        },
+        "phase": "uncertain",
+        "restore": "0000000000000000000000000000003e",
+        "revision": 1,
+        "routing_hash": "config",
+        "time": 1782583200
+      }
+    },
+    "id": "00000000-0000-4000-8000-00000000000e",
+    "paused": false,
+    "rev": "0000000000000000000000000000003e",
+    "state": {
+      "blocked": {},
+      "history": [],
+      "protection": "",
+      "records": [
+        {
+          "delta": {},
+          "device": "admin",
+          "dns": false,
+          "family": 4,
+          "fingerprint": "lab",
+          "local": false,
+          "manual": true,
+          "policy_id": "lab",
+          "protection_id": null,
+          "result": "passed",
+          "review_parts": {},
+          "revoked": true,
+          "scenario": "review",
+          "time": 1782583200
+        },
+        {
+          "delta": {},
+          "device": "admin",
+          "dns": false,
+          "family": 6,
+          "fingerprint": "lab",
+          "local": false,
+          "manual": true,
+          "policy_id": "lab",
+          "protection_id": null,
+          "result": "passed",
+          "review_parts": {},
+          "revoked": true,
+          "scenario": "review",
+          "time": 1782583200
+        }
+      ],
+      "success": []
+    },
+    "time": 1782583200,
+    "values": {
+      "pubkey": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+      "serveraddress": "8.8.8.1",
+      "serverport": 51820
+    }
+  },
+  "negative": {
+    "active": {
+      "alias6": "",
+      "at": "04:00",
+      "attempts": 3,
+      "ban_minutes": 60,
+      "cooldown": 15,
+      "days": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "different_countries": true,
+      "different_providers": false,
+      "entry_cities": [],
+      "entry_countries": [
+        "AD",
+        "AL",
+        "AT",
+        "BA",
+        "BE",
+        "BG",
+        "BY",
+        "CH",
+        "CY",
+        "CZ",
+        "DE",
+        "DK",
+        "EE",
+        "ES",
+        "FI",
+        "FR",
+        "GB",
+        "GR",
+        "HR",
+        "HU",
+        "IE",
+        "IS",
+        "IT",
+        "LI",
+        "LT",
+        "LU",
+        "LV",
+        "MC",
+        "MD",
+        "ME",
+        "MK",
+        "MT",
+        "NL",
+        "NO",
+        "PL",
+        "PT",
+        "RO",
+        "RS",
+        "RU",
+        "SE",
+        "SI",
+        "SK",
+        "SM",
+        "UA",
+        "VA",
+        "XK"
+      ],
+      "entry_hosts": [],
+      "entry_mode": "include",
+      "entry_owned": "any",
+      "entry_providers": [],
+      "excluded_countries": [],
+      "excluded_providers": [],
+      "exit_cities": [],
+      "exit_countries": [
+        "AD",
+        "AL",
+        "AT",
+        "BA",
+        "BE",
+        "BG",
+        "BY",
+        "CH",
+        "CY",
+        "CZ",
+        "DE",
+        "DK",
+        "EE",
+        "ES",
+        "FI",
+        "FR",
+        "GB",
+        "GR",
+        "HR",
+        "HU",
+        "IE",
+        "IS",
+        "IT",
+        "LI",
+        "LT",
+        "LU",
+        "LV",
+        "MC",
+        "MD",
+        "ME",
+        "MK",
+        "MT",
+        "NL",
+        "NO",
+        "PL",
+        "PT",
+        "RO",
+        "RS",
+        "RU",
+        "SE",
+        "SI",
+        "SK",
+        "SM",
+        "UA",
+        "VA",
+        "XK"
+      ],
+      "exit_hosts": [],
+      "exit_mode": "include",
+      "exit_owned": "any",
+      "exit_providers": [],
+      "gateway4": "00000000-0000-4000-8000-000000000003",
+      "gateway6": "",
+      "grace": 120,
+      "id": "1c51fc8b-0fba-4631-922c-928951797e9c",
+      "instance": 7,
+      "interface": "opt7",
+      "interval": 5,
+      "ipv6": "ipv4_only",
+      "limit": 3,
+      "local_alias": "LOCAL",
+      "multihop": true,
+      "name": "B\u00fcro",
+      "no_swap": true,
+      "notify_channels": [],
+      "notify_events": [
+        "problem",
+        "recovery"
+      ],
+      "notify_summary": "off",
+      "outer": 4,
+      "peer": "00000000-0000-4000-8000-000000000002",
+      "prefer_owned": false,
+      "preferred_cities": [],
+      "preferred_hosts": [],
+      "quantum": true,
+      "ram_only": false,
+      "refresh_at": "03:45",
+      "retention": 30,
+      "retries": 1,
+      "schedule": false,
+      "server": "00000000-0000-4000-8000-000000000001",
+      "source_alias": "MULLVAD_CLIENTS",
+      "source_interfaces": [
+        "lan"
+      ],
+      "target_ms": 50,
+      "targets": [
+        "cloudflare",
+        "quad9"
+      ],
+      "threshold": 1,
+      "uplinks": [
+        "wan"
+      ],
+      "wan": "wan",
+      "watchdog": true
+    },
+    "draft": {
+      "at": "09:00"
+    },
+    "guard": {
+      "lan": "lan",
+      "managed": {
+        "alias": "MULLVAD_CLIENTS",
+        "device": "wg7",
+        "gateway": "WG7",
+        "local": "LOCAL",
+        "next_hop": "10.64.0.1",
+        "probe": "10.67.9.4"
+      },
+      "sources": [
+        "192.0.2.10"
+      ],
+      "uplinks": [
+        "wan"
+      ]
+    },
+    "id": "1c51fc8b-0fba-4631-922c-928951797e9c",
+    "paused": true,
+    "rev": "0000000000000000000000000000003b",
+    "state": {
+      "baseline": {
+        "pubkey": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+        "serveraddress": "8.8.8.1",
+        "serverport": 51820
+      },
+      "blocked": {},
+      "changed": 1782583200,
+      "commit": "00000000000000000000000000000038",
+      "critical": "",
+      "day": "2026-06-27",
+      "error": "",
+      "good": {
+        "pubkey": "GLrCvmOf9dJDUVp76hAwvsI1V8bix5HCMQn9FQqucCE=",
+        "serveraddress": "8.8.8.2",
+        "serverport": 3003
+      },
+      "history": [
+        {
+          "decision": "confirmed",
+          "error": "",
+          "loss": 0,
+          "ms": 40,
+          "new": [
+            "de-xxx-wg-002",
+            "ch-xxx-wg-003"
+          ],
+          "old": [
+            "de-xxx-wg-001",
+            "de-xxx-wg-001"
+          ],
+          "rollback": "",
+          "time": 1782583200,
+          "trigger": "activate"
+        }
+      ],
+      "last_run": 1782583200,
+      "last_success": 1782583200,
+      "managed": {
+        "pubkey": "GLrCvmOf9dJDUVp76hAwvsI1V8bix5HCMQn9FQqucCE=",
+        "serveraddress": "8.8.8.2",
+        "serverport": 3003
+      },
+      "mtu": {
+        "configured": 1280,
+        "instance": 7,
+        "original": 1280,
+        "server": "00000000-0000-4000-8000-000000000001"
+      },
+      "protection": "",
+      "records": [
+        {
+          "delta": {},
+          "device": "admin",
+          "dns": false,
+          "family": 4,
+          "fingerprint": "2f099629694c016e557f38589ec7bc992652ad246764c9617bbe309a19602c96",
+          "local": false,
+          "manual": true,
+          "policy_id": "23eee732b82a758d57b11b2b9e76467682c933198035f25635d19772a54f489b",
+          "protection_id": "28ae8d0cf2915e7e0156c084a18aa0b60edde38452819683f04b19f25db6f69c",
+          "result": "passed",
+          "review_parts": {
+            "review_aliases": "f6426b9a1b59f000300c2467f33cc6083d32302af5191ed255226717abb27072",
+            "review_config": "f9241b8df70e1d80daea65ebcf30e9521d0345c5fbb15dee8f73d0238ed4c14e",
+            "review_gateways": "8f008c62f8b4972708adac1e79e70fceacb5092e758bc69c1bd1860f4391eee9",
+            "review_interfaces": "c25b0b440b9104a10ef950801fdaeaec1e3fba19450d71e1a6e65b76cc6f50e3",
+            "review_nat": "085409be71ce3b2b50058c321d1d9fb492e194c41f89c2f471c3b7aa26533ff5",
+            "review_profile": "6b049c49c6d4bf190c3f17ad09e808a46a02363305aeca1c600a30f6bfb3baf4",
+            "review_rules": "466c98a81b2f5ba65dc0b20bbff4d57d153fc1467bcc98c5cf2fe481656e737e"
+          },
+          "scenario": "review",
+          "time": 1782583200
+        },
+        {
+          "delta": {},
+          "device": "A",
+          "dns": false,
+          "family": 4,
+          "fingerprint": "2f099629694c016e557f38589ec7bc992652ad246764c9617bbe309a19602c96",
+          "local": false,
+          "manual": true,
+          "policy_id": "23eee732b82a758d57b11b2b9e76467682c933198035f25635d19772a54f489b",
+          "protection_id": "28ae8d0cf2915e7e0156c084a18aa0b60edde38452819683f04b19f25db6f69c",
+          "result": "leak",
+          "review_parts": {
+            "review_aliases": "f6426b9a1b59f000300c2467f33cc6083d32302af5191ed255226717abb27072",
+            "review_config": "f9241b8df70e1d80daea65ebcf30e9521d0345c5fbb15dee8f73d0238ed4c14e",
+            "review_gateways": "8f008c62f8b4972708adac1e79e70fceacb5092e758bc69c1bd1860f4391eee9",
+            "review_interfaces": "c25b0b440b9104a10ef950801fdaeaec1e3fba19450d71e1a6e65b76cc6f50e3",
+            "review_nat": "085409be71ce3b2b50058c321d1d9fb492e194c41f89c2f471c3b7aa26533ff5",
+            "review_profile": "6b049c49c6d4bf190c3f17ad09e808a46a02363305aeca1c600a30f6bfb3baf4",
+            "review_rules": "466c98a81b2f5ba65dc0b20bbff4d57d153fc1467bcc98c5cf2fe481656e737e"
+          },
+          "scenario": "silent",
+          "time": 1782583800
+        },
+        {
+          "delta": {},
+          "device": "admin",
+          "dns": false,
+          "family": 4,
+          "fingerprint": "2f099629694c016e557f38589ec7bc992652ad246764c9617bbe309a19602c96",
+          "local": false,
+          "manual": true,
+          "policy_id": "23eee732b82a758d57b11b2b9e76467682c933198035f25635d19772a54f489b",
+          "protection_id": "28ae8d0cf2915e7e0156c084a18aa0b60edde38452819683f04b19f25db6f69c",
+          "result": "passed",
+          "review_parts": {
+            "review_aliases": "f6426b9a1b59f000300c2467f33cc6083d32302af5191ed255226717abb27072",
+            "review_config": "f9241b8df70e1d80daea65ebcf30e9521d0345c5fbb15dee8f73d0238ed4c14e",
+            "review_gateways": "8f008c62f8b4972708adac1e79e70fceacb5092e758bc69c1bd1860f4391eee9",
+            "review_interfaces": "c25b0b440b9104a10ef950801fdaeaec1e3fba19450d71e1a6e65b76cc6f50e3",
+            "review_nat": "085409be71ce3b2b50058c321d1d9fb492e194c41f89c2f471c3b7aa26533ff5",
+            "review_profile": "6b049c49c6d4bf190c3f17ad09e808a46a02363305aeca1c600a30f6bfb3baf4",
+            "review_rules": "466c98a81b2f5ba65dc0b20bbff4d57d153fc1467bcc98c5cf2fe481656e737e"
+          },
+          "scenario": "review",
+          "time": 1782587400
+        }
+      ],
+      "relay_binding": {
+        "keys": [
+          "c185a2bdeb62e2f3154848bf4bd0a8b5c5d6c4846d26d9c6863f494cd6455de1",
+          "7a700b6c903817f82a9e61e19ffca3e39f25015394f5b8fa0e9758e1bed8d265"
+        ],
+        "names": [
+          "de-xxx-wg-002",
+          "ch-xxx-wg-003"
+        ],
+        "scope": "409aece562f39a68bf8a1bb5edbb24ca53de5f8d71375ea18625ea966eb4eb61"
+      },
+      "released": false,
+      "success": [
+        {
+          "entry": "de-xxx-wg-002",
+          "exit": "ch-xxx-wg-003",
+          "ipv6": "ipv4_only",
+          "jitter": 1,
+          "loss": 0,
+          "ms": 40,
+          "multihop": true,
+          "outer": 4,
+          "quantum": true,
+          "received": null,
+          "sent": null,
+          "targets": [
+            "cloudflare",
+            "quad9"
+          ],
+          "time": 1782583200,
+          "wan": "wan"
+        }
+      ]
+    },
+    "time": 1782587400,
+    "values": {
+      "pubkey": "GLrCvmOf9dJDUVp76hAwvsI1V8bix5HCMQn9FQqucCE=",
+      "serveraddress": "8.8.8.2",
+      "serverport": 3003
+    }
+  },
+  "orphan": {
+    "active": {
+      "alias6": "",
+      "at": "04:00",
+      "attempts": 3,
+      "ban_minutes": 60,
+      "cooldown": 15,
+      "days": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "different_countries": true,
+      "different_providers": false,
+      "entry_cities": [],
+      "entry_countries": [
+        "AD",
+        "AL",
+        "AT",
+        "BA",
+        "BE",
+        "BG",
+        "BY",
+        "CH",
+        "CY",
+        "CZ",
+        "DE",
+        "DK",
+        "EE",
+        "ES",
+        "FI",
+        "FR",
+        "GB",
+        "GR",
+        "HR",
+        "HU",
+        "IE",
+        "IS",
+        "IT",
+        "LI",
+        "LT",
+        "LU",
+        "LV",
+        "MC",
+        "MD",
+        "ME",
+        "MK",
+        "MT",
+        "NL",
+        "NO",
+        "PL",
+        "PT",
+        "RO",
+        "RS",
+        "RU",
+        "SE",
+        "SI",
+        "SK",
+        "SM",
+        "UA",
+        "VA",
+        "XK"
+      ],
+      "entry_hosts": [],
+      "entry_mode": "include",
+      "entry_owned": "any",
+      "entry_providers": [],
+      "excluded_countries": [],
+      "excluded_providers": [],
+      "exit_cities": [],
+      "exit_countries": [
+        "AD",
+        "AL",
+        "AT",
+        "BA",
+        "BE",
+        "BG",
+        "BY",
+        "CH",
+        "CY",
+        "CZ",
+        "DE",
+        "DK",
+        "EE",
+        "ES",
+        "FI",
+        "FR",
+        "GB",
+        "GR",
+        "HR",
+        "HU",
+        "IE",
+        "IS",
+        "IT",
+        "LI",
+        "LT",
+        "LU",
+        "LV",
+        "MC",
+        "MD",
+        "ME",
+        "MK",
+        "MT",
+        "NL",
+        "NO",
+        "PL",
+        "PT",
+        "RO",
+        "RS",
+        "RU",
+        "SE",
+        "SI",
+        "SK",
+        "SM",
+        "UA",
+        "VA",
+        "XK"
+      ],
+      "exit_hosts": [],
+      "exit_mode": "include",
+      "exit_owned": "any",
+      "exit_providers": [],
+      "gateway4": "00000000-0000-4000-8000-000000000003",
+      "gateway6": "",
+      "grace": 120,
+      "id": "00000000-0000-4000-8000-00000000000f",
+      "instance": 7,
+      "interface": "opt7",
+      "interval": 5,
+      "ipv6": "ipv4_only",
+      "limit": 3,
+      "local_alias": "LOCAL",
+      "multihop": true,
+      "name": "B\u00fcro",
+      "no_swap": true,
+      "notify_channels": [],
+      "notify_events": [
+        "problem",
+        "recovery"
+      ],
+      "notify_summary": "off",
+      "outer": 4,
+      "peer": "00000000-0000-4000-8000-000000000002",
+      "prefer_owned": false,
+      "preferred_cities": [],
+      "preferred_hosts": [],
+      "quantum": false,
+      "ram_only": false,
+      "refresh_at": "03:45",
+      "retention": 30,
+      "retries": 1,
+      "schedule": true,
+      "server": "00000000-0000-4000-8000-000000000001",
+      "source_alias": "CLIENTS",
+      "source_interfaces": [
+        "lan"
+      ],
+      "target_ms": 50,
+      "targets": [
+        "cloudflare",
+        "quad9"
+      ],
+      "threshold": 3,
+      "uplinks": [
+        "wan",
+        "wan2"
+      ],
+      "wan": "wan",
+      "watchdog": true
+    },
+    "guard": {
+      "lan": "lan",
+      "managed": {
+        "probe": "10.77.0.2"
+      },
+      "sources": [
+        "10.0.0.2"
+      ],
+      "uplinks": [
+        "wan",
+        "wan2"
+      ]
+    },
+    "id": "00000000-0000-4000-8000-00000000000f",
+    "paused": false,
+    "rev": "00000000000000000000000000000041",
+    "state": {
+      "baseline": {
+        "pubkey": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+        "serveraddress": "8.8.8.1",
+        "serverport": 51820
+      },
+      "blocked": {},
+      "changed": 1782583200,
+      "commit": "00000000000000000000000000000041",
+      "critical": "wg_device_missing",
+      "day": "2026-06-27",
+      "error": "",
+      "good": {
+        "pubkey": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
+        "serveraddress": "8.8.8.2",
+        "serverport": 3003
+      },
+      "history": [
+        {
+          "decision": "confirmed",
+          "error": "",
+          "loss": 0,
+          "ms": 40,
+          "new": [
+            "de-xxx-wg-002",
+            "ch-xxx-wg-003"
+          ],
+          "old": [
+            "de-xxx-wg-001",
+            "de-xxx-wg-001"
+          ],
+          "rollback": "",
+          "time": 1782583200,
+          "trigger": "activate"
+        },
+        {
+          "decision": "manual",
+          "error": "wg_device_missing",
+          "loss": null,
+          "ms": null,
+          "new": null,
+          "old": null,
+          "rollback": "",
+          "time": 1782583800,
+          "trigger": "recovery"
+        }
+      ],
+      "last_run": 1782583200,
+      "last_success": 1782583200,
+      "managed": {
+        "pubkey": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
+        "serveraddress": "8.8.8.2",
+        "serverport": 3003
+      },
+      "protection": "",
+      "records": [
+        {
+          "delta": {},
+          "device": "admin",
+          "dns": false,
+          "family": 4,
+          "fingerprint": "lab",
+          "local": false,
+          "manual": true,
+          "policy_id": "lab",
+          "protection_id": null,
+          "result": "passed",
+          "review_parts": {},
+          "scenario": "review",
+          "time": 1782583200
+        }
+      ],
+      "relay_binding": {
+        "keys": [
+          "c185a2bdeb62e2f3154848bf4bd0a8b5c5d6c4846d26d9c6863f494cd6455de1",
+          "7a700b6c903817f82a9e61e19ffca3e39f25015394f5b8fa0e9758e1bed8d265"
+        ],
+        "names": [
+          "de-xxx-wg-002",
+          "ch-xxx-wg-003"
+        ],
+        "scope": "8838daa30ac499720c4e5254cafd4554296761f43d26b32e7efbaebe27d54f8e"
+      },
+      "released": false,
+      "success": [
+        {
+          "entry": "de-xxx-wg-002",
+          "exit": "ch-xxx-wg-003",
+          "ipv6": "ipv4_only",
+          "jitter": 1,
+          "loss": 0,
+          "ms": 40,
+          "multihop": true,
+          "outer": 4,
+          "quantum": false,
+          "received": null,
+          "sent": null,
+          "targets": [
+            "cloudflare",
+            "quad9"
+          ],
+          "time": 1782583200,
+          "wan": "wan"
+        }
+      ]
+    },
+    "time": 1782583800,
+    "values": {
+      "pubkey": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
+      "serveraddress": "8.8.8.2",
+      "serverport": 3003
+    }
+  },
+  "pair": {
+    "active": {
+      "alias6": "",
+      "at": "05:15",
+      "attempts": 3,
+      "ban_minutes": 60,
+      "cooldown": 15,
+      "days": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "different_countries": true,
+      "different_providers": false,
+      "entry_cities": [],
+      "entry_countries": [
+        "AD",
+        "AL",
+        "AT",
+        "BA",
+        "BE",
+        "BG",
+        "BY",
+        "CH",
+        "CY",
+        "CZ",
+        "DE",
+        "DK",
+        "EE",
+        "ES",
+        "FI",
+        "FR",
+        "GB",
+        "GR",
+        "HR",
+        "HU",
+        "IE",
+        "IS",
+        "IT",
+        "LI",
+        "LT",
+        "LU",
+        "LV",
+        "MC",
+        "MD",
+        "ME",
+        "MK",
+        "MT",
+        "NL",
+        "NO",
+        "PL",
+        "PT",
+        "RO",
+        "RS",
+        "RU",
+        "SE",
+        "SI",
+        "SK",
+        "SM",
+        "UA",
+        "VA",
+        "XK"
+      ],
+      "entry_hosts": [],
+      "entry_mode": "include",
+      "entry_owned": "any",
+      "entry_providers": [],
+      "excluded_countries": [],
+      "excluded_providers": [],
+      "exit_cities": [],
+      "exit_countries": [
+        "AD",
+        "AL",
+        "AT",
+        "BA",
+        "BE",
+        "BG",
+        "BY",
+        "CH",
+        "CY",
+        "CZ",
+        "DE",
+        "DK",
+        "EE",
+        "ES",
+        "FI",
+        "FR",
+        "GB",
+        "GR",
+        "HR",
+        "HU",
+        "IE",
+        "IS",
+        "IT",
+        "LI",
+        "LT",
+        "LU",
+        "LV",
+        "MC",
+        "MD",
+        "ME",
+        "MK",
+        "MT",
+        "NL",
+        "NO",
+        "PL",
+        "PT",
+        "RO",
+        "RS",
+        "RU",
+        "SE",
+        "SI",
+        "SK",
+        "SM",
+        "UA",
+        "VA",
+        "XK"
+      ],
+      "exit_hosts": [],
+      "exit_mode": "include",
+      "exit_owned": "any",
+      "exit_providers": [],
+      "gateway4": "00000000-0000-4000-8000-000000000003",
+      "gateway6": "",
+      "grace": 120,
+      "id": "00000000-0000-4000-8000-000000000006",
+      "instance": 7,
+      "interface": "opt7",
+      "interval": 5,
+      "ipv6": "block",
+      "limit": 3,
+      "local_alias": "LOCAL",
+      "multihop": true,
+      "name": "B\u00fcro",
+      "no_swap": true,
+      "notify_channels": [],
+      "notify_events": [
+        "problem",
+        "recovery"
+      ],
+      "notify_summary": "off",
+      "outer": 4,
+      "peer": "00000000-0000-4000-8000-000000000002",
+      "prefer_owned": false,
+      "preferred_cities": [],
+      "preferred_hosts": [],
+      "quantum": true,
+      "ram_only": false,
+      "refresh_at": "03:45",
+      "retention": 30,
+      "retries": 1,
+      "schedule": true,
+      "server": "00000000-0000-4000-8000-000000000001",
+      "source_alias": "CLIENTS",
+      "source_interfaces": [
+        "lan"
+      ],
+      "target_ms": 50,
+      "targets": [
+        "cloudflare",
+        "quad9"
+      ],
+      "threshold": 2,
+      "uplinks": [
+        "wan",
+        "wan2"
+      ],
+      "wan": "wan",
+      "watchdog": true
+    },
+    "guard": {
+      "managed": {
+        "probe": "10.77.0.2"
+      },
+      "sources": [
+        "10.0.0.2"
+      ]
+    },
+    "id": "00000000-0000-4000-8000-000000000006",
+    "journal-job": {
+      "digest": "142c5a44db863e305fe8254747be3cd37ce8c06abf3181b0af6dd48c6891a77f",
+      "payload": {
+        "before_mtu": 1280,
+        "catalog": "abc",
+        "current": [
+          "de-xxx-wg-002",
+          "ch-xxx-wg-003"
+        ],
+        "day": "2026-06-27",
+        "disable": false,
+        "fingerprint": "lab",
+        "id": "00000000-0000-4000-8000-000000000006",
+        "mtu": {
+          "configured": 1396,
+          "instance": 7,
+          "original": 1396,
+          "server": "00000000-0000-4000-8000-000000000001"
+        },
+        "new": [
+          "de-xxx-wg-001",
+          "fr-xxx-wg-006"
+        ],
+        "next_rev": "00000000000000000000000000000036",
+        "old": {
+          "pubkey": "GLrCvmOf9dJDUVp76hAwvsI1V8bix5HCMQn9FQqucCE=",
+          "serveraddress": "8.8.8.2",
+          "serverport": 3003
+        },
+        "phase": "prepared",
+        "protect": false,
+        "rev": "00000000000000000000000000000032",
+        "target": {
+          "pubkey": "vphAb8O95ys3qxLI/0IbUS3RmlUeojMCT0+wYaDaeF8=",
+          "serveraddress": "8.8.8.1",
+          "serverport": 3006
+        },
+        "time": 1782583920,
+        "trigger": "rotate"
+      }
+    },
+    "paused": false,
+    "rev": "00000000000000000000000000000032",
+    "state": {
+      "backoff": {
+        "repairs": [
+          1782583800
+        ],
+        "resume": 1782584700,
+        "streak": 1
+      },
+      "baseline": {
+        "pubkey": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+        "serveraddress": "8.8.8.1",
+        "serverport": 51820
+      },
+      "blocked": {
+        "gb-xxx-wg-005|fi-xxx-wg-008": 1782587400
+      },
+      "changed": 1782583200,
+      "commit": "00000000000000000000000000000032",
+      "day": "2026-06-27",
+      "error": "exit_mismatch",
+      "good": {
+        "pubkey": "GLrCvmOf9dJDUVp76hAwvsI1V8bix5HCMQn9FQqucCE=",
+        "serveraddress": "8.8.8.2",
+        "serverport": 3003
+      },
+      "history": [
+        {
+          "decision": "confirmed",
+          "error": "",
+          "loss": 0,
+          "ms": 40,
+          "new": [
+            "de-xxx-wg-002",
+            "ch-xxx-wg-003"
+          ],
+          "old": [
+            "de-xxx-wg-001",
+            "de-xxx-wg-001"
+          ],
+          "rollback": "",
+          "time": 1782583200,
+          "trigger": "activate"
+        },
+        {
+          "decision": "rejected",
+          "error": "exit_mismatch",
+          "loss": null,
+          "ms": null,
+          "new": [
+            "gb-xxx-wg-005",
+            "fi-xxx-wg-008"
+          ],
+          "old": [
+            "de-xxx-wg-002",
+            "ch-xxx-wg-003"
+          ],
+          "rollback": "exit_confirmed",
+          "time": 1782583800,
+          "trigger": "rescue"
+        },
+        {
+          "decision": "stopped",
+          "error": "exit_mismatch",
+          "loss": null,
+          "ms": null,
+          "new": null,
+          "old": null,
+          "rollback": "",
+          "time": 1782583800,
+          "trigger": "manual"
+        }
+      ],
+      "last_run": 1782583920,
+      "last_success": 1782583200,
+      "managed": {
+        "pubkey": "GLrCvmOf9dJDUVp76hAwvsI1V8bix5HCMQn9FQqucCE=",
+        "serveraddress": "8.8.8.2",
+        "serverport": 3003
+      },
+      "mtu": {
+        "configured": 1396,
+        "instance": 7,
+        "original": 1396,
+        "server": "00000000-0000-4000-8000-000000000001"
+      },
+      "protection": "",
+      "records": [
+        {
+          "delta": {},
+          "device": "admin",
+          "dns": false,
+          "family": 4,
+          "fingerprint": "lab",
+          "local": false,
+          "manual": true,
+          "policy_id": "lab",
+          "protection_id": null,
+          "result": "passed",
+          "review_parts": {},
+          "scenario": "review",
+          "time": 1782583200
+        },
+        {
+          "delta": {},
+          "device": "admin",
+          "dns": false,
+          "family": 6,
+          "fingerprint": "lab",
+          "local": false,
+          "manual": true,
+          "policy_id": "lab",
+          "protection_id": null,
+          "result": "passed",
+          "review_parts": {},
+          "scenario": "review",
+          "time": 1782583200
+        }
+      ],
+      "relay_binding": {
+        "keys": [
+          "c185a2bdeb62e2f3154848bf4bd0a8b5c5d6c4846d26d9c6863f494cd6455de1",
+          "7a700b6c903817f82a9e61e19ffca3e39f25015394f5b8fa0e9758e1bed8d265"
+        ],
+        "names": [
+          "de-xxx-wg-002",
+          "ch-xxx-wg-003"
+        ],
+        "scope": "5497a0ca2706c088e3e286a3cac5e086ad3bcb687825faa8ab2ccddcf77b7fd7"
+      },
+      "released": false,
+      "repair_cycle": "00000000000000000000000000000034",
+      "success": [
+        {
+          "entry": "de-xxx-wg-002",
+          "exit": "ch-xxx-wg-003",
+          "ipv6": "block",
+          "jitter": 1,
+          "loss": 0,
+          "ms": 40,
+          "multihop": true,
+          "outer": 4,
+          "quantum": true,
+          "received": null,
+          "sent": null,
+          "targets": [
+            "cloudflare",
+            "quad9"
+          ],
+          "time": 1782583200,
+          "wan": "wan"
+        }
+      ]
+    },
+    "time": 1782583920,
+    "values": {
+      "pubkey": "vphAb8O95ys3qxLI/0IbUS3RmlUeojMCT0+wYaDaeF8=",
+      "serveraddress": "8.8.8.1",
+      "serverport": 3006
+    }
+  },
+  "plugin": {
+    "active": {
+      "alias6": "",
+      "at": "05:15",
+      "attempts": 3,
+      "ban_minutes": 60,
+      "cooldown": 15,
+      "days": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "different_countries": true,
+      "different_providers": false,
+      "entry_cities": [],
+      "entry_countries": [
+        "AD",
+        "AL",
+        "AT",
+        "BA",
+        "BE",
+        "BG",
+        "BY",
+        "CH",
+        "CY",
+        "CZ",
+        "DE",
+        "DK",
+        "EE",
+        "ES",
+        "FI",
+        "FR",
+        "GB",
+        "GR",
+        "HR",
+        "HU",
+        "IE",
+        "IS",
+        "IT",
+        "LI",
+        "LT",
+        "LU",
+        "LV",
+        "MC",
+        "MD",
+        "ME",
+        "MK",
+        "MT",
+        "NL",
+        "NO",
+        "PL",
+        "PT",
+        "RO",
+        "RS",
+        "RU",
+        "SE",
+        "SI",
+        "SK",
+        "SM",
+        "UA",
+        "VA",
+        "XK"
+      ],
+      "entry_hosts": [],
+      "entry_mode": "include",
+      "entry_owned": "any",
+      "entry_providers": [],
+      "excluded_countries": [],
+      "excluded_providers": [],
+      "exit_cities": [],
+      "exit_countries": [
+        "AD",
+        "AL",
+        "AT",
+        "BA",
+        "BE",
+        "BG",
+        "BY",
+        "CH",
+        "CY",
+        "CZ",
+        "DE",
+        "DK",
+        "EE",
+        "ES",
+        "FI",
+        "FR",
+        "GB",
+        "GR",
+        "HR",
+        "HU",
+        "IE",
+        "IS",
+        "IT",
+        "LI",
+        "LT",
+        "LU",
+        "LV",
+        "MC",
+        "MD",
+        "ME",
+        "MK",
+        "MT",
+        "NL",
+        "NO",
+        "PL",
+        "PT",
+        "RO",
+        "RS",
+        "RU",
+        "SE",
+        "SI",
+        "SK",
+        "SM",
+        "UA",
+        "VA",
+        "XK"
+      ],
+      "exit_hosts": [],
+      "exit_mode": "include",
+      "exit_owned": "any",
+      "exit_providers": [],
+      "gateway4": "00000000-0000-4000-8000-000000000003",
+      "gateway6": "",
+      "grace": 120,
+      "id": "00000000-0000-4000-8000-000000000005",
+      "instance": 7,
+      "interface": "opt7",
+      "interval": 5,
+      "ipv6": "block",
+      "limit": 3,
+      "local_alias": "LOCAL",
+      "multihop": true,
+      "name": "B\u00fcro",
+      "no_swap": true,
+      "notify_channels": [],
+      "notify_events": [
+        "problem",
+        "recovery"
+      ],
+      "notify_summary": "off",
+      "outer": 4,
+      "peer": "00000000-0000-4000-8000-000000000002",
+      "prefer_owned": false,
+      "preferred_cities": [],
+      "preferred_hosts": [],
+      "quantum": false,
+      "ram_only": false,
+      "refresh_at": "03:45",
+      "retention": 30,
+      "retries": 1,
+      "schedule": true,
+      "server": "00000000-0000-4000-8000-000000000001",
+      "source_alias": "CLIENTS",
+      "source_interfaces": [
+        "lan"
+      ],
+      "target_ms": 50,
+      "targets": [
+        "cloudflare",
+        "quad9"
+      ],
+      "threshold": 2,
+      "uplinks": [
+        "wan",
+        "wan2"
+      ],
+      "wan": "wan",
+      "watchdog": true
+    },
+    "guard": {
+      "managed": {
+        "probe": "10.77.0.2"
+      },
+      "sources": [
+        "10.0.0.2"
+      ]
+    },
+    "id": "00000000-0000-4000-8000-000000000005",
+    "journal-job": {
+      "digest": "4b7500e8593518b69c4da85b3b061aafc62243788fed4d76bad38c3b7ff964e5",
+      "payload": {
+        "catalog": "abc",
+        "current": [
+          "de-xxx-wg-002",
+          "ch-xxx-wg-003"
+        ],
+        "day": "2026-06-27",
+        "disable": false,
+        "fingerprint": "lab",
+        "id": "00000000-0000-4000-8000-000000000005",
+        "new": [
+          "de-xxx-wg-001",
+          "fr-xxx-wg-006"
+        ],
+        "next_rev": "0000000000000000000000000000002f",
+        "old": {
+          "pubkey": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
+          "serveraddress": "8.8.8.2",
+          "serverport": 3003
+        },
+        "phase": "prepared",
+        "protect": false,
+        "rev": "0000000000000000000000000000002b",
+        "target": {
+          "pubkey": "BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=",
+          "serveraddress": "8.8.8.1",
+          "serverport": 3006
+        },
+        "time": 1782583920,
+        "trigger": "rotate"
+      }
+    },
+    "paused": false,
+    "rev": "0000000000000000000000000000002b",
+    "state": {
+      "backoff": {
+        "repairs": [
+          1782583800
+        ],
+        "resume": 1782584700,
+        "streak": 1
+      },
+      "baseline": {
+        "pubkey": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+        "serveraddress": "8.8.8.1",
+        "serverport": 51820
+      },
+      "blocked": {
+        "gb-xxx-wg-005|fi-xxx-wg-008": 1782587400
+      },
+      "changed": 1782583200,
+      "commit": "0000000000000000000000000000002b",
+      "day": "2026-06-27",
+      "error": "exit_mismatch",
+      "good": {
+        "pubkey": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
+        "serveraddress": "8.8.8.2",
+        "serverport": 3003
+      },
+      "history": [
+        {
+          "decision": "confirmed",
+          "error": "",
+          "loss": 0,
+          "ms": 40,
+          "new": [
+            "de-xxx-wg-002",
+            "ch-xxx-wg-003"
+          ],
+          "old": [
+            "de-xxx-wg-001",
+            "de-xxx-wg-001"
+          ],
+          "rollback": "",
+          "time": 1782583200,
+          "trigger": "activate"
+        },
+        {
+          "decision": "rejected",
+          "error": "exit_mismatch",
+          "loss": null,
+          "ms": null,
+          "new": [
+            "gb-xxx-wg-005",
+            "fi-xxx-wg-008"
+          ],
+          "old": [
+            "de-xxx-wg-002",
+            "ch-xxx-wg-003"
+          ],
+          "rollback": "exit_confirmed",
+          "time": 1782583800,
+          "trigger": "rescue"
+        },
+        {
+          "decision": "stopped",
+          "error": "exit_mismatch",
+          "loss": null,
+          "ms": null,
+          "new": null,
+          "old": null,
+          "rollback": "",
+          "time": 1782583800,
+          "trigger": "manual"
+        }
+      ],
+      "last_run": 1782583920,
+      "last_success": 1782583200,
+      "managed": {
+        "pubkey": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
+        "serveraddress": "8.8.8.2",
+        "serverport": 3003
+      },
+      "protection": "",
+      "records": [
+        {
+          "delta": {},
+          "device": "admin",
+          "dns": false,
+          "family": 4,
+          "fingerprint": "lab",
+          "local": false,
+          "manual": true,
+          "policy_id": "lab",
+          "protection_id": null,
+          "result": "passed",
+          "review_parts": {},
+          "scenario": "review",
+          "time": 1782583200
+        },
+        {
+          "delta": {},
+          "device": "admin",
+          "dns": false,
+          "family": 6,
+          "fingerprint": "lab",
+          "local": false,
+          "manual": true,
+          "policy_id": "lab",
+          "protection_id": null,
+          "result": "passed",
+          "review_parts": {},
+          "scenario": "review",
+          "time": 1782583200
+        }
+      ],
+      "relay_binding": {
+        "keys": [
+          "c185a2bdeb62e2f3154848bf4bd0a8b5c5d6c4846d26d9c6863f494cd6455de1",
+          "7a700b6c903817f82a9e61e19ffca3e39f25015394f5b8fa0e9758e1bed8d265"
+        ],
+        "names": [
+          "de-xxx-wg-002",
+          "ch-xxx-wg-003"
+        ],
+        "scope": "a7d151c93411e462b489723c0ec22ada9004d0224d9b3040736ce6e70aea7b50"
+      },
+      "released": false,
+      "repair_cycle": "0000000000000000000000000000002d",
+      "success": [
+        {
+          "entry": "de-xxx-wg-002",
+          "exit": "ch-xxx-wg-003",
+          "ipv6": "block",
+          "jitter": 1,
+          "loss": 0,
+          "ms": 40,
+          "multihop": true,
+          "outer": 4,
+          "quantum": false,
+          "received": null,
+          "sent": null,
+          "targets": [
+            "cloudflare",
+            "quad9"
+          ],
+          "time": 1782583200,
+          "wan": "wan"
+        }
+      ]
+    },
+    "time": 1782583920,
+    "values": {
+      "pubkey": "BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=",
+      "serveraddress": "8.8.8.1",
+      "serverport": 3006
+    }
+  }
+}

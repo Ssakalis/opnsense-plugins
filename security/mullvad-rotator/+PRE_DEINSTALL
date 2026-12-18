@@ -7,5 +7,19 @@ if [ -e "$runtime" ]; then
     [ -d "$runtime" ] && [ "$(stat -f %u "$runtime")" = 0 ] || exit 1
 fi
 install -d -o root -g wheel -m 0700 "$runtime"
+fresh=yes
+[ ! -e "$runtime/maintenance" ] || fresh=no
 touch "$runtime/maintenance"
 /usr/local/bin/flock -x "$runtime/install.lock" /usr/bin/true
+
+# Advisory only. pkg can ignore a pre-deinstall failure. Replacements
+# retain the marker and hook. Never clear or disable the running filter.
+if [ "${PKG_UPGRADE:-}" != true ]; then
+    for gate in /conf/mullvadrotator/gate-*.json; do
+        if [ -e "$gate" ] || [ -L "$gate" ]; then
+            echo 'Mullvad Rotator has an open client gate. Isolate clients and finish recovery before removal.' >&2
+            [ "$fresh" = no ] || rm -f "$runtime/maintenance"
+            exit 1
+        fi
+    done
+fi

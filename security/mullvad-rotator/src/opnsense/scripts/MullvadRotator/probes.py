@@ -99,14 +99,13 @@ def exit_verdict(payload, expected):
     return "unavailable", None
 
 
-def sample(rows, now):
-    """Derive each host position from its country's actual UTC-day visits."""
+def sample(rows, visit):
+    """Select the visit-th batch from the currently eligible country/host pool."""
     countries = defaultdict(list)
     for row in rows:
         countries[row["country_code"]].append(row)
     if not countries:
         return []
-    day = int(now // 86400)
     codes = sorted(countries)
     # Allocate complete rounds while skipping exhausted countries. Any
     # remaining slots rotate among countries with at least one host left.
@@ -115,21 +114,21 @@ def sample(rows, now):
         slots -= len(remaining)
         rounds += 1
         remaining = [code for code in remaining if len(countries[code]) > rounds]
-    offsets = {code: day * min(rounds, len(countries[code])) for code in codes}
+    offsets = {code: visit * min(rounds, len(countries[code])) for code in codes}
     extra = []
     if remaining:
-        cycles, start = divmod(day * slots, len(remaining))
+        cycles, start = divmod(visit * slots, len(remaining))
         for i, code in enumerate(remaining):
             offsets[code] += cycles + (i < start)
         extra = (remaining[start:] + remaining[:start])[:slots]
     for bucket in countries.values():
         bucket.sort(key=lambda row: row["hostname"])
     picked = []
-    for visit in range(rounds + 1):
-        for code in codes if visit < rounds else extra:
+    for slot in range(rounds + 1):
+        for code in codes if slot < rounds else extra:
             bucket = countries[code]
-            if visit < len(bucket):
-                picked.append(bucket[(offsets[code] + visit) % len(bucket)])
+            if slot < len(bucket):
+                picked.append(bucket[(offsets[code] + slot) % len(bucket)])
     return picked
 
 
@@ -251,7 +250,10 @@ class Probes:
             return row["hostname"], stats([], 0, self.clock())
 
         with ThreadPoolExecutor(max_workers=4) as pool:
-            return dict(pool.map(run, sample(candidates, now)))
+            # Engine supplies a profile-specific batch. Bound every caller,
+            # including direct diagnostics with a larger candidate list.
+            batch = sample(candidates, 0) if len(candidates) > 24 else candidates
+            return dict(pool.map(run, batch))
 
     def snapshot(self, profile, inventory, fields):
         runtime = {"handshake": None, "rx": None, "tx": None, "loaded_endpoint": None,

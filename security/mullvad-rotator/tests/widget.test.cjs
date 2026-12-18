@@ -37,7 +37,7 @@ async function page(t, lang='de-DE', operate=false, profiles=[base]) {
     widget.setId('mullvadrotator-i1');
     // Dashboard serializes this HTML before mounting. Only live nodes can own handlers.
     doc.body.innerHTML = widget.getMarkup().prop('outerHTML');
-    const state = {profiles,ok:true,now:1000,can_operate:operate,catalog_ok:true};
+    const state = {profiles,ok:true,now:1000,permissions:{rotate:operate,check:operate},can_operate:operate,catalog_ok:true};
     const requests = [];
     w.$.ajax = req => {
         requests.push(req);
@@ -206,8 +206,8 @@ widgetTest('Delayed GET from before a job cannot overwrite newer data or revive 
     const transport = w.$.ajax;
     w.$.ajax = req => {
         if (req.url.endsWith('/status/dashboard')) {
-            if (!deliverOld) deliverOld = () => req.success({ok:true,profiles:[base],can_operate:true,now:1000});
-            else req.success({ok:true,profiles:[{...base,can_rotate:false,status:'manual'}],can_operate:true,now:1002});
+            if (!deliverOld) deliverOld = () => req.success({ok:true,profiles:[base],can_operate:true,permissions:{rotate:true,check:true},catalog_ok:true,now:1000});
+            else req.success({ok:true,profiles:[{...base,can_rotate:false,status:'manual'}],can_operate:true,permissions:{rotate:true,check:true},catalog_ok:true,now:1002});
         } else transport(req);
     };
     const previous = widget.onWidgetTick();
@@ -235,4 +235,47 @@ widgetTest('Confirmation is bound to the displayed profile, instance and revisio
     await widget.run('rotate',row);
     assert.match(question, /Home · wg7/);
     assert.ok(!requests.some(r=>r.type==='POST'));
+});
+
+widgetTest('Exhausted catalogue attempts provide a next step and retain the actual last success', async t => {
+    for (const [lang,stopped,error,success] of [
+        ['en','No more automatic attempts today','Catalogue connection failed','Last catalogue update'],
+        ['de','Heute kein weiterer automatischer Versuch','Katalog nicht erreichbar','Letzter Katalogabruf']
+    ]) {
+        const row = {...base,schedule_status:'catalog_exhausted',schedule_error:'catalog_network',
+            catalog_success:900,next_run:null,can_rotate:false,rotate_block:'catalog_stale'};
+        const {doc,requests} = await page(t,lang,false,[row]);
+        const text = doc.body.textContent;
+        for (const label of [stopped,error,success]) assert.ok(text.includes(label), label);
+        assert.doesNotMatch(text,/Waiting for catalog|Wartet auf Katalog/);
+        assert.ok(!requests.some(r=>r.type==='POST'));
+    }
+});
+
+widgetTest('066 widget rejects unknown rights and rechecks the exact permission and active state before POST',async t=>{
+    for (const reason of ['missing','readonly','stale','revision','target','journal']) {
+        const {doc,w,widget,requests,state}=await page(t,'en',true);
+        const row={...base};
+        state.permissions = reason==='missing' ? {} : {check:true,rotate:true};
+        state.profiles=[row];
+        await widget.onWidgetTick();
+        if (reason==='missing') {
+            assert.equal(doc.querySelectorAll('button').length,0);
+        } else {
+            w.confirm=()=>{
+                const transport=w.$.ajax;
+                const current=structuredClone(state);
+                w.$.ajax=req=>req.url.endsWith('/status/dashboard') ? req.success(current) : transport(req);
+                current.profiles=[{...row}];
+                if (reason==='revision') current.profiles[0].rev='b'.repeat(32);
+                if (reason==='target') current.profiles[0].instance=9;
+                if (reason==='readonly') current.permissions={check:true,rotate:false};
+                if (reason==='stale') current.catalog_ok=false;
+                if (reason==='journal') current.profiles[0].can_rotate=false;
+                return true;
+            };
+            await widget.run('rotate',row);
+        }
+        assert.equal(requests.filter(r=>r.type==='POST').length,0,reason);
+    }
 });

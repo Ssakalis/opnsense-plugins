@@ -2,7 +2,7 @@
 
 [English](README.en.md) · [Installation](#installation-aus-dem-stable-kanal) · [Schnellstart für ein Gerät](docs/Schnellstart.md) · [Einrichtung](docs/GUI.md) · [Testbericht](docs/Tests.md) · [Paket bauen](docs/Build.md)
 
-Unabhängiges Community-Plugin für OPNsense CE 26.7 amd64. Keine offizielle Zugehörigkeit zu OPNsense oder Mullvad. BSD-2-Clause. Diese Anleitung gilt für den **Quellstand 0.6.5**. Welche Version installierbar ist, zeigt der geprüfte Paketkanal. Der [Testbericht](docs/Tests.md) dokumentiert die Ergebnisse und Grenzen der Live-Prüfung.
+Unabhängiges Community-Plugin für OPNsense CE 26.7 amd64. Keine offizielle Zugehörigkeit zu OPNsense oder Mullvad. BSD-2-Clause. Diese Anleitung gilt für den **Quellstand 0.6.6**. Welche Version installierbar ist, zeigt der geprüfte Paketkanal. Der [Testbericht](docs/Tests.md) dokumentiert die Ergebnisse und Grenzen der Live-Prüfung.
 
 Für die Rotation einen bestehenden Mullvad-Tunnel auswählen oder im Rotator [einen neuen Tunnel anlegen](docs/GUI.md). OPNsense speichert neue Instanzen und Peers zunächst deaktiviert unter **VPN → WireGuard**. Für den Betrieb sind eine eigene WireGuard-Instanz, ein aktiver exklusiver Peer und ein zugewiesenes Interface erforderlich. Ein neuer Entwurf bleibt inaktiv.
 
@@ -17,7 +17,9 @@ Der Multihop-Port kann den Exit erkennen lassen. Ein Profil wechselt bei einem F
 
 **Profil aktiv, aber keine Verbindung?** Unter **Watchdog → Nur prüfen · ohne Reparatur** den Tunnel testen. Unter **Rotation → Aktive Regeln** auf **Jetzt rotieren** klicken oder einen zulässigen Server bzw. ein Paar auswählen und den Wechsel bestätigen. Die [Reparatur bei Ausfall](docs/GUI.md#ausgefallenen-tunnel-reparieren) ist in diese Aktionen integriert. Bei einem zulässigen Ziel versucht der optionale Watchdog zuerst die bestehende Verbindung erneut. Der Kill Switch muss bereits geladen sein und bleibt eingeschaltet. Fehlt ein Nachweis, zeigt die [Regelprüfung](docs/Routing.md#6-prüfung-und-freigabe) die betroffene IP-Familie und den Grund.
 
-**Neu in 0.6.5.** Bei **Schutz unbestätigt** die betroffenen Clients offline halten. Unter **Routing und Kill Switch** die gespeicherten und geladenen Regeln sowie ausstehende Firewall-Änderungen kontrollieren. Erst dann **Schutz abgleichen** bestätigen. Die Anzeige allein belegt keinen bestandenen Ausfalltest. Bei einem aus dem Katalog entfernten Relay unter **Rotation** die bisherige Zuordnung und das neue Ziel prüfen. Ein Wechsel erfordert einen eindeutigen Eigentumsnachweis und deine Bestätigung.
+**Neu in 0.6.6.** Ein offener Clientfehler bleibt nach dem Löschen des Verlaufs gesperrt. Wiederhole die angezeigte Prüfung für dasselbe Gerät, dieselbe IP-Familie und denselben Pfad. Bei einer unterbrochenen [Wiederherstellung](docs/Operations.md) die Automatik und die Sperre des tatsächlichen Clientverkehrs getrennt prüfen. Ist die Sperre unbestätigt, betroffene Geräte offline halten.
+
+**Seit 0.6.5.** Bei **Schutz unbestätigt** die betroffenen Clients offline halten. Unter **Routing und Kill Switch** die gespeicherten und geladenen Regeln sowie ausstehende Firewall-Änderungen kontrollieren. Erst dann **Schutz abgleichen** bestätigen. Die Anzeige allein belegt keinen bestandenen Ausfalltest. Bei einem aus dem Katalog entfernten Relay unter **Rotation** die bisherige Zuordnung und das neue Ziel prüfen. Ein Wechsel erfordert einen eindeutigen Eigentumsnachweis und deine Bestätigung.
 
 Die [Tagesrotation](docs/Health.md#zeit-und-grenzen) wartet auf einen laufenden Katalogabruf. Unter **Übersicht** siehst du die letzte erfolgreiche Aktualisierung und den nächsten Versuch. Bei einer offenen Benachrichtigungsänderung zuerst die Meldungseinstellungen übernehmen, damit auch die Reparatur wieder verfügbar ist.
 
@@ -49,9 +51,9 @@ Für die normale Rotation brauchst du das Hilfsprogramm nicht. [Welche Daten ver
 
 **Die MTU passt der Rotator automatisch an.** Bei Multihop mit Quantenresistenz setzt er sie beim Übernehmen für den laufenden Tunnel auf **1280 Byte**. Beim Wechsel zu Single-Hop oder beim Ausschalten der Quantenresistenz stellt er den ursprünglichen Wert wieder her. Die in WireGuard gespeicherte MTU bleibt unverändert.
 
-**Update von 0.5.x mit aktiver Quantenresistenz.** Die Einstellung bleibt erhalten. Plugin und Helfer aus demselben Release installieren und die [Sitzung neu aushandeln](docs/Operations.md#quantenresistenz-ab-050). Eine alte Sitzung verwendet nur ML-KEM-1024.
+**Update von 0.5.x mit aktiver Quantenresistenz.** Die Einstellung bleibt erhalten. Plugin und Helfer aus demselben Release installieren, den Helfer verifizieren und die [Sitzung neu aushandeln](docs/Operations.md#quantenresistenz-ab-050). Eine alte Sitzung verwendet nur ML-KEM-1024.
 
-Die Option ist experimentell und nur für isolierte Labortests vorgesehen. Unter **Profile → Quantenresistenz → Hilfsprogramm installieren** das Paket aus der signierten Quelle `SsakalisPlugins` bestätigen. Der Entwurf bleibt unverändert. Die [Installationsanleitung](docs/GUI.md#hilfsprogramm-installieren) erklärt die Voraussetzungen und die manuelle Installation im Labor.
+Die Option ist experimentell und nur für isolierte Labortests vorgesehen. Unter **Profile → Quantenresistenz → Hilfsprogramm installieren** das Paket aus der signierten Quelle `SsakalisPlugins` bestätigen. Der Entwurf bleibt unverändert. Bei einem bereits installierten Paketpaar den Prüfstatus kontrollieren und bei Bedarf **Paket erneut prüfen** bestätigen. Die [Installationsanleitung](docs/GUI.md#hilfsprogramm-installieren) erklärt die Voraussetzungen und die manuelle Installation im Labor.
 
 **Ein Fehler kann die Verbindung sperren.** Den Versuch mit einem eigenen Testtunnel durchführen. Vor der Rückgabe an WireGuard, einem Downgrade oder der Deinstallation die Option ausschalten, den Entwurf übernehmen und die Verbindung prüfen.
 
@@ -70,7 +72,7 @@ Ohne Auswahl erzeugen die Neuerungen keinen externen Versand und ändern keine F
 ## Installation aus dem Stable-Kanal
 
 1. **Vorbereiten.** Für OPNsense CE 26.7 amd64 eine verschlüsselte Sicherung erstellen und den Zugriff auf die Konsole sicherstellen. Zuerst im isolierten Testnetz arbeiten.
-2. **Version prüfen.** Unter [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releases) prüfen, ob ein Release für 0.6.5 mit dem Tag `opnsense-stable-<40-stelliger Commit>` und dem Paket `os-mullvad-rotator-0.6.5.pkg` vorliegt. Vor der Installation die separate Freigabe im Stable-Kanal abwarten. Die Datei `public.pem` und das Quellarchiv dieses Tags herunterladen. Das Skript `distribution/release.py` aus diesem Archiv vor der Verwendung prüfen. Nur das geprüfte Skript und den öffentlichen Schlüssel als `/root/release.py` und `/root/public.pem` auf die Firewall kopieren.
+2. **Version prüfen.** Unter [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releases) prüfen, ob ein Release für 0.6.6 mit dem Tag `opnsense-stable-<40-stelliger Commit>` und dem Paket `os-mullvad-rotator-0.6.6.pkg` vorliegt. Vor der Installation die separate Freigabe im Stable-Kanal abwarten. Die Datei `public.pem` und das Quellarchiv dieses Tags herunterladen. Das Skript `distribution/release.py` aus diesem Archiv vor der Verwendung prüfen. Nur das geprüfte Skript und den öffentlichen Schlüssel als `/root/release.py` und `/root/public.pem` auf die Firewall kopieren.
 3. **Schlüssel bestätigen.** Den SHA-256-Fingerabdruck der öffentlichen PEM-Datei über einen unabhängigen, vertrauenswürdigen Kontakt mit dem Herausgeber abgleichen. Ohne diese Bestätigung abbrechen. Die Firewall braucht keinen privaten Signierschlüssel.
 4. **Paketquelle einrichten.** Den Platzhalter durch den bestätigten Fingerabdruck ersetzen, 64 Hexadezimalzeichen in Kleinschreibung. In der OPNsense-Shell als root die folgenden Befehle in `sh` ausführen. Die vollständige Paketquelle lautet `https://ssakalis.github.io/opnsense-plugins/26.7/amd64/stable/`. Das Skript ergänzt den Pfad automatisch.
 
@@ -88,6 +90,8 @@ Die letzte Zeile zeigt mit `--dry-run` nur die Vorschau. `--yes` bestätigt dies
 
 5. **Installieren.** Nur wenn Signaturprüfung und Vorschau erfolgreich sind und die gewünschte Version angezeigt wird, unter **System → Firmware → Status** nach Updates suchen. Unter **Plugins** nur `os-mullvad-rotator` installieren. Die Weboberfläche neu laden und [ein Gerät einrichten](docs/Schnellstart.md). Das separate Hilfsprogramm für Quantenresistenz bleibt uninstalliert.
 
+Bei einer Laborinstallation beider Pakete Version, Commit und Quellbaum mit demselben signierten Release vergleichen. Bei ausstehender Prüfung unter **VPN → Mullvad Rotator → Profile → Quantenresistenz → Paket erneut prüfen** mit Konfigurations- und Firmware-Rechten bestätigen.
+
 **„Falsch konfiguriert“ nach der Shell-Installation?** Die Weboberfläche registriert Plugins automatisch. Wer `pkg` direkt verwendet, muss diesen Schritt selbst ausführen. Wenn `pkg query '%n %v %R' os-mullvad-rotator` die erwartete Version aus `SsakalisPlugins` zeigt, als root die Registrierung nachholen und **System → Firmware → Plugins** neu laden. Eine Neuinstallation oder ein Tunnelwechsel ist dafür nicht nötig.
 
 ```sh
@@ -96,13 +100,17 @@ Die letzte Zeile zeigt mit `--dry-run` nur die Vorschau. `--yes` bestätigt dies
 
 Fehlt das Release oder ist die Paketquelle noch nicht erreichbar, die Installation unterbrechen. Bei einer abweichenden Version oder Signatur die Ursache klären. Die [Anleitung zur Paketquelle](../../distribution/README.md) beschreibt Updates und das Entfernen der Quelle.
 
-## Update auf 0.6.5
+## Update auf 0.6.6
 
 Wenn der signierte Stable-Kanal bereits eingerichtet ist, die Konfiguration sichern, laufende Aufträge und offene Rücknahmen abschließen und die Profile pausieren. Den Kill Switch eingeschaltet lassen. Unter **System → Firmware → Status** nach Updates suchen. Die angebotenen Änderungen vor dem Update prüfen. Bei installiertem Hilfsprogramm müssen `os-mullvad-rotator` und `mullvad-rotator-pq` aus demselben Release stammen.
 
 **Das Release ist da, aber die Aktualisierung fehlt?** Version und Commit im [öffentlichen Paketkatalog](https://ssakalis.github.io/opnsense-plugins/26.7/amd64/stable/release.json) mit dem GitHub-Release vergleichen. Der Herausgeber veröffentlicht den Stable-Kanal in einem eigenen Schritt. Steht dort noch die Vorgängerversion, die Freigabe abwarten. Die eingerichtete Paketquelle und den vertrauenswürdigen Schlüssel beibehalten.
 
-Beim Wechsel von 0.6.3 oder 0.6.4 bleiben die Profile und Zeitpläne erhalten. Die Installation löst keinen Tunnelwechsel aus. Nach der Aktualisierung die Weboberfläche neu laden. Vor dem Fortsetzen der Profile die geladenen Sperren auf allen Uplinks und die [Nachweise](docs/Routing.md#6-prüfung-und-freigabe) kontrollieren. Wurde die geschützte Quelle geändert oder lässt sich der frühere Prüfstand nicht mehr sicher zuordnen, die betroffenen IP-Familien erneut prüfen. Eine fehlende Sperre zuerst wiederherstellen. Die [Aktualisierungsanleitung](../../distribution/README.md#5-register-install-and-update-in-opnsense) beschreibt die Paketvorschau.
+**Nach dem gemeinsamen Paketupdate** Version, Commit und Quellbaum von Plugin und Helfer vergleichen. Bei ausstehender Prüfung unter **VPN → Mullvad Rotator → Profile → Quantenresistenz → Paket erneut prüfen** mit Konfigurations- und Firmware-Rechten bestätigen. Erst bei **Paket verifiziert** das PQ-Profil wieder aufnehmen. [Hilfe bei einer unterbrochenen Installation](docs/Helper.md). Normaler WireGuard-Betrieb bleibt unabhängig.
+
+Das Update übernimmt vorhandene offene Prüfbefunde. Was ältere Versionen bereits gelöscht haben, lässt sich daraus nicht rekonstruieren. Bei Unsicherheit die [Clienttests im isolierten Labor](docs/Lab.md) wiederholen. Keine ältere Version über offene Sperren oder Journale installieren.
+
+Beim Wechsel von 0.6.3, 0.6.4 oder 0.6.5 bleiben die Profile und Zeitpläne erhalten. Die Installation löst keinen Tunnelwechsel aus. Nach der Aktualisierung die Weboberfläche neu laden. Vor dem Fortsetzen der Profile die geladenen Sperren auf allen Uplinks und die [Nachweise](docs/Routing.md#6-prüfung-und-freigabe) kontrollieren. Wurde die geschützte Quelle geändert oder lässt sich der frühere Prüfstand nicht mehr sicher zuordnen, die betroffenen IP-Familien erneut prüfen. Eine fehlende Sperre zuerst wiederherstellen. Die [Aktualisierungsanleitung](../../distribution/README.md#5-register-install-and-update-in-opnsense) beschreibt die Paketvorschau.
 
 ## Manuelle Erstinstallation
 
@@ -115,13 +123,13 @@ Beim Wechsel von 0.6.3 oder 0.6.4 bleiben die Profile und Zeitpläne erhalten. D
 ```sh
 opnsense-version -a
 uname -m
-sha256 -q /tmp/os-mullvad-rotator-0.6.5.pkg
+sha256 -q /tmp/os-mullvad-rotator-0.6.6.pkg
 ```
 
 Nur fortfahren, wenn OPNsense CE `26.7` und `amd64` angezeigt werden, die Herkunft vertrauenswürdig ist und die Prüfsumme exakt mit **SHA-256** im gewählten Lauf übereinstimmt. Jeder neue Build kann eine andere Prüfsumme haben.
 
 ```sh
-pkg add /tmp/os-mullvad-rotator-0.6.5.pkg &&
+pkg add /tmp/os-mullvad-rotator-0.6.6.pkg &&
     /usr/local/opnsense/scripts/firmware/register.php install os-mullvad-rotator
 pkg info os-mullvad-rotator
 ```

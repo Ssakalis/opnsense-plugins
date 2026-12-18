@@ -400,8 +400,8 @@ class RuntimeTests(unittest.TestCase):
                 with self.subTest(count=count, start=start):
                     seen = set()
                     for day in range(start, start + 30):
-                        chosen = probes.sample(pool, day * 86400)
-                        self.assertEqual(chosen, probes.sample(pool[::-1], day * 86400 + 86399))
+                        chosen = probes.sample(pool, day)
+                        self.assertEqual(chosen, probes.sample(pool[::-1], day))
                         self.assertEqual(len(chosen), 24)
                         self.assertEqual(len({r["country_code"] for r in chosen}), 24)
                         seen.update(r["hostname"] for r in chosen)
@@ -412,7 +412,7 @@ class RuntimeTests(unittest.TestCase):
         pool = [{"hostname": f"{cc}-{i}", "country_code": cc}
                 for cc, size in (("SE", 1), ("AT", 8), ("DE", 100), ("FR", 129)) for i in range(size)]
         for day in range(40):
-            chosen = probes.sample(pool, NOW + day * 86400)
+            chosen = probes.sample(pool, day)
             self.assertEqual(len({r["hostname"] for r in chosen}), 24)
             self.assertEqual({r["country_code"] for r in chosen}, {"DE", "AT", "SE", "FR"})
         allowed = pool[3:9]
@@ -458,7 +458,7 @@ class RuntimeTests(unittest.TestCase):
                  "ipv4_addr_in": f"45.142.26.{i}"} for i in range(1, 51)]
         today = probes.sample(rows, NOW)
         self.assertEqual(len(today), 24)
-        self.assertNotEqual(today, probes.sample(rows, NOW + 86400))
+        self.assertNotEqual(today, probes.sample(rows, NOW + 1))
         self.assertIn("SE", [r["country_code"] for r in today])
         lab = self.lab
         result = lab.probes.measure(lab.p, lab.inv, rows, NOW)
@@ -476,6 +476,172 @@ class RuntimeTests(unittest.TestCase):
         lab.probes.monotonic = lambda: next(ticks)
         self.assertIsNone(lab.probes.measure(lab.p, lab.inv, rows, NOW)["bad"]["ms"])
         self.assertFalse(lab.sent())
+
+
+class MeasurementProgress(unittest.TestCase):
+    """Use the real job and probe adapter against an isolated command model."""
+    def setUp(self):
+        import test_engine as core
+
+        f = self.f = core.Transaction()
+        f.setUp()
+        self.addCleanup(f.doCleanups)
+        self.network = Lab()
+        self.create_pool(28)
+        f.lab.load = self.load
+        f.lab.measure = self.measure
+        self.assertTrue(f.edit(multihop=False)['ok'])
+
+    def create_pool(self, count):
+        import base64
+        import hashlib
+        import catalog
+        import selection
+        from test_selection import row
+
+        codes = sorted(selection.EUROPE[:count], key=lambda code: code != "DE")
+        pool = []
+        for number, country in enumerate((cc for cc in codes for _ in range(10)), 1):
+            if number == 1:
+                pool.append(row(1))
+                continue
+            key = hashlib.sha256(f"synthetic-{number}".encode()).digest()
+            pool.append(row(1, country.lower(), hostname=f"{country.lower()}-xxx-wg-{number:03}",
+                            pubkey=base64.b64encode(key).decode(), multihop_port=3000 + number,
+                            ipv4_addr_in=f"45.142.{number // 250}.{1 + number % 250}", ipv6_addr_in=None))
+        self.pool = catalog.parse(pool)
+        self.assertTrue(all(not r['errors'] for r in self.pool))
+
+    def load(self, now, allow_stale=False):
+        if self.f.lab.stale and not allow_stale:
+            raise ValueError('catalog_stale')
+        return dict(version=self.f.lab.version, relays=self.pool, fetched=now)
+
+    def measure(self, profile, inv, rows, now):
+        self.network.now = now
+        self.network.calls.clear()
+        return self.network.probes.measure(profile, self.network.inv, rows, now)
+
+    def test_weekly_measurements(self):
+        f = self.f
+        names, countries = set(), set()
+        for visit in range(52):
+            f.lab.now = (20770 + 7 * visit) * 86400
+            if visit % 3 == 0:
+                f.restart()
+                self.pool.reverse()
+            result = f.act('measure')
+            self.assertEqual(len(result), 24)
+            names.update(result)
+            countries.update(host[:2] for host in result)
+            self.assertEqual(len(self.network.sent()), 24)
+            self.assertEqual({call[call.index('-c') + 1] for call in self.network.sent()}, {'3'})
+        self.assertEqual((len(countries), len(names)), (28, 280))
+        self.assertEqual(names, {r['hostname'] for r in self.pool})
+        self.assertFalse(f.lab.actions)
+
+    def test_daily_measurements_and_irregular_runs(self):
+        f = self.f
+        self.create_pool(30)
+        for start, intervals in ((20770, [1]), (20919, [7, 0, 3, 5, 2])):
+            with self.subTest(start=start):
+                f.lab.now = start * 86400
+                names = set()
+                for visit in range(30):
+                    self.pool.reverse()
+                    result = f.act('measure')
+                    self.assertEqual(len(result), 24)
+                    names.update(result)
+                    f.lab.now += intervals[visit % len(intervals)] * 86400
+                self.assertEqual(len(names), 300)
+
+    def test_cursor_survives_catalogue_change_but_old_addresses_are_not_reused(self):
+        f = self.f
+        measured = f.act('measure')
+        entry = next(h for h in measured if not h.startswith('de-'))
+        f.edit(entry_hosts=[entry])
+        self.assertEqual(f.act('preview')['ranked'][0]['entry_ms'], 12)
+        server = next(r for r in self.pool if r['hostname'] == entry)
+        server['ipv4_addr_in'] = "45.142.27.2"
+        f.lab.version = "new"
+        self.assertIsNone(f.act('preview')['ranked'][0]['entry_ms'])
+        before = f.store.path(f.key, False).read_bytes()
+        f.act('measure')
+        self.assertEqual(self.network.sent()[0][-1], "45.142.27.2")
+        # No sample cursor required if the entire eligible pool fits.
+        self.assertEqual(before, f.store.path(f.key, False).read_bytes())
+
+    def test_catalogue_changed_mid_measurement_discards_batch(self):
+        f = self.f
+        measurements = f.act('measure')
+        before = f.store.path(f.key, False).read_bytes()
+
+        def refresh(*args):
+            f.lab.version = 'new'
+            return self.measure(*args)
+
+        f.lab.measure = refresh
+        with self.assertRaisesRegex(ValueError, 'catalog_changed'):
+            f.act('measure')
+        self.assertEqual(before, f.store.path(f.key, False).read_bytes())
+        self.assertEqual(set(measurements), set(f.eng().live['entries']))
+
+    def test_no_progress_from_preview_interruption_or_second_worker(self):
+        import test_engine as core
+        f = self.f
+        first = set(f.act('measure'))
+        state = f.store.path(f.key, False).read_bytes()
+        f.act('preview')
+        f.service.index()
+        f.service.request('dashboard', {})
+        with patch.object(f.lab, 'measure', side_effect=core.Crash):
+            with self.assertRaises(core.Crash):
+                f.act('measure')
+        f.restart()
+        job = f.service.request('measure', dict(id=f.key, rev=f.eng().row['rev']))['job']
+        with f.store.lock(f.key):
+            f.service.worker(job)
+        self.assertEqual(f.service.job(job)['error'], 'busy')
+        self.assertEqual(f.store.path(f.key, False).read_bytes(), state)
+        again = set(f.act('measure'))
+        self.assertFalse(first & again)
+
+    def test_only_fresh_allowed_entries_after_filter_or_catalogue_change(self):
+        f = self.f
+        first = f.act('measure')
+        allowed = sorted(first)[:2]
+        f.edit(entry_hosts=allowed)
+        self.pool = [r for r in self.pool if r['hostname'] != allowed[-1]]
+        f.lab.version = 'changed'
+        self.assertEqual(set(f.act('measure')), {allowed[0]})
+        engine = f.eng()
+        engine.state['blocked'] = {'|'.join([allowed[0]] * 2): f.lab.now + 600}
+        engine.persist()
+        self.network.calls.clear()
+        self.assertEqual(f.act('measure'), {})
+        self.assertFalse(self.network.sent())
+        f.lab.stale = True
+        with self.assertRaisesRegex(ValueError, 'catalog_stale'):
+            f.act('measure')
+        self.assertFalse(self.network.sent())
+
+    def test_wan_context_and_profile_are_independent(self):
+        import test_engine as core
+        f = self.f
+        first = set(f.act('measure'))
+        f.edit(wan='wan2')
+        result = f.act('measure')
+        self.assertFalse(self.network.sent())
+        self.assertEqual(set(result), first)
+        f.edit(wan='wan')
+        again = set(f.act('measure'))
+        self.assertFalse(first & again)
+        second = core.Transaction()
+        second.setUp()
+        self.addCleanup(second.doCleanups)
+        second.lab.load, second.lab.measure = self.load, self.measure
+        self.assertTrue(second.edit(multihop=False)['ok'])
+        self.assertEqual(set(second.act('measure')), first)
 
 
 if __name__ == "__main__":

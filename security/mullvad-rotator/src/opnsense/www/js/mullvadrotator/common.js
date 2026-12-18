@@ -7,6 +7,15 @@ window.mvUI = (() => {
     const codes = {
         preflight_failed: ['Could not verify the current tunnel path before the change. Check the probe path and WireGuard.', 'Aktueller Tunnelpfad vor dem Wechsel nicht verifizierbar. Prüfpfad und WireGuard prüfen.'],
         recovery_required: ['Recovery required. Check the native peer and the last interrupted operation.', 'Wiederherstellung erforderlich. Nativen Peer und letzten abgebrochenen Vorgang prüfen.'],
+        gate_unconfirmed: ['Client block unconfirmed. Keep affected clients offline and verify rules and states on all uplinks.',
+            'Client-Sperre unbestätigt. Betroffene Clients offline lassen und Regeln und States auf allen Uplinks prüfen.'],
+        gate_scope: ['Client scope unproven. Check sources and interface assignment.',
+            'Clientumfang ungeklärt. Quellen und Interface-Zuweisung prüfen.'],
+        gate_states: ['Client connections may still be open. Check the affected PF states.',
+            'Clientverbindungen können noch offen sein. Betroffene PF-States prüfen.'],
+        journal_changed: ['The journal changed. Inspect it again before confirming.', 'Vorgang geändert. Vor Bestätigung erneut prüfen.'],
+        orphan_critical: ['Open error without journal. Verify ownership locally.',
+            'Offener Fehler ohne Journal. Besitz lokal prüfen.'],
         unfinished_transaction: ['Interrupted change awaiting recovery', 'Abgebrochene Änderung wartet auf Wiederherstellung'],
         unsupported_core: ['Unrecognized WireGuard service. Diagnostics only.', 'Unbekannter WireGuard-Dienst. Nur Diagnose.'],
         ha_unsupported: ['HA detected. Automatic changes blocked.', 'HA erkannt. Automatische Änderungen gesperrt.'],
@@ -120,6 +129,14 @@ window.mvUI = (() => {
         catalog_http: ['Mullvad API request failed', 'Abruf bei der Mullvad-API fehlgeschlagen'],
         slot_expired: ['Rotation date or time zone changed', 'Rotationstag oder Zeitzone geändert'],
         schedule_waiting_catalog: ['Waiting for catalogue', 'Wartet auf Katalog'],
+        schedule_catalog_exhausted: ['No further automatic catalogue update today. Check the cause. Refresh manually under Servers and countries.',
+            'Heute kein weiterer automatischer Katalogabruf. Ursache prüfen. Manuell aktualisieren unter Server und Länder.'],
+        catalog_corrupt: ['Invalid catalogue cache', 'Katalogspeicher beschädigt'],
+        catalog_empty: ['Empty catalogue', 'Leerer Katalog'],
+        catalog_encoding: ['Invalid response encoding', 'Ungültige Kodierung der Antwort'],
+        catalog_invalid_rows: ['Invalid relay data', 'Ungültige Serverdaten'],
+        catalog_schema: ['Unexpected catalogue format', 'Unerwartetes Katalogformat'],
+        catalog_size: ['Invalid catalogue size', 'Ungültige Kataloggröße'],
         schedule_running: ['Preflight in progress', 'Vorprüfung läuft'],
         schedule_retry: ['Preflight failed. Retry scheduled.', 'Vorprüfung fehlgeschlagen. Neuer Versuch geplant.'],
         schedule_stopped: ['No more attempts today', 'Heute keine weiteren Versuche'],
@@ -264,12 +281,23 @@ window.mvUI = (() => {
             'Schutz unverändert. Die bisherige Prüfung gilt weiter.');
     }
     function reviewDetail(audit) {
-        return ['4','6'].flatMap(family => {
+        const details = ['4','6'].flatMap(family => {
             const reasons = audit?.review?.[family];
             if (!Array.isArray(reasons) || !reasons.length) return [];
             return ['IPv' + family + ' · ' + reasons.map(reason =>
                 explain(reason.startsWith('review_') ? reason : 'review_' + reason)).join(', ')];
-        }).join(' / ');
+        });
+        if (audit?.evidence_invalid) details.push(t(
+            'Incomplete evidence. Keep affected clients offline and check the last trusted backup in isolation.',
+            'Nachweise unvollständig. Betroffene Clients offline lassen und letzte vertrauenswürdige Sicherung isoliert prüfen.'));
+        const scenarios = {normal:t('Normal','Normalbetrieb'),silent:t('Silent tunnel, gateway up','Stummer Tunnel, Gateway up'),
+            down:t('Gateway down','Gateway ausgefallen'),restored:t('Restored','Wiederhergestellt'),
+            review:t('Manual configuration review','Manuelle Konfigurationsprüfung')};
+        for (const row of audit?.retests || []) {
+            details.push([t('Retest on the same path','Erneut prüfen auf demselben Pfad'),
+                'IPv' + row.family,row.device,scenarios[row.scenario]].join(' · '));
+        }
+        return details.join(' / ');
     }
     const get = id => document.getElementById('mv_' + id);
     function el(tag, text, css) {

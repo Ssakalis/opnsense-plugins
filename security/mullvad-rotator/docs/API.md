@@ -1,4 +1,4 @@
-# HTTP API 0.6.5
+# HTTP API 0.6.6
 
 Alle Pfade beginnen mit `/api/mullvadrotator/`. Der native OPNsense-Controller authentifiziert die Websitzung. POST erfordert im Browser das gültige Sitzungstoken im Header `X-CSRFToken`. Die native Oberfläche setzt es über den OPNsense-AJAX-Hook. Ein bereits eingerichteter externer OPNsense-API-Client kann die native Authentifizierung nutzen. Das Plugin benötigt keinen eigenen API-Schlüssel. Kein Schlüssel gehört in Anfragekörper, Browsercode, Screenshots oder URLs. TLS-Zertifikate prüfen.
 
@@ -48,6 +48,15 @@ POST nutzt `Content-Type: application/json` und echte JSON-Zahlen und boolesche 
 | POST service/manual | B | P und `entry`, bei Multihop zusätzlich `exit` (Katalog-Hostnamen) | Job prüft die aktive Richtlinie und übernimmt auch bei [Reparatur](#reparatur-mit-serverwechsel) ausschließlich das angeforderte Ziel |
 | POST service/reassign | B | P, `entry`, bei Multihop `exit`, `catalog` und `confirm=true` | Ausschließlich das angegebene zulässige Ersatzziel übernehmen, eine Pause bleibt bestehen. |
 | POST service/restore | B | P | Job für die letzte andere bestätigte, weiterhin zulässige Kombination |
+
+## Aktive Freigabe und Diagnose ab 0.6.6
+
+`GET status/index` liefert unter `permissions` boolesche Rechte je Operation. Die Namen entsprechen den Aktionen, etwa `rotate`, `check`, `manual`, `installhelper`, `guard`, `save` und `activate`. `tunnel` und `gateway` betreffen die nativen Assistenten. Das Widget erhält `rotate` und `check`. `user-config-readonly` sperrt schreibende Aktionen. Die Endpunkte prüfen unabhängig von diesen Hinweisen erneut Methode, CSRF und Rechte.
+
+- `profiles[].state.actions` enthält je aktiver Aktion einen Sperrgrund oder die leere Zeichenfolge für eine mögliche Vorprüfung. Fehlende Informationen ergeben keine Erlaubnis. Beispiel für einen gesunden aktiven Tunnel mit reinem Benachrichtigungsentwurf ist `{"rotate":"","repair":"draft_pending"}` als Auszug. Die gesunde Rotation übernimmt den Entwurf nicht. Bei einer Störung die Meldungseinstellungen vorher getrennt bestätigen.
+- `state.active_review` bewertet die aktive Richtlinie. `state.audit` bewertet den Entwurf. `retests` nennt noch erforderliche manuelle Wiederholungen mit `scenario`, `device` und `family`. `evidence_invalid=true` bedeutet, dass Prüfbelege beschädigt oder unvollständig sind. Ein allgemeines Review genügt dann nicht. `clear` entfernt positive Freigaben, der offene negative Befund bleibt bestehen. Die API enthält weder die internen Prüfsummen dieser Sperre noch die Abschlussbelege.
+- Bei einer Unterbrechung trennen `critical`, `journal_own`, `last_confirmed` und `gate_status` die Mutationssperre, belegten eigenen Zwischenstand, letzte bestätigte Hostnamen und zusätzliche Clientsperre. `loaded` erfordert passende geladene Regeln und geprüfte PF-States. `unconfirmed` und `absent` belegen keine Clientsperre. Bei `gate_states`, `gate_scope`, `gate_unconfirmed` oder `orphan_critical` die [lokale Wiederherstellung](Operations.md) beachten. Nur der lokale Administrator kann das Journal gezielt fortsetzen. Es gibt keinen HTTP-Endpunkt zur Freigabe.
+- `quantum_helper` kennzeichnet außerdem eine unterbrochene Installation ohne Paketspuren (`interrupted`) oder eine unvollständige Installation (`incomplete`). Nur bei `quantum_installable=true` und ausdrücklicher Bestätigung einen Installationsjob senden. `verify_only=true` prüft ausschließlich vorhandene Pakete. Bei unklarer Zuordnung die [Paketreparatur](Helper.md) befolgen.
 
 ## Zuordnung und Anzeigen ab 0.6.5
 
@@ -226,9 +235,9 @@ Der aktivierte Watchdog prüft die Störung unabhängig vom Rotationsplan. Er ve
 
 ## Tagesrotation und gemeinsamer Katalog ab 0.6.5
 
-`GET status/index` meldet unter `catalog` den letzten gültigen Abrufzeitpunkt `last_success`, den Zustand `refresh_status` (`idle`, `queued`, `running`, `success`, `failed`), gegebenenfalls `refresh_error` und `retry_at`. Dieselben Felder stehen direkt in `GET status/catalog` und `GET status/catalog/{id}`. Ein fehlgeschlagener Abruf kann einen weiter verwendbaren Cache hinterlassen. Die Frischegrenze bezieht sich auf `fetched`. `catalog_stale` sperrt die Auswahl bei mehr als 72 Stunden Alter oder einem Zeitpunkt in der Zukunft.
+`GET status/index` meldet unter `catalog` den letzten gültigen Abrufzeitpunkt `last_success`, den Zustand `refresh_status` (`idle`, `queued`, `running`, `success`, `failed`), gegebenenfalls `refresh_error` und `retry_at`. Ab 0.6.6 bedeutet `exhausted=true`, dass heute kein weiterer automatischer Abruf ansteht. Ein gesetztes `manual_after` ist die früheste manuelle Abrufzeit nach HTTP 429. Dieselben Felder stehen direkt in `GET status/catalog` und `GET status/catalog/{id}`. Ein fehlgeschlagener Abruf kann einen weiter verwendbaren Cache hinterlassen. Die Frischegrenze bezieht sich auf `fetched`. `catalog_stale` sperrt die Auswahl bei mehr als 72 Stunden Alter oder einem Zeitpunkt in der Zukunft.
 
-Bei fälligem Termin kann `profiles[].state.schedule_status` in `GET status/index` die Werte `waiting_catalog`, `ready`, `running`, `retry` oder `stopped` annehmen. `schedule_error` beschreibt die gescheiterte Vorprüfung. Ein bekanntes `retry_at` bezeichnet den frühesten erneuten Versuch. Zeiten sind Unix-Sekunden. Ein unbekannter Termin ist `null`. Der tägliche Wechsel wird nach abgeschlossenem Katalogabruf beim nächsten Tick neu bewertet. `catalog_waiting` und `slot_expired` beenden veraltete Aufträge vor einem Eingriff. Es gibt keinen öffentlichen Aufruf zum Reservieren eines Tages.
+Bei fälligem Termin kann `profiles[].state.schedule_status` in `GET status/index` die Werte `waiting_catalog`, `catalog_exhausted`, `ready`, `running`, `retry` oder `stopped` annehmen. `schedule_error` beschreibt die gescheiterte Vorprüfung oder den endgültigen Abruffehler. `catalog_exhausted` bedeutet, dass ohne neuen Katalog heute kein planmäßiger Wechsel mehr möglich ist. Im Dashboard stehen `schedule_status`, `schedule_error` und `catalog_success` direkt im jeweiligen Profil. Ein bekanntes `retry_at` bezeichnet den frühesten erneuten Versuch. Zeiten sind Unix-Sekunden. Ein unbekannter Termin ist `null`. Der Dienst prüft nach abgeschlossenem Katalogabruf sofort, welche Tagesrotationen noch fällig sind. `catalog_waiting` und `slot_expired` beenden veraltete Aufträge vor einem Eingriff. Es gibt keinen öffentlichen Aufruf zum Reservieren eines Tages.
 
 ## Antworten, Wartezeiten und Fehler
 

@@ -172,16 +172,38 @@ die Länder. Das Gesamtzeitbudget beträgt 45 Sekunden. Ein unbeantworteter
 Ping ergibt eine unbekannte RTT. Die Abwesenheit einer ICMP-Antwort allein
 belegt keinen WireGuard-Ausfall.
 
-Ab 0.6.5 füllt die Messung zuerst vollständige Länderrunden. Länder mit
-wenigen Servern scheiden für den Rest des Laufs aus, sobald alle ihre
-Server berücksichtigt sind. Die übrigen Plätze laufen in sortierter
-Länderreihenfolge weiter. Der nächste Host hängt von der Zahl der bisherigen
-Besuche seines Landes ab. Der Worker errechnet die Position für den
-aktuellen UTC-Tag aus dem **jetzt zulässigen** Pool und der sortierten
-Hostliste. Wiederholungen am selben Tag mit unverändertem Pool liefern
-dieselben Ziele. Die Reihenfolge der API-Antwort und Neustarts ändern die
-Auswahl nicht. In den synthetischen Testreihen mit 24, 25, 30 oder 50
-Ländern und je zehn Hosts werden binnen 30 Tagen alle Hosts ausgewählt.
+Ab 0.6.6 bestimmt die Zahl abgeschlossener Messläufe die nächste
+Stichprobe. Der Worker ermittelt vor jeder Messung die zulässigen Entries
+aus dem aktuellen Katalog, den Filtern und den noch wirksamen Sperren.
+Er sortiert Länder und Hosts und füllt vollständige Länderrunden.
+Sobald alle Hosts eines Landes berücksichtigt sind, entfallen für dieses
+Land die restlichen Runden des Laufs. Übrige Plätze rotieren unter den
+noch verfügbaren Ländern. Die Zahl der Besuche je Land bestimmt dessen
+nächsten Host. Die Reihenfolge der API-Antwort spielt keine Rolle.
+
+Beispiel mit 28 Ländern und zehn Hosts je Land. Die ersten 24 Länder
+erhalten im ersten Lauf je eine Probegruppe. Der zweite Lauf beginnt bei
+Land 25 und misst nach Land 28 den nächsten Host von Land 1. In der
+Simulation mit einem Lauf pro Woche erreichten 52 Läufe alle 280 Hosts.
+Bei 24, 25, 30 und 50 Ländern mit je zehn Hosts erreichten 30 tägliche
+Läufe jeweils alle Hosts. Die Zahlen beschreiben die Stichprobe und
+treffen keine Aussage zur Antwortquote der Relays.
+
+Der Profil-Lock verhindert gleichzeitige Fortschreibungen. In
+`sample_v1` stehen pro Profil bis zu acht Zähler, getrennt nach Bindung,
+WAN, Adressfamilien, Prüfzielmenge, Modus und PQ. Der Dienst speichert
+keine Zielliste für den nächsten Lauf. Bei höchstens 24 zulässigen Entries
+erfasst die Messung alle Ziele ohne Fortschreibung. Statusabruf und
+Vorschau verändern die Zähler ebenso wenig. Pro vollständiger Stichprobe
+erfolgt höchstens ein dauerhafter Schreibvorgang für den Zähler. Auch
+ausgebliebene Antworten zählen als Messlauf. Bricht die Messung vor der
+Speicherung ab, kann der nächste Lauf dieselbe Stichprobe wiederholen.
+Der Zähler übersteht einen Neustart. Ein anderer Katalog oder Filter
+ändert die Menge, auf die der aktuelle Zähler angewendet wird. Bei
+Katalogwechsel während der Messung verwirft der Worker das Ergebnis.
+Ein neuer oder verdrängter Kontext beginnt mit dem ersten Lauf. Nach
+einem Wechsel der Eingangsadresse oder des Relay-Schlüssels verwendet
+die Bewertung keine frühere Entry-Messung für denselben Hostnamen.
 
 | Verfügbare Messung | Basiswert B in ms |
 | --- | --- |
@@ -253,12 +275,19 @@ Der Zufallsgeber ist in Tests ersetzbar.
 
 Nach einer bestätigten Störung am neuen Ziel und einer Rücknahme mit
 erneut bestätigtem Exit bewertet der Worker den gesamten zulässigen Pool
-neu. Bereits versuchte Paare entfallen. Innerhalb der besten verfügbaren
-Historienstufe bevorzugt er bei stummem Tunnel einen anderen Entry, bei
-falschem Exit einen anderen Exit. Auch ein Host außerhalb der ursprünglichen
-Top fünf kann so zum Zug kommen. Bei unterschiedlichen Fehlern hat der
-zuletzt gestörte Hop Vorrang. Alle harten Filter und das Versuchslimit
-bleiben bestehen. Eine explizite Serverwahl wird nie automatisch ersetzt.
+neu. Bereits versuchte Paare entfallen. Bei aktiviertem Verbot des
+Rollentauschs entfällt auch die umgekehrte Kombination. Ein stummer
+Tunnel führt zur Bevorzugung eines anderen Entry, ein falscher Exit zur
+Bevorzugung eines anderen Exit. Bei gemischten Fehlern meidet der Worker
+zuerst **beide** betroffenen Hops. Ein Exit-Fehler belastet nur den Exit
+des betreffenden Versuchs. Bleibt keine vollständig unabhängige Kombination,
+hat der zuletzt gestörte Hop Vorrang. Bei nur einem zulässigen Entry ist
+ein weiterer Versuch mit demselben Entry und einem anderen zulässigen Exit
+möglich. Innerhalb dieser Gruppen gelten die Nutzungshistorie und danach
+der Vorrang unversuchter Hosts in bereits betroffenen Rollen. Auch ein
+Host außerhalb der ursprünglichen Top fünf kann zum Zug kommen. Alle
+harten Filter und das Versuchslimit bleiben bestehen. Eine explizite
+Serverwahl wird nie automatisch ersetzt.
 Ohne verifizierte Rücknahme, bei Änderung von Konfiguration, Katalog oder
 Schutz sowie bei Störung des Exit-Prüfdienstes entfällt der nächste Versuch.
 

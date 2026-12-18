@@ -54,11 +54,12 @@ def installable(store=None):
             or os.path.lexists(quantum.HELPER) or os.path.lexists(NOTICES)):
         return False
     try:
-        if _receipt(store) is not None:
+        receipt = _receipt(store)
+        if receipt and (not _retry_install(receipt) or _registered()):
             return False
         repository()
         return True
-    except (OSError, ValueError, TypeError, LookupError, RecursionError):
+    except ERRORS:
         return False
 
 
@@ -125,7 +126,16 @@ def _receipt(store):
         require(set(data) == {'state', 'pair', 'stamps', 'sha256'}
                 and isinstance(data['sha256'], list) and len(data['sha256']) == 2
                 and all(re.fullmatch('[a-f0-9]{64}', digest) for digest in data['sha256']), 'quantum_verify')
+    else:
+        require(set(data) <= {'state', 'operation'} and data.get('operation') in (None, 'install', 'verify'),
+                'quantum_verify')
     return data
+
+
+def _retry_install(receipt):
+    # Older markers don't record the operation. Treat those as ambiguous.
+    # Only a separate, authorized install may retry a known failed add.
+    return receipt.get('operation') == 'install' and receipt['state'] in ('checking', 'failed')
 
 
 def _stamp(path):
@@ -171,16 +181,27 @@ def status(store=None, *, execution=False):
         receipt = _receipt(store)
     except ERRORS:
         return 'failed'
-    if receipt and receipt['state'] != 'verified':
-        return receipt['state']
     try:
-        if not os.path.lexists(quantum.HELPER):
-            return 'incompatible' if receipt or os.path.lexists(NOTICES) or _registered() else 'missing'
+        binary, notices = os.path.lexists(quantum.HELPER), os.path.lexists(NOTICES)
+        registered = _registered()
+        if receipt:
+            if not (registered or binary or notices) and _retry_install(receipt):
+                return 'interrupted'
+            if not (registered and binary and notices):
+                return 'incomplete'
+            if receipt['state'] != 'verified':
+                return receipt['state']
+        if not binary:
+            if notices:
+                return 'incomplete'
+            return 'incompatible' if registered else 'missing'
         stamp = _stamp(quantum.HELPER)
         owner = _owner(quantum.HELPER)
-        if not owner and not receipt and not os.path.lexists(NOTICES) and not _registered():
+        if not owner and not receipt and not notices and not registered:
             return 'manual' if _protocol() and stamp == _stamp(quantum.HELPER) else 'incompatible'
-        if owner != 'security/' + NAME or identity() != (pair := identity(installed=NAME)):
+        if not registered or not notices:
+            return 'incomplete'
+        if owner != 'security/' + NAME or _owner(NOTICES) != owner or identity() != (pair := identity(installed=NAME)):
             return 'incompatible'
         stamps = _snapshot()
         if (not receipt or receipt['pair'] != list(pair) or receipt['stamps'] != stamps
@@ -208,29 +229,43 @@ def _registered_files(digests):
 
 
 def _verify(store, expected):
-    require(_owner(quantum.HELPER) == _owner(NOTICES) == 'security/' + NAME, 'quantum_verify')
-    require(identity(installed=NAME, payload=True) == expected, 'quantum_verify')
+    def matching_package():
+        require(_registered() and _owner(quantum.HELPER) == _owner(NOTICES) == 'security/' + NAME
+                and identity() == expected == identity(installed=NAME, payload=True), 'quantum_verify')
+
+    matching_package()
     stamps = _snapshot()
     pkg('check', '-s', NAME, timeout=30)
     sums = _digests()
-    require(_registered_files(sums), 'quantum_verify')
-    require(stamps == _snapshot() and identity() == expected and _protocol(), 'quantum_verify')
-    require(stamps == _snapshot() and identity(installed=NAME) == expected, 'quantum_verify')
+    # An external pkg transaction need not take our helper lock. Re-check
+    # ownership and the exact installed pair before even invoking version.
+    matching_package()
+    require(_registered_files(sums) and stamps == _snapshot() and _protocol(), 'quantum_verify')
+    matching_package()
+    require(_registered_files(sums) and stamps == _snapshot(), 'quantum_verify')
     store.write(CHECK, dict(state='verified', pair=expected, stamps=stamps, sha256=sums))
 
 
 def _attempt(store, *, archive=None, expected=None):
     """The worker holds the helper lock. A lost process leaves a durable veto."""
     error = 'quantum_install' if archive else 'quantum_verify'
+    operation = 'install' if archive else 'verify'
     try:
-        store.write(CHECK, {'state': 'checking'})
+        store.write(CHECK, {'state': 'checking', 'operation': operation})
         try:
             if archive:
                 # No dependency resolution, upgrades, force, or package scripts.
+                require(identity() == expected and not _registered()
+                        and not os.path.lexists(quantum.HELPER) and not os.path.lexists(NOTICES),
+                        'quantum_conflict')
                 pkg('add', '-I', archive, timeout=120)
+                # A subsequent integrity failure must not look like a failed
+                # add, even after the operator removes the package manually.
+                operation = 'verify'
+                store.write(CHECK, {'state': 'checking', 'operation': operation})
             _verify(store, expected if archive else identity())
         except Exception:
-            store.write(CHECK, {'state': 'failed'})
+            store.write(CHECK, {'state': 'failed', 'operation': operation})
             raise
     except ERRORS:
         raise ValueError(error) from None

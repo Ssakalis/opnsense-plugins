@@ -1,7 +1,7 @@
 # Preparing an OPNsense contribution
 
 The independent project uses the repository name `Ssakalis/opnsense-plugins`.
-No issue or pull request has been submitted to OPNsense. Source version 0.6.5
+No issue or pull request has been submitted to OPNsense. Source version 0.6.6
 targets Community 26.7. A future proposal
 needs a fresh review against the latest `opnsense/plugins` **master** branch
 and its matching core.
@@ -29,6 +29,7 @@ instead of exposing a generic model setter. The example's separate daemon
 configuration template has no equivalent here. Core already owns WireGuard
 configuration generation. PHP adapters use OPNsense model APIs for settings
 and peer updates, and the worker has no reason to parse `config.xml`.
+Have upstream reviewers inspect the client traffic block, state handling and filter hook at boot and on reload. Exercise interrupted upgrades with active and paused profiles on both supported core revisions.
 Review the policy encoding, model constraints and migration strategy before
 settling on an upstream schema.
 

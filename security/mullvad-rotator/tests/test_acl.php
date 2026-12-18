@@ -71,11 +71,13 @@ namespace OPNsense\Core {
         public function object()
         {
             $config = new \SimpleXMLElement('<opnsense><system/></opnsense>');
-            $all = 'page-mullvadrotator-read,page-mullvadrotator-config,page-mullvadrotator-operate,page-filter-api,page-filter-snat-api,page-system-firmware-manualupdate';
+            $all = 'page-mullvadrotator-read,page-mullvadrotator-config,page-mullvadrotator-operate,page-filter-api,page-filter-snat-api,page-system-firmware-manualupdate,page-wireguard-config,page-system-gateways';
             $uid = 2000;
             foreach ([
                 'read' => 'page-mullvadrotator-read',
                 'operate' => 'page-mullvadrotator-operate',
+                'reader-operate' => 'page-mullvadrotator-read,page-mullvadrotator-operate',
+                'reader-config' => 'page-mullvadrotator-read,page-mullvadrotator-config',
                 'config' => 'page-mullvadrotator-config',
                 'firewall' => 'page-filter-api',
                 'filteronly' => 'page-mullvadrotator-config,page-filter-api',
@@ -163,10 +165,11 @@ namespace {
     $acl = new OPNsense\Core\ACL\ACL(MODULE . '/models/OPNsense/MullvadRotator');
     $firewall = new OPNsense\Core\ACL\ACL(CORE . '/models/OPNsense/Firewall');
     $system = new OPNsense\Core\ACL\ACL(CORE . '/models/OPNsense/Core');
+    $wireguard = new OPNsense\Core\ACL\ACL(CORE . '/models/OPNsense/Wireguard');
     // Use the official XML reader to populate a private cache, the same data
     // structure read by the native ACL constructor in a deployed system.
     $fp = fopen(WORK . '/opnsense_acl_cache.json', 'xb');
-    fwrite($fp, json_encode($acl->get() + $firewall->get() + $system->get(), JSON_THROW_ON_ERROR));
+    fwrite($fp, json_encode($acl->get() + $firewall->get() + $system->get() + $wireguard->get(), JSON_THROW_ON_ERROR));
     fclose($fp);
     session_save_path(WORK);
 
@@ -211,12 +214,20 @@ namespace {
                     in_array($expect, ['post_required', 'get_required'], true));
                 if (!empty($decoded['ok'])) {
                     verify(Backend::$action === $expect);
+                    if (in_array($expect, ['index', 'dashboard'], true)) {
+                        $operate = in_array($role, ['all', 'reader-operate'], true);
+                        verify($decoded['can_operate'] === $operate);
+                        foreach ($expect === 'index' ? ROUTES['operate'][1] : ['rotate', 'check'] as $action) {
+                            verify($decoded['permissions'][$action] === $operate);
+                        }
+                    }
                     if ($expect === 'index') {
+                        foreach (array_merge(ROUTES['config'][1], ['gateway', 'tunnel']) as $action) {
+                            $extra = in_array($action, ['gateway', 'tunnel', 'guard', 'installhelper'], true);
+                            verify($decoded['permissions'][$action] === ($role === 'all' || (!$extra && $role === 'reader-config')));
+                        }
                         verify($decoded['quantum_installable'] === ($role === 'all'));
                         verify($decoded['quantum_verifiable'] === ($role === 'all'));
-                    }
-                    if ($expect === 'dashboard') {
-                        verify($decoded['can_operate'] === ($role === 'all'));
                     }
                     verify(!file_exists(Backend::$path));
                 } else {
@@ -278,6 +289,7 @@ namespace {
                 case 'readonly':
                     checkRoute('readonly', $path, $method, $role === 'read' ? $action : 'readonly');
                     break;
+                case 'permissions':
                 case 'input':
                     break;
                 default:
@@ -290,6 +302,16 @@ namespace {
         checkRoute('read', 'status/rotate', 'POST', 'no_route');
         checkRoute('read', 'status/job', 'GET', 'no_route');
         checkRoute('operate', 'service/save', 'POST', 'no_route');
+    }
+    if ($argv[1] === 'permissions') {
+        foreach (['reader-operate', 'reader-config'] as $role) {
+            checkRoute($role, 'status/index', 'GET', 'index');
+            checkRoute($role, 'status/dashboard', 'GET', 'dashboard');
+            checkRoute($role, 'settings/guard', 'POST', 403);
+            checkRoute($role, 'settings/installhelper', 'POST', 403);
+            checkRoute($role, 'settings/save', 'POST', $role === 'reader-config' ? 'save' : 403);
+            checkRoute($role, 'service/rotate', 'POST', $role === 'reader-operate' ? 'rotate' : 403);
+        }
     }
     if ($argv[1] === 'input') {
         checkRoute('read', 'status/job/7', 'GET', 'invalid_id');

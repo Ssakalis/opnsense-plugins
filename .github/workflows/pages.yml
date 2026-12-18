@@ -7,6 +7,14 @@ on:
         description: Publish documentation and all configured signed package channels on GitHub Pages
         required: true
         default: false
+      prior_stable:
+        description: Independently checked last deployed Stable release.json SHA-256. See ci/README.md for first use or off.
+        type: string
+        required: false
+      prior_development:
+        description: Independently checked last deployed Development release.json SHA-256. See ci/README.md for first use or off.
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -30,6 +38,8 @@ jobs:
       - name: Compare both pins with deployed feeds and render verified package versions
         env:
           GH_TOKEN: ${{ github.token }}
+          PRIOR_STABLE: ${{ inputs.prior_stable }}
+          PRIOR_DEVELOPMENT: ${{ inputs.prior_development }}
           OPNSENSE_PAGES_STABLE: ${{ vars.OPNSENSE_PAGES_STABLE }}
           OPNSENSE_PAGES_DEVELOPMENT: ${{ vars.OPNSENSE_PAGES_DEVELOPMENT }}
           OPNSENSE_STABLE_SHA256: ${{ vars.OPNSENSE_STABLE_SHA256 }}

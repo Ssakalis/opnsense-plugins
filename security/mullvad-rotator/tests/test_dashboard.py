@@ -85,6 +85,26 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual([e.text for e in module.findall('./endpoints/endpoint')],
                          ['/api/mullvadrotator/status/dashboard'])
 
+    def test_exhausted_catalogue_has_cause_last_success_and_no_pending_attempt(self):
+        now = self.lab.now
+        for error in ('catalog_stale','catalog_corrupt','catalog_missing'):
+            self.store.write('refresh', dict(status='failed', job=self.key, error='catalog_network',
+                                             failures=[now - 1200, now - 900, now], finished=now,
+                                             last_success=now - 5 * 86400))
+            before = self.store.path('refresh', False).read_bytes()
+            with patch.object(self.lab, 'load', side_effect=ValueError(error)):
+                card = self.card()
+                index = self.service.index()
+                for state in (card, index['profiles'][0]['state']):
+                    self.assertEqual(state['schedule_status'], 'catalog_exhausted')
+                    self.assertEqual(state['schedule_error'], 'catalog_network')
+                    self.assertIsNone(state['next_run'])
+                self.assertEqual(card['catalog_success'], now - 5 * 86400)
+                self.assertTrue(index['catalog']['exhausted'])
+                self.assertFalse(card['can_rotate'])
+                self.assertEqual(self.store.path('refresh', False).read_bytes(), before)
+            self.assertTrue(self.card()['can_rotate'])
+
     def test_dashboard_is_passive_and_minimal(self):
         before = {p: p.read_bytes() for d in (self.store.durable, self.store.run) for p in d.iterdir()}
         item = self.card()
@@ -204,3 +224,54 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(self.card()['can_check'])
         self.assertFalse(self.card()['can_rotate'])
         self.assertEqual(self.card()['status'], 'manual')
+
+    def test_native_clear_blocks_index_widget_and_worker_without_a_cached_audit(self):
+        row = self.service.row(self.key)
+        eng = self.service.engine(row)
+        eng.run('clear', {'rev': row['rev']})
+        self.assertNotIn('audit', self.store.read(self.key, True))
+        files = lambda: {p: p.read_bytes() for d in (self.store.durable, self.store.run) for p in d.iterdir()}
+        before = files()
+        for _ in range(2):
+            status = self.service.index()['profiles'][0]['state']
+            self.assertEqual(status['actions']['rotate'], 'manual_review_required')
+            self.assertEqual(self.card()['rotate_block'], status['actions']['rotate'])
+            self.assertFalse(status['active_review']['verified'])
+            self.assertEqual(status['actions']['check'], '')
+        self.assertEqual(files(), before)
+        with self.assertRaisesRegex(ValueError, 'manual_review_required'):
+            self.service.engine(row).run('rotate', {'rev': row['rev']})
+        self.assertEqual(self.lab.actions, [])
+
+    def test_index_widget_reject_stale_future_or_unknown_session(self):
+        for delta in (1, -72 * 3600 - 1):
+            cached = dict(self.lab.load(self.lab.now), fetched=self.lab.now + delta)
+            with patch.object(self.lab, 'load', return_value=cached):
+                self.assertEqual(self.service.index()['profiles'][0]['state']['actions']['rotate'], 'catalog_stale')
+                self.assertEqual(self.card()['rotate_block'], 'catalog_stale')
+        with patch.object(self.lab, 'snapshot', return_value={}):
+            self.assertEqual(self.service.index()['profiles'][0]['state']['actions']['rotate'], 'runtime_peer')
+            self.assertEqual(self.card()['rotate_block'], 'runtime_peer')
+
+    def test_persistent_retest_required_after_raw_leak_expires_on_native_policy(self):
+        old = dict(scenario='silent', family=4, device='C', time=self.lab.now - 366 * 86400,
+                   fingerprint='lab', result='leak', manual=True)
+        self.state['records'].insert(0, old)
+        self.store.write(self.key, self.state)
+        before = self.store.path(self.key, False).read_bytes()
+        card = self.card()
+        self.assertFalse(card['can_rotate'])
+        self.assertEqual(card['evidence']['result'], 'conflict')
+        self.assertEqual(self.store.path(self.key, False).read_bytes(), before)
+        self.assertNotIn('client_checks', json.dumps(card))
+
+    def test_native_banned_origin_requires_guard_before_any_transfer(self):
+        pair = selection.identify(ALL, self.lab.values)
+        self.store.write(self.key, dict(self.state, blocked={'|'.join(pair): self.lab.now + 1800}))
+        actions = self.service.index()['profiles'][0]['state']['actions']
+        self.assertEqual(actions['rotate'], 'guard_required')
+        self.assertEqual(actions['manual'], 'guard_required')
+        self.assertEqual(actions['check'], '')
+        self.assertFalse(self.card()['can_rotate'])
+        self.assertEqual(self.card()['rotate_block'], 'guard_required')
+        self.assertFalse(self.lab.actions)

@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const {execFileSync} = require('node:child_process');
 const path = require('node:path');
 const {chromium} = require('playwright');
-const {uuid, profile, relay, inv, fullPlan} = require('./browser-fixture.cjs');
+const {allRights,activeActions,uuid, profile, relay, inv, fullPlan} = require('./browser-fixture.cjs');
 
 const plugin = path.join(__dirname, '../src/opnsense/www/js/mullvadrotator');
 const core = path.join(process.env.OPNSENSE_CORE, 'src/opnsense/www');
@@ -41,13 +41,13 @@ function responses(verified) {
         review:{4:[verified ? 'protected' : 'review_rules']}, review_basis:verified ? 'protection' : undefined,
         findings:[{status:'plausible',id:'17',detail:'WAN2 · IPv4',code:'wan'}], counters:{17:43}};
     const check = {time, status:'failed', reason:'tunnel_unresponsive', exit_status:'unknown'};
-    const state = {managed:true, guard_loaded:true, current, audit, last_check:check,
+    const state = {actions:activeActions,managed:true, guard_loaded:true, current, audit, last_check:check,
         watchdog:{status:'failed',failures:3}, notifications:{time,event:'problem',delivered:['native'],failed:[]},
         preview:{time, rev:'v1', ranked:[{entry:relays[2].hostname,exit:relays[3].hostname,score:23.8,
             estimate_ms:21,entry_ms:19.2,history_days:7,time}]}};
     const row = {id:active.id,rev:'v1',draft:active,active,guard:fullPlan,state};
     return {
-        index:{inventory:inv,profiles:[row],defaults:profile,catalog:{fetched:time},now:time+5,
+        index:{permissions:allRights,inventory:inv,profiles:[row],defaults:profile,catalog:{fetched:time},now:time+5,
             quantum_available:true,notify_available:['native']},
         catalog:{id:row.id,rev:row.rev,fetched:time,relays,summary:{countries:{DE:{total:27,entry:27,exit:0,pairs:702},
             FR:{total:26,entry:0,exit:26,pairs:0}},eu:['DE','FR'],europe:['DE','FR','CH'],pairs:702}},
@@ -177,7 +177,8 @@ async function run(browser, lang, theme, verified) {
     const browser = await chromium.launch({executablePath:process.env.CHROMIUM});
     try {
         const issues = [];
-        for (const [lang,theme] of [['de','opnsense'],['en','opnsense-dark']]) {
+        for (const [lang,theme] of [['de','opnsense'],['de','opnsense-dark'],
+                                    ['en','opnsense'],['en','opnsense-dark']]) {
             for (const verified of [false,true]) {
                 const results = await run(browser,lang,theme,verified);
                 issues.push(...results.map(err => lang + ' ' + err));

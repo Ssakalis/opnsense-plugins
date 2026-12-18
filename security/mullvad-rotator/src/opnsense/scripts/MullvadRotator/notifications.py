@@ -15,11 +15,13 @@ import sys
 import syslog
 from zoneinfo import ZoneInfo
 
+import health
 from storage import identifier, require
 
 DEFAULTS = {'notify_channels': [], 'notify_events': ['problem', 'recovery'], 'notify_summary': 'off'}
 CHANNELS = ('native', 'ntfy', 'gotify', 'webhook')
 EVENTS = ('problem', 'recovery', 'rotation')
+JOURNAL_ALERTS = {'gate_unconfirmed', 'gate_states', 'gate_scope', 'reassign_failed'}
 CONFIG = Path('/conf/mullvadrotator/notifications.json')
 TITLES = {
     'problem': 'Attention required', 'recovery': 'Connection verified again',
@@ -27,11 +29,14 @@ TITLES = {
 }
 # Restrict outgoing data to this fixed vocabulary even on unexpected worker errors.
 REASONS = {
-    'guard_required', 'guard_scope', 'guard_unconfirmed', 'guard_restored', 'reassign_failed',
+    *JOURNAL_ALERTS, 'wg_device_missing', 'guard_required', 'guard_scope', 'guard_unconfirmed', 'guard_restored',
     'relay_removed', 'relay_identity_changed', 'ownership_unknown', 'catalog_ambiguous',
     'dns_native_required', 'guard_rule_conflict', 'quantum_verify',
     'rescue_limit', 'rescue_cooldown', 'outage_unconfirmed',
     'manual_review_required', 'recovery_target',
+    'catalog_network', 'catalog_rate_limit', 'catalog_http', 'catalog_schema', 'catalog_unusable',
+    'catalog_changed', 'catalog_shrunk', 'catalog_corrupt', 'catalog_empty', 'catalog_size',
+    'catalog_encoding', 'catalog_invalid_rows', 'catalog_missing',
     'manual', 'failed', 'degraded', 'unverifiable', 'cooldown', 'repair_limit', 'repair_cooldown',
     'tunnel_unresponsive', 'interface_down', 'inert_peer', 'probe_path', 'entry_route', 'wan_unknown',
     'handshake_stale', 'targets_unreachable', 'family_unreachable', 'runtime_peer',
@@ -182,10 +187,90 @@ def _bell(eng):
     return 'bell-' + identifier(eng.key)
 
 
+def _catalog_bell(eng):
+    return 'bell-catalog-' + identifier(eng.key)
+
+
 def clear(eng):
-    for name, volatile in ((_key(eng), False), (_bell(eng), True)):
+    for name, volatile in ((_key(eng), False), (_bell(eng), True), (_catalog_bell(eng), True)):
         if eng.store.path(name, volatile).exists():
             eng.store.write(name, None, volatile)
+
+
+def catalog_due(eng, day):
+    p = eng.row.get('active') or {}
+    return bool(p.get('notify_channels') and 'problem' in p.get('notify_events', ())
+                and eng.store.read(_key(eng)).get('catalog', {}).get('day') != day)
+
+
+def _rebuild(eng, key, reason, when):
+    """Reconstruct only the native warning. Never repeat an external delivery."""
+    if reason in REASONS and type(when) is int and eng.store.read(key, True).get('reason') != reason:
+        eng.store.write(key, dict(event='problem', reason=reason, time=when, profile=eng.key[:8],
+                                  message=TITLES['problem'] + ' (' + reason + ')'), True)
+
+
+def _journal_notice(eng, state, local):
+    reason = eng.state.get('critical')
+    if reason:
+        if local and eng.store.path(eng.journal, False).exists():
+            job = eng.read_journal()
+            if eng.state.get('critical_tx', job['next_rev']) == job['next_rev']:
+                reason = reason if reason in REASONS else 'manual_required'
+                when = state.get('problem_at', state.get('since')) if state.get('problem') == reason else None
+                _rebuild(eng, _bell(eng), reason, when or job.get('time'))
+        return
+    if (eng.store.path(eng.journal, False).exists() or eng.store.path('gate-' + eng.key, False).exists()):
+        return
+    # A successful console recovery need not be a new verified connection.
+    # Clear only the journal incident, without an external recovery message.
+    alarm = eng.store.read(_bell(eng), True)
+    if state.get('journal') or state.get('problem') == 'reassign_failed':
+        if alarm.get('reason') == state.get('problem'):
+            eng.store.write(_bell(eng), None, True)
+        for field in ('problem', 'journal', 'since', 'problem_at'):
+            state.pop(field, None)
+        eng.store.write(_key(eng), state)
+    elif not state.get('problem') and alarm.get('reason') in JOURNAL_ALERTS:
+        eng.store.write(_bell(eng), None, True)
+
+
+def reconcile(eng):
+    """Profile lock held. Restore lost bells without changing any tunnel state."""
+    p = eng.row.get('active') or {}
+    if not p or not p.get('notify_channels') or validate(p):
+        return
+    try:
+        state = eng.store.read(_key(eng))
+        local = not eng.row['paused'] and 'native' in p['notify_channels'] and 'problem' in p['notify_events']
+        pending = state.get('catalog')
+        if pending:
+            # A healthy tunnel doesn't imply that a usable catalogue exists.
+            # Only clear this warning on successful cache validation.
+            try:
+                eng.catalog.load(eng.now())
+            except ValueError:
+                if local:
+                    _rebuild(eng, _catalog_bell(eng), pending.get('reason'), pending.get('time'))
+            else:
+                if eng.store.path(_catalog_bell(eng), True).exists():
+                    eng.store.write(_catalog_bell(eng), None, True)
+                state.pop('catalog')
+                eng.store.write(_key(eng), state)
+        if not eng.guard_pending():
+            _journal_notice(eng, state, local)
+        elif local:
+            if state.get('problem') == 'guard_unconfirmed':
+                _rebuild(eng, _bell(eng), 'guard_unconfirmed', state.get('problem_at', state.get('since')))
+            else:
+                # The worker may have died before dispatch. A validated
+                # uncertain guard journal is itself evidence of this warning.
+                from guardops import GuardChange
+                job = GuardChange(eng).read()
+                if job['phase'] == 'uncertain':
+                    _rebuild(eng, _bell(eng), 'guard_unconfirmed', job.get('time'))
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator local notification unavailable')
 
 
 def status(eng):
@@ -249,6 +334,15 @@ def _transition(eng, action, error, state):
     reason = eng.state.get('critical') or error
     if reason in ('revision_changed', 'already_ran', 'paused', 'busy', 'activation_required'):
         return None
+    if action in ('guard', 'guard_recover') and not reason and not eng.guard_pending():
+        # A confirmed filter clears this specific alarm. It doesn't establish
+        # that any VPN connection is healthy.
+        if state.get('problem') == 'guard_unconfirmed':
+            for field in ('problem', 'problem_at', 'since'):
+                state.pop(field, None)
+        if eng.store.read(_bell(eng), True).get('reason') == 'guard_unconfirmed':
+            eng.store.write(_bell(eng), None, True)
+        return None
     if not reason and watch:
         if watch.get('reason') == 'grace':
             return None
@@ -256,14 +350,18 @@ def _transition(eng, action, error, state):
             reason = watch.get('reason') or watch['status']
     if reason:
         code = reason if reason in REASONS else 'operation_failed'
+        if eng.state.get('critical'):
+            state['journal'] = True
+        else:
+            state.pop('journal', None)
         if state.get('problem') == code:
             # Rebuild the local bell after /var loss without resending externally.
             p = eng.row['active']
-            if ('native' in p['notify_channels'] and 'problem' in p['notify_events']
-                    and not eng.store.path(_bell(eng), True).exists()):
-                _notice(eng, dict(event='problem', time=state.get('since', eng.now())), True)
+            if 'native' in p['notify_channels'] and 'problem' in p['notify_events']:
+                _rebuild(eng, _bell(eng), code, state.get('problem_at', state.get('since')))
             return None
         state.setdefault('since', eng.now())
+        state['problem_at'] = eng.now()
         state['problem'] = code
         return dict(event='problem', reason=code)
     history = eng.state.get('history')
@@ -275,6 +373,8 @@ def _transition(eng, action, error, state):
     verified = watch.get('status') == 'healthy' or (new and action != 'watchdog')
     repaired = new and latest.get('trigger') in ('repair', 'replace', 'rescue')
     if verified and (state.pop('problem', None) or repaired):
+        state.pop('journal', None)
+        state.pop('problem_at', None)
         event = dict(event='recovery')
         since = state.pop('since', None)
         if type(since) is int and since < eng.now():
@@ -313,9 +413,10 @@ def _dispatch(eng, action, error, zone):
         if action in ('activate', 'notifyapply') and not error:
             clear(eng)
         return {}
-    if action == 'notifyapply' and not error and ('native' not in channels or 'problem' not in p['notify_events']):
-        if eng.store.path(_bell(eng), True).exists():
-            eng.store.write(_bell(eng), None, True)
+    if action in ('notifyapply', 'activate') and not error and ('native' not in channels or 'problem' not in p['notify_events']):
+        for name in (_bell(eng), _catalog_bell(eng)):
+            if eng.store.path(name, True).exists():
+                eng.store.write(name, None, True)
     if (action != 'notify_test' and eng.row['paused']) or validate(p):
         return {}
     state = eng.store.read(_key(eng))
@@ -327,11 +428,15 @@ def _dispatch(eng, action, error, zone):
         data = dict(event='test')
     elif action == 'summary':
         data = _summary(eng, zone, state, p)
+    elif action == 'catalog_warning':
+        day = health.day(now, zone)
+        if not catalog_due(eng, day):
+            return {}
+        code = error if error in REASONS else 'catalog_unusable'
+        state['catalog'] = dict(day=day, reason=code, time=now)
+        data = dict(event='problem', reason=code)
     else:
         data = _transition(eng, action, error, state)
-    if action == 'activate' and not error and ('native' not in channels or 'problem' not in p['notify_events']):
-        if eng.store.path(_bell(eng), True).exists():
-            eng.store.write(_bell(eng), None, True)
     if state != before:
         # Mark attempts before any external sends, including after process restart.
         eng.store.write(_key(eng), state)
@@ -346,7 +451,9 @@ def _dispatch(eng, action, error, zone):
         data['message'] += ' ({} s since first alert)'.format(data['incident_seconds'])
     if event == 'summary':
         data['message'] += ' — changes {changes}, repairs {repairs}, error records {errors}'.format(**data)
-    if 'native' in channels:
+    if 'native' in channels and action == 'catalog_warning':
+        eng.store.write(_catalog_bell(eng), data, True)
+    elif 'native' in channels:
         _notice(eng, data, selected)
     if not selected:
         return {}

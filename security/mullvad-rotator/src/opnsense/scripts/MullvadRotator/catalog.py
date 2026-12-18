@@ -233,6 +233,11 @@ class Catalog:
         return result
 
     def _download(self, now):
+        def rate_limit(headers):
+            with self.publish():
+                _atomic(self.backoff, str(_delay(headers, now)).encode())
+            raise ValueError('catalog_rate_limit') from None
+
         request = urllib.request.Request(URL, headers={'Accept-Encoding': 'gzip'})
         opener = self.opener or urllib.request.build_opener(
             _NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
@@ -240,16 +245,14 @@ class Catalog:
         try:
             with opener.open(request, timeout=10) as response:
                 if response.status == 429:
-                    _atomic(self.backoff, str(_delay(response.headers, now)).encode())
-                    raise ValueError('catalog_rate_limit')
+                    rate_limit(response.headers)
                 if response.status != 200 or response.geturl() != URL:
                     raise ValueError('catalog_http')
                 content = _read(response, deadline)
         except urllib.error.HTTPError as err:
             with err:
                 if err.code == 429:
-                    _atomic(self.backoff, str(_delay(err.headers, now)).encode())
-                    raise ValueError('catalog_rate_limit') from None
+                    rate_limit(err.headers)
                 raise ValueError('catalog_http') from None
         except (OSError, http.client.HTTPException, zlib.error):
             raise ValueError('catalog_network') from None

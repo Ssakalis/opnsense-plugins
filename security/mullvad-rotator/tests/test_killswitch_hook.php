@@ -57,7 +57,7 @@ if (($argv[1] ?? '') === '--native') {
     // The user's WG gateway has no mapping. Only the probe gateway WG_GW does.
     $fw->registerFilterRule(1, ['type' => 'pass', 'interface' => 'lan', 'direction' => 'in',
         'ipprotocol' => 'inet', 'gateway' => 'WG', 'from' => '192.0.2.10', 'to' => 'any']);
-    mullvadrotator_firewall($fw);
+    mullvadrotator_firewall($fw, $argv[2]);
     echo $fw->outputNatRules(), $fw->outputFilterRules();
 } else {
     class Plugin
@@ -84,6 +84,6 @@ if (($argv[1] ?? '') === '--native') {
     }
 
     $fw = new Plugin();
-    mullvadrotator_firewall($fw);
+    mullvadrotator_firewall($fw, $argv[2]);
     echo json_encode($fw->rules, JSON_THROW_ON_ERROR);
 }

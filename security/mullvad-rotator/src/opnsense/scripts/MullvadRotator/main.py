@@ -1,4 +1,6 @@
 """Fixed configd entry points, synchronous read API and bounded worker jobs."""
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import ipaddress
 import json
@@ -75,16 +77,19 @@ def expire(*_):
 
 
 class Service:
-    def __init__(self, store, backend=native, cache=None, probes=None, clock=time.time, spawn=launch, **kwargs):
+    def __init__(self, store, backend=native, cache=None, probes=None, clock=time.time, spawn=launch,
+                 monotonic=time.monotonic, **kwargs):
         self.store, self.native = store, backend
-        self.cache = cache or catalog.Catalog(store.durable, publish=lambda: store.lock('publication', wait=True))
+        self.cache = cache or catalog.Catalog(store.durable, publish=self.publish_refresh)
+        self.refresh_job = None
         self.probes = probes or Probes()
         self.now, self.spawn = lambda: int(clock()), spawn
+        self.monotonic = monotonic
         self.kwargs = kwargs
 
     def engine(self, row, progress=lambda n: None):
         return Engine(row, self.store, self.native, self.cache, self.probes, clock=self.now,
-                      progress=progress, **self.kwargs)
+                      progress=progress, job_status=self.job, **self.kwargs)
 
     def rows(self):
         return profiles.get_rows(self.native)
@@ -94,27 +99,67 @@ class Service:
         require(row, 'profile_missing')
         return row
 
+    def refresh_owned(self):
+        """Check the worker's kernel lease without creating a file on a GET."""
+        try:
+            with (self.store.run / 'refresh-owner.lock').open('rb') as fd:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        except FileNotFoundError:
+            pass
+        return False
+
+    @contextmanager
+    def publish_refresh(self):
+        # A stale HTTP response cannot commit either a catalogue or a 429
+        # deadline. Never hold the queue or publication locks across the HTTP call.
+        with self.store.lock('publication', wait=True), self.store.lock('queue', wait=True):
+            marker = self.store.read('refresh')
+            require(self.refresh_job and marker.get('job') == self.refresh_job
+                    and marker['status'] == 'running', 'job_state')
+            yield
+
     def refresh_state(self, zone, *, reconcile=False):
         """One persistent lease for all profiles, independent of volatile jobs."""
         now = self.now()
         marker = self.store.read('refresh')
+        # 0.6.5 counted starts, including successes. Keep only the bounded
+        # suffix after its recorded success. The pending start isn't a failure.
+        if 'attempts' in marker:
+            starts = marker.pop('attempts')[-3:]
+            if marker.get('status') in ('queued', 'running'):
+                starts = starts[:-1]
+            marker['failures'] = ([] if marker.get('status') == 'success' else
+                                  [t for t in starts if t > (marker.get('last_success') or 0)])
+        # A crash can land after writing Retry-After but before the transition.
+        backoff = max(marker.get('backoff', 0), getattr(self.cache, 'retry_after', lambda: 0)())
+        if backoff > now:
+            marker['backoff'] = backoff
         if marker.get('status') in ('queued', 'running'):
-            try:
-                pending = self.job(marker['job'])['status'] in ('queued', 'running')
-            except ValueError:
-                pending = False
+            if marker['status'] == 'running':
+                pending = self.refresh_owned()
+            else:
+                try:
+                    pending = self.job(marker['job'])['status'] in ('queued', 'running')
+                except ValueError:
+                    pending = False
             if not pending:
-                marker.update(status='failed', error='timeout', finished=now)
-                if reconcile:  # scheduler only, under queue lock
+                marker.update(status='failed', error='timeout', finished=now,
+                              failures=(marker.get('failures', []) + [now])[-3:])
+                if reconcile:  # only under the queue lock
                     self.store.write('refresh', marker)
-        if marker.get('status') == 'failed':
+        if marker.get('status') == 'failed' and (zone or not reconcile):
             zone = zone or self.native('inventory')['timezone']
             today = health.day(now, zone)
             if health.day(marker['finished'], zone) == today:
-                count = sum(health.day(t, zone) == today for t in marker['attempts'])
+                count = sum(health.day(t, zone) == today for t in marker.get('failures', []))
                 marker['retry_at'] = health.retry_time(max(1, count), marker['finished'], zone)
-        if marker.get('backoff', 0) > now:
-            marker['retry_at'] = max(marker.get('retry_at') or 0, marker['backoff'])
+                if (marker['retry_at'] is None or backoff - now > 2 * 86400
+                        or (backoff > now and health.day(backoff, zone) != today)):
+                    marker.update(exhausted=True, retry_at=None)
+        if backoff > now and not marker.get('exhausted'):
+            marker['retry_at'] = max(marker.get('retry_at') or 0, backoff)
         return marker
 
     def catalog(self, zone=None):
@@ -131,15 +176,20 @@ class Service:
         fetched = meta.get('fetched', 0)
         success = fetched if 0 < fetched <= self.now() else last.get('last_success')
         meta.update(refresh_status=last.get('status', 'idle'), refresh_error=last.get('error', ''),
-                    retry_at=last.get('retry_at'), last_success=success)
+                    retry_at=last.get('retry_at'), last_success=success, exhausted=bool(last.get('exhausted')))
+        if last.get('backoff', 0) > self.now():
+            meta['manual_after'] = last['backoff']
         return meta, relays
 
-    def schedule(self, eng, zone, waiting, retry_at=None):
+    def schedule(self, eng, zone, waiting, meta=None):
         now = self.now()
         status = eng.schedule(now, zone)
         if status.get('schedule_status') == 'ready' and waiting:
-            status.update(schedule_status='waiting_catalog', retry_at=retry_at)
-        if status.get('schedule_status') in ('retry', 'waiting_catalog', 'running'):
+            if meta and meta.get('exhausted'):
+                status.update(schedule_status='catalog_exhausted', schedule_error=meta['refresh_error'])
+            else:
+                status.update(schedule_status='waiting_catalog', retry_at=(meta or {}).get('retry_at'))
+        if status.get('schedule_status') in ('retry', 'waiting_catalog', 'running', 'catalog_exhausted'):
             status['next_run'] = status.get('retry_at')
         else:
             last = health.day(now, zone) if status.get('schedule_status') == 'stopped' else eng.scheduled_day()
@@ -151,6 +201,8 @@ class Service:
         meta, relays = self.catalog(inv['timezone'])
         waiting = meta['refresh_status'] in ('queued', 'running') or not relays or meta['error'] == 'catalog_stale'
         rows = list(self.rows().values())
+        helper = companion.status(self.store)
+        fresh = bool(relays) and meta.get('error') != 'catalog_stale' and 0 <= self.now() - meta['fetched'] <= catalog.MAX_AGE
         for row in rows:
             try:
                 eng = self.engine(row)
@@ -164,52 +216,70 @@ class Service:
                 change = None if status['quantum_pending'] else profiles.settings_change(row)
                 for flag in ('settings_only', 'notifications_only', 'settings_with_notifications'):
                     status[flag] = change == flag
-                status.update(pick(eng.live, 'last_check confirmed_exit watchdog preview audit'))
+                status.update(pick(eng.live, 'last_check confirmed_exit watchdog preview'))
                 status.update(managed=bool(eng.state.get('managed')), pending=status['quantum_pending'] or row['active'] != row['draft'])
-                if self.store.path(eng.journal, False).exists():
-                    status['critical'] = status.get('critical') or 'unfinished_transaction'
+                checked = self.native('check', profile=p)
+                status['issues'] = list(checked['issues'])
+                status.update(eng.journal_status(checked))
                 if row['paused'] or not p['watchdog']:
                     status['watchdog'] = {'status': 'paused'}
                 if (row['active'] and not row['paused'] and not guard_status
                         and not status.get('critical') and not status['quantum_pending']):
                     zone = inv['timezone']
-                    status.update(self.schedule(eng, zone, waiting, meta['retry_at']))
-                checked = self.native('check', profile=p)
-                status['issues'] = list(checked['issues'])
-                if status.get('audit') or (row.get('guard') and row['active']):
-                    # Never mix stale findings or PF counters with current approvals.
-                    current = checked if row['active'] and not status['pending'] else inv
-                    report = eng.audit(row['draft'], current)
-                    status['audit'] = eng.public_audit(eng.review(report, current, profile=row['draft']))
-                    if guard_status:
-                        status['audit'].update(guard_loaded=False, verified=False, guard_error='guard_unconfirmed')
-                        status['audit'].pop('review_basis', None)
+                    status.update(self.schedule(eng, zone, waiting, meta))
+                # Always evaluate active policy, including after clear/reboot or
+                # on native-only routing. Never use draft evidence for it.
+                raw = eng.audit(p, checked)
+                report = eng.review(raw, checked, profile=p, migrate=False)
                 if row.get('guard'):
-                    if row['active'] and not status['pending']:
-                        status['guard_loaded'] = status['audit']['guard_loaded']
-                    else:
-                        status['guard_loaded'] = routing.guard_loaded(row['id'], row['guard'], inv)
+                    status['guard_loaded'] = report.get('guard_loaded') is True
+                draft = report
+                if row['active'] and row['draft'] != p:
+                    # Schedule/notification-only drafts have the same PF inputs.
+                    # Evaluate eligibility independently even with shared facts.
+                    candidate, current = (raw, checked) if change else (eng.audit(row['draft'], inv), inv)
+                    draft = eng.review(candidate, current, profile=row['draft'], migrate=False)
+                if guard_status:
+                    for current in (report, draft):
+                        current.update(guard_loaded=False, verified=False, guard_error='guard_unconfirmed')
+                        current.pop('review_basis', None)
+                status['audit'] = eng.public_audit(draft)
+                if row['active']:
+                    status['active_review'] = pick(report, 'verified review review_basis guard_error guard_loaded '
+                                                         'probe_safe errors retests evidence_invalid')
                 status.update(guard_status)
                 values = fields(checked, p)
-                if row['active'] and values != eng.state.get('managed'):
+                if (row['active'] and values != eng.state.get('managed') and not status.get('journal_own')
+                        and 'external_change' not in status['issues']):
                     status['issues'].append('external_change')
-                status['runtime'] = self.probes.snapshot(p, checked, values)
-                if row['active']:
+                runtime = self.probes.snapshot(p, checked, values)
+                status['runtime'] = pick(runtime, 'handshake rx tx loaded_endpoint matches interface_up quantum quantum_suite')
+                critical = status.get('critical') or ('quantum_pending' if status['quantum_pending'] else '')
+                status['actions'] = eng.active_actions(report, checked, values, runtime, fresh, relays, critical,
+                                                       helper in ('verified', 'manual'))
+                if row['active'] and not critical:
                     offer = eng.reassignment(meta, relays, values, checked, status)
                     if offer:
+                        if offer['allowed'] and p['quantum'] and helper not in ('verified', 'manual'):
+                            offer.update(allowed=False, reason='quantum_unavailable')
+                        if offer['allowed']:
+                            try:
+                                eng.repair_budget()
+                            except ValueError as exc:
+                                offer.update(allowed=False, reason=error_code(exc))
                         status.update(reassignment=offer, current_allowed=False)
-                        status['issues'].append(offer['reason'])
+                        if offer['reason'] not in status['issues']:
+                            status['issues'].append(offer['reason'])
                         continue
                 status['current'] = selection.identify(relays, values)
                 status['fields'] = pick(values, 'serveraddress serverport')
                 status['current_allowed'] = selection.managed_allowed(relays, values, p)
             except ValueError as exc:
                 row.setdefault('state', {}).setdefault('issues', []).append(error_code(exc))
-        helper = companion.status(self.store)
         return dict(ok=True, profiles=rows, inventory=public_inventory(inv, relays),
                     notify_available=notifications.available(), quantum_helper=helper,
                     quantum_available=helper in ('verified', 'manual'),
-                    quantum_installable=bool(inv.get('supported') and helper == 'missing'
+                    quantum_installable=bool(inv.get('supported') and helper in ('missing', 'interrupted')
                                              and companion.installable(self.store)),
                     defaults=profiles.DEFAULTS, settings_fields=sorted(profiles.SETTINGS), catalog=meta, now=self.now())
 
@@ -219,7 +289,9 @@ class Service:
         with self.store.lock(key):
             if key != 'new':
                 require(not self.store.path('journal-' + key, False).exists(), 'recovery_required')
+                require(not self.store.path('gate-' + key, False).exists(), 'gate_unconfirmed')
                 require(not self.store.path('guard-' + key, False).exists(), 'guard_unconfirmed')
+                require(not self.store.read(key).get('critical'), 'manual_required')
             with self.store.lock('config', wait=True):
                 row, errors = profiles.draft(data, self.rows())
                 if errors:
@@ -291,8 +363,19 @@ class Service:
     def job(self, job):
         info = self.store.read('job-' + identifier(job), True)
         require(info, 'job_missing')
-        if info['status'] in ('queued', 'running') and self.now() - info['created'] > TIMEOUT + 60:
-            info.update(status='error', error='timeout')
+        if info['status'] in ('queued', 'running'):
+            elapsed = self.monotonic() - info['start'] if 'start' in info else self.now() - info['created']
+            expired = not 0 <= elapsed <= TIMEOUT + 60
+            if info.get('refresh') and info['status'] == 'running':
+                marker = self.store.read('refresh')
+                if marker.get('job') != job:
+                    expired = True
+                elif marker['status'] == 'running':
+                    expired = not self.refresh_owned()
+                elif marker['status'] == 'failed' and marker.get('error') == 'timeout':
+                    expired = True
+            if expired:
+                info.update(status='error', error='timeout')
         return info
 
     def enqueue(self, action, args, *, expected_refresh=None):
@@ -304,20 +387,24 @@ class Service:
             if prev and self.store.path('job-' + identifier(prev['id']), True).exists():
                 info = self.job(prev['id'])
                 pending = info['status'] in ('queued', 'running')
-                if prev['signature'] == signature and (pending or 0 <= self.now() - info['created'] < 4):
+                duplicate = (0 <= self.now() - info['created'] < 4 and info.get('error') not in DEFERRED
+                             and info.get('error') != 'timeout')
+                if prev['signature'] == signature and (pending or duplicate):
                     return prev['id']
                 require(not pending, 'busy')
             job = str(uuid.uuid4())
             if action == 'refresh':
-                marker = self.store.read('refresh')
+                marker = self.refresh_state(None, reconcile=True)
                 if expected_refresh is not None and marker.get('job', '') != expected_refresh:
                     return marker['job']  # a concurrent manual refresh won the slot
                 now = self.now()
+                if marker.get('status') in ('queued', 'running'):
+                    return marker['job']
                 require(marker.get('backoff', 0) <= now, 'catalog_rate_limit')
-                attempts = (marker.get('attempts', []) + [now])[-3:]
-                self.store.write('refresh', dict(status='queued', job=job, attempts=attempts,
+                self.store.write('refresh', dict(status='queued', job=job, failures=marker.get('failures', []),
                                                  last_success=marker.get('last_success')))
             self.store.write('job-' + job, dict(created=self.now(), status='queued', progress=0,
+                                                start=self.monotonic(), refresh=action == 'refresh',
                                                 action=action, args=args), True)
             self.store.write(slot, dict(id=job, signature=signature), True)
         self.spawn(job)
@@ -328,6 +415,10 @@ class Service:
             with self.store.lock('queue', wait=True):
                 marker = self.store.read('refresh')
                 require(marker.get('job') == job and marker['status'] == previous, 'job_state')
+                if status == 'failed':
+                    marker['failures'] = (marker.get('failures', []) + [changes['finished']])[-3:]
+                elif status == 'success':
+                    marker['failures'] = []
                 self.store.write('refresh', dict(marker, status=status, **changes))
 
         transition('queued', 'running')
@@ -339,17 +430,31 @@ class Service:
                 backoff = getattr(self.cache, 'retry_after', lambda: self.now() + 900)()
             transition('running', 'failed', error=error_code(exc), backoff=backoff, finished=self.now())
             raise
-        transition('running', 'success', last_success=data['fetched'])
+        transition('running', 'success', last_success=data['fetched'], finished=self.now())
         return pick(data, 'version fetched rejected')
 
     def run_profile(self, eng, action, args):
-        if action in ('summary', 'notifytest'):
+        if action in ('summary', 'notifytest', 'catalog_warning'):
             require(not eng.guard_pending(), 'guard_unconfirmed')
             require(eng.row['rev'] == args.get('rev'), 'revision_changed')
             require(not self.store.path(eng.journal, False).exists(), 'recovery_required')
             if action == 'notifytest':
                 return notifications.dispatch(eng, 'notify_test')
             zone = self.native('inventory')['timezone']
+            if action == 'catalog_warning':
+                now = self.now()
+                if (eng.row['paused'] or not eng.row['active'] or eng.state.get('critical')
+                        or eng.state.get('quantum_pending') or args['zone'] != zone
+                        or args['day'] != health.day(now, zone)
+                        or eng.schedule(now, zone).get('schedule_status') != 'ready'):
+                    return {}
+                marker = self.refresh_state(zone)
+                if marker.get('exhausted'):
+                    try:
+                        self.cache.load(now)
+                    except ValueError:
+                        return notifications.dispatch(eng, action, error=marker['error'], zone=zone)
+                return {}
             if notifications.due(eng, zone):
                 notifications.dispatch(eng, 'summary', zone=zone)
             return {}
@@ -391,7 +496,15 @@ class Service:
             update(5)
         try:
             if action == 'refresh':
-                result = self.refresh(job)
+                # This lock is never held by other jobs, even during HTTP.
+                # Once the marker becomes running, only its owner can publish
+                # or transition it until completion or process death.
+                with self.store.lock('refresh-owner'):
+                    self.refresh_job = job
+                    try:
+                        result = self.refresh(job)
+                    finally:
+                        self.refresh_job = None
             elif action == 'installhelper':
                 with self.store.lock('helper'):
                     require(self.native('inventory').get('supported'), 'quantum_repo')
@@ -419,18 +532,54 @@ class Service:
                         notify(args['id'], code)
                     self.store.write('alert-' + args['id'], {'code': code}, True)
         self.store.write(key, info, True)
+        if ((action in ('refresh', 'watchdog', 'summary', 'catalog_warning') and info.get('error') != 'job_state')
+                or (action == 'scheduled' and info.get('error') == 'catalog_waiting')):
+            # A common refresh and an independent health/summary job may
+            # finish in either order. The last finisher offers the due slot
+            # after dropping all locks, without waiting for the next minute.
+            try:
+                self.after_refresh(args.get('id'))
+            except Exception:
+                # The completed worker result stands. Cron will reconcile.
+                notify(args.get('id', 'catalog'), 'schedule_recheck_failed')
+
+    def console_engine(self, key, revision):
+        eng = self.engine(self.row(key))
+        require(eng.row['rev'] == revision, 'revision_changed')
+        return eng
+
+    def inspect_journal(self, key, revision):
+        with self.store.lock(identifier(key)):
+            eng = self.console_engine(key, revision)
+            return eng.held_offer(eng.read_journal(), self.cache.load(self.now()))
+
+    def replace_journal(self, key, revision, challenge, catalog_version, target, *, confirm):
+        require(confirm is True, 'invalid_request')
+        with self.store.lock(identifier(key)):
+            eng = self.console_engine(key, revision)
+            result = eng.replace_held(challenge, catalog_version, target)
+            notifications.reconcile(eng)
+            return result
+
+    def review_critical(self, key, revision, cause, *, confirm):
+        require(confirm is True, 'invalid_request')
+        with self.store.lock(identifier(key)):
+            eng = self.console_engine(key, revision)
+            eng.review_orphan(cause)
+            notifications.reconcile(eng)
 
     def resume_journal(self, key, revision):
         """Local console only. Continue the same transaction after manual diagnosis."""
         with self.store.lock(identifier(key)):
-            eng = self.engine(self.row(key))
-            require(eng.row['rev'] == revision, 'revision_changed')
+            eng = self.console_engine(key, revision)
             job = self.store.read(eng.journal).get('payload') or {}
             require(eng.state.get('critical') and job, 'recovery_required')
-            if job.get('trigger') == 'reassign':
-                require(job.get('phase') in ('prepared', 'written', 'applied', 'verified'), 'recovery_required')
+            if job.get('rollback_policy') == 'hold':
+                require(job.get('phase') in ('prepared', 'written', 'applied', 'verified', 'opening', 'resuming'),
+                        'recovery_required')
                 require(eng.state.get('blocked', {}).get('|'.join(job['new']), 0) <= self.now(), 'blocked')
             eng.recover(console=True)
+            notifications.reconcile(eng)
 
     def tick(self, boot=False):
         with self.store.lock('scheduler'):
@@ -439,7 +588,10 @@ class Service:
                     # File timestamps can disagree with the scheduler clock.
                     # Never reap a fresh lease based on mtime alone.
                     try:
-                        created = self.store.read(path.stem, True).get('created')
+                        current = self.job(path.stem[4:])
+                        if current['status'] in ('queued', 'running'):
+                            continue
+                        created = current.get('created')
                     except ValueError:
                         created = None
                     if type(created) is not int or self.now() - created > 3600:
@@ -457,8 +609,10 @@ class Service:
                 try:
                     with self.store.lock(row['id']):
                         eng = self.engine(row)
+                        notifications.reconcile(eng)
                         if eng.guard_pending():
-                            if eng.guard_interrupted() and not self.store.path(eng.journal, False).exists():
+                            if eng.guard_interrupted() and (eng.guard_receipt() or
+                                                           not self.store.path(eng.journal, False).exists()):
                                 interrupted.append(args)
                             continue
                         # Preserve exact historical records. For active guards,
@@ -519,6 +673,47 @@ class Service:
             if active:
                 self.dispatch(active, zone, calendar)
 
+    def after_refresh(self, key=None):
+        """One pass over current policies. Never start a refresh recursively."""
+        zone = self.native('inventory')['timezone']
+        marker = self.refresh_state(zone)
+        if marker.get('status') not in ('success', 'failed'):
+            return
+        rows = self.rows()
+        try:
+            self.cache.load(self.now())
+            usable = True
+        except ValueError:
+            usable = False
+        for row in rows.values():
+            if (key and row['id'] != key) or not row['active'] or row['paused']:
+                continue
+            try:
+                with self.store.lock(row['id']):
+                    eng = self.engine(row)
+                    notifications.reconcile(eng)
+                if (eng.guard_pending() or eng.state.get('critical') or eng.state.get('quantum_pending')
+                        or self.store.path(eng.journal, False).exists()):
+                    continue
+                self.offer_slot(eng, zone, marker, usable)
+            except ValueError as exc:
+                if str(exc) != 'busy':
+                    notify(row['id'], error_code(exc))
+
+    def offer_slot(self, eng, zone, marker, usable):
+        now = self.now()
+        today = health.day(now, zone)
+        if eng.schedule(now, zone).get('schedule_status') != 'ready':
+            return False
+        args = dict(pick(eng.row, 'id rev'), day=today, zone=zone)
+        if usable:
+            self.enqueue('scheduled', args)
+            return True
+        if marker.get('exhausted') and notifications.catalog_due(eng, today):
+            self.enqueue('catalog_warning', args)
+            return True
+        return False
+
     def dispatch(self, active, zone, calendar):
         # Decide the common refresh before offering *any* scheduled worker.
         # The worker also rechecks the lease (including manual requests).
@@ -551,9 +746,9 @@ class Service:
         for eng in active:
             p, args = eng.p, pick(eng.row, 'id rev')
             try:
-                if self.schedule(eng, zone, pending or not usable).get('schedule_status') == 'ready':
-                    self.enqueue('scheduled', dict(args, day=today, zone=zone))
-                elif notifications.due(eng, zone):
+                if not pending and self.offer_slot(eng, zone, marker, usable):
+                    continue
+                if notifications.due(eng, zone):
                     self.enqueue('summary', args)
                 elif p['watchdog']:
                     delay = eng.live.get('watchdog', {}).get('next_check', 0) - self.now()
@@ -583,7 +778,7 @@ def main(argv):
         require(not (store.run / 'maintenance').exists(), 'maintenance')
         service = Service(store)
         signal.signal(signal.SIGALRM, expire)
-        signal.alarm(TIMEOUT if argv[0] in ('worker', 'resume-journal') else 42)
+        signal.alarm(TIMEOUT if argv[0] in ('worker', 'resume-journal', 'replace-journal', 'review-critical') else 42)
         if argv[0] == 'request':
             req = read_request(argv[1])
             return service.request(req['action'], req['payload'])
@@ -591,6 +786,13 @@ def main(argv):
             service.worker(identifier(argv[1]))
         elif argv[0] == 'resume-journal' and len(argv) == 3 and os.geteuid() == 0:
             service.resume_journal(argv[1], argv[2])
+        elif argv[0] == 'inspect-journal' and len(argv) == 3 and os.geteuid() == 0:
+            return dict(ok=True, **service.inspect_journal(*argv[1:]))
+        elif argv[0] == 'replace-journal' and len(argv) in (7, 8) and os.geteuid() == 0:
+            target = dict(zip(('entry', 'exit'), argv[5:-1]))
+            service.replace_journal(*argv[1:5], target, confirm=argv[-1] == '--confirm')
+        elif argv[0] == 'review-critical' and len(argv) == 5 and os.geteuid() == 0:
+            service.review_critical(*argv[1:4], confirm=argv[-1] == '--confirm')
         elif argv[0] in ('tick', 'recover'):
             service.tick(boot=argv[0] == 'recover')
         else:

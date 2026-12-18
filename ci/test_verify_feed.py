@@ -1,11 +1,14 @@
 """Verify public-feed policy offline with a temporary RSA key and no native installs."""
 import json
+import os
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import verify_feed as feed
+import test_github_feed as gh
 
 r = feed.r
 
@@ -19,6 +22,7 @@ class PublishedFeed(unittest.TestCase):
         cls.site = root / 'site'
         cls.site.mkdir()
         secret, public = root / 'key.pem', cls.site / r.PUB
+        cls.secret = secret
         r.run('openssl', 'genrsa', '-out', secret, '3072')
         r.run('openssl', 'rsa', '-in', secret, '-pubout', '-out', public)
         cls.pin = r.sha(public.read_bytes())
@@ -64,6 +68,57 @@ class PublishedFeed(unittest.TestCase):
                      {'corrupt': r.META}, {'corrupt': 'data.pkg'}, {'corrupt': r.filename(self.target, r.PQ)}):
             with self.subTest(case=case), self.assertRaises(ValueError):
                 self.snapshot(**case)
+
+    def test_signed_pages_history_after_disable_reauthenticates_whole_previous_release(self):
+        # Reuse the HTTPS/GitHub fixtures. Keep the actual OpenSSL signature
+        # and public key validation throughout generation, removal and return.
+        original = r.run
+        pub = gh.Publishing()
+        self.addCleanup(pub.doCleanups)
+        pub.setUp()
+        self.enterContext(patch.object(r, 'run', original))
+        os.environ['OPNSENSE_STABLE_SHA256'] = self.pin
+        os.environ['OPNSENSE_PAGES_STABLE'] = self.commit
+        previous = shutil.copytree(self.site, pub.root / 'old')
+        pub.releases[gh.feed.tag_name('stable', self.commit)] = previous
+        pub.trust(previous, initial=True)
+        gh.feed.build_pages(pub.root / 'first')
+        pub.deploy(pub.root / 'first')
+        pub.trust(previous)
+        for i in range(2):
+            with patch.dict(os.environ, OPNSENSE_PAGES_STABLE='off'):
+                out = pub.root / str(i)
+                gh.feed.build_pages(out)
+                pub.deploy(out)
+                self.assertFalse(pub.live)
+                self.assertEqual(gh.feed.manifest(pub.history['stable']), gh.feed.manifest(previous))
+
+        def signed(commit, version):
+            d = pub.released(version, commit)
+            for name in (r.SIG, r.META):
+                (d / name).unlink()
+            (d / r.PUB).write_bytes((previous / r.PUB).read_bytes())
+            target = r.identity('stable', version, commit, 'b'*40, companion=True)
+            (d / r.META).write_bytes(r.encode(dict(target, files=r.inventory(d))))
+            r.sign_manifest(d, self.secret)
+            os.environ['OPNSENSE_PAGES_STABLE'] = commit
+            return d
+
+        signed('3'*40, '1.2.2')
+        with self.assertRaisesRegex(ValueError, 'strictly newer'):
+            gh.feed.pages(pub.site)
+        newer = signed('4'*40, '1.2.10')
+        for name in (r.SIG, r.META, r.PUB, 'data.pkg', r.filename(self.target, r.PQ)):
+            path = previous / name
+            data = path.read_bytes()
+            path.write_bytes(bytes([data[0] ^ 1]) + data[1:])
+            with self.subTest(file=name), self.assertRaises(ValueError):
+                gh.feed.pages(pub.site)
+            path.write_bytes(data)
+        gh.feed.build_pages(pub.root / 'later')
+        pub.deploy(pub.root / 'later')
+        self.assertEqual(r.inventory(pub.live['stable']), r.inventory(newer))
+        self.assertEqual(gh.feed.manifest(pub.history['stable']), gh.feed.manifest(newer))
 
     def test_only_exact_native_helper_can_be_added(self):
         plugin = self.site / r.filename(self.target)

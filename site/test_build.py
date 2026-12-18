@@ -118,6 +118,20 @@ class Documentation(unittest.TestCase):
         with self.assertRaises(ValueError):
             build(self.root / 'bad', stable_version='<img onerror=alert()>')
 
+    def test_development_selection_independent_of_stable_and_history(self):
+        for stable, development in [('', '1.2.4.a1780000000'), ('1.2.3', ''), ('', '')]:
+            output = self.root / ('feeds-' + stable + development)
+            build(output, stable_version=stable, development_version=development)
+            for name, disabled in [('en.html', 'Development channel disabled'),
+                                   ('index.html', 'Entwicklungskanal deaktiviert')]:
+                main = (output / name).read_text().split('<main id="main">', 1)[1]
+                self.assertEqual(disabled in main, not development)
+                self.assertEqual('1.2.4.a1780000000' in main, bool(development))
+                self.assertEqual('1.2.3' in main, bool(stable))
+        for bad in ('1.2.3', 'latest', '<a>'):
+            with self.assertRaises(ValueError):
+                build(self.root / 'bad', development_version=bad)
+
     def test_untrusted_markup_is_text(self):
         paths = {'docs/a.md': 'a.html', 'README.md': 'collection.html'}
         for target in ('javascript:alert', '//other.example', 'http://example.test', 'file:///etc',

@@ -67,6 +67,96 @@ class NotificationFlow(unittest.TestCase):
         self.assertEqual(n.dispatch(self.eng, 'watchdog'), {})
         self.assertEqual(self.external.call_count, 2)
 
+    def test_native_guard_replay_uses_the_matching_timestamp_and_policy(self):
+        self.eng.guard_pending = lambda: True
+        n.dispatch(self.eng, 'rotate', error='timeout')
+        self.now += 60
+        n.dispatch(self.eng, 'guard', error='guard_unconfirmed')
+        initial = self.eng.store.read(n._bell(self.eng), True)
+        self.assertEqual(initial['time'], self.now)
+        self.assertEqual(initial['reason'], 'guard_unconfirmed')
+        self.now += 120
+        self.eng.store.write(n._bell(self.eng), None, True)
+        for paused, channels, events in [(True, ['native'], ['problem']), (False,['ntfy'],['problem']),
+                                         (False, ['native'], ['recovery'])]:
+            self.eng.row.update(paused=paused)
+            self.p.update(notify_channels=channels, notify_events=events)
+            n.reconcile(self.eng)
+            self.assertFalse(self.eng.store.read(n._bell(self.eng), True))
+        self.p['notify_events'] = ['problem']
+        n.reconcile(self.eng)
+        n.reconcile(self.eng)
+        self.assertEqual(self.eng.store.read(n._bell(self.eng), True), initial)
+        self.assertEqual(self.external.call_count, 2)
+
+    def test_journal_alert_survives_restart_until_verified_console_recovery(self):
+        from test_reassign import Reassignment
+        t = Reassignment()
+        self.addCleanup(t.doCleanups)
+        f = t.start(notify_channels=['native', 'ntfy'])
+        f.lab.fail = ['exit_mismatch']
+        self.assertEqual(t.request()['error'], 'reassign_failed')
+        eng = f.engine()
+        when = f.lab.now
+        bell = n._bell(eng)
+        first = eng.store.read(bell, True)
+        self.assertEqual(first['reason'], 'reassign_failed')
+        f.lab.now += 3601
+        for iteration in range(2):
+            for record in eng.store.run.glob('*.json'):
+                record.unlink()
+            f.service.tick(boot=True)
+            f.service.tick()
+            self.assertEqual(eng.store.read(bell, True), first)
+            self.assertEqual(first['time'], when)
+            self.external.assert_called_once()
+        f.service.resume_journal(f.key, t.args['rev'])
+        self.assertFalse(eng.store.read(bell, True))
+        f.service.tick(boot=True)
+        self.assertFalse(eng.store.read(bell, True))
+        self.assertFalse(eng.store.read(n._key(eng)).get('problem'))
+        self.external.assert_called_once()
+
+    def test_uncertain_gate_needs_matching_journal_and_separate_catalogue_alert(self):
+        from test_reassign import Reassignment
+        t = Reassignment()
+        self.addCleanup(t.doCleanups)
+        f = t.start(notify_channels=['native', 'ntfy'])
+        f.lab.fail = ['exit_mismatch']
+        self.assertEqual(t.request()['error'], 'reassign_failed')
+        eng = f.engine()
+        bell = n._bell(eng)
+        f.lab.stale = True
+        n.dispatch(eng, 'catalog_warning', error='catalog_network', zone=ZONE)
+        existing = eng.store.read(n._catalog_bell(eng), True)
+        count = self.external.call_count
+        for reason in ('gate_unconfirmed', 'gate_states', 'gate_scope'):
+            eng.state.update(critical=reason, critical_tx='a'*32)
+            eng.store.write(bell, None, True)
+            eng.store.write(n._catalog_bell(eng), None, True)
+            n.reconcile(eng)
+            self.assertFalse(eng.store.read(bell, True))
+            self.assertEqual(eng.store.read(n._catalog_bell(eng), True), existing)
+            job = eng.read_journal()
+            eng.state.update(critical_tx=job['next_rev'])
+            n.reconcile(eng)
+            self.assertEqual(eng.store.read(bell, True).get('reason'), reason)
+            self.assertEqual(eng.store.read(bell, True)['time'], job['time'])
+            self.assertEqual(self.external.call_count, count)
+
+    def test_catalogue_warning_is_independent_of_watchdog_and_is_cleared_on_opt_out(self):
+        n.dispatch(self.eng, 'catalog_warning', error='catalog_http', zone=ZONE)
+        n.dispatch(self.eng, 'catalog_warning', error='catalog_network', zone=ZONE)
+        self.assertEqual(self.external.call_count, 1)
+        self.eng.live['watchdog'] = dict(status='healthy')
+        n.dispatch(self.eng, 'watchdog')
+        self.assertEqual(self.external.call_count, 1)
+        self.assertEqual(self.eng.store.read('bell-catalog-' + self.eng.key, True)['reason'], 'catalog_http')
+        self.p['notify_channels'] = []
+        n.dispatch(self.eng, 'notifyapply')
+        self.assertFalse(self.eng.store.read('bell-catalog-' + self.eng.key, True))
+        self.assertFalse(self.eng.store.read(n._key(self.eng)))
+
     def test_repair_in_one_cycle_and_no_rotation_without_change(self):
         self.eng.live['watchdog'] = dict(status='healthy')
         self.eng.state.update(commit='verified', history=[dict(trigger='repair', decision='confirmed')])

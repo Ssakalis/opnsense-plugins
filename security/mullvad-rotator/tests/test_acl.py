@@ -33,3 +33,6 @@ class NativeAccessTests(unittest.TestCase):
 
     def test_input_size_uuid_and_request_file(self):
         self.run_fixture('input')
+
+    def test_index_and_widget_report_only_actual_per_action_permissions(self):
+        self.run_fixture('permissions')

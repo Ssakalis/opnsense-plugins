@@ -15,14 +15,7 @@ class SettingsController extends BridgeController
 
     public function guardAction()
     {
-        $acl = new \OPNsense\Core\ACL();
-        $user = $this->getUserName();
-        if (
-            !$acl->isPageAccessible($user, '/api/firewall/filter/add_rule/') ||
-            !$acl->isPageAccessible($user, '/api/firewall/filter/set_rule/') ||
-            !$acl->isPageAccessible($user, '/api/firewall/source_nat/add_rule/') ||
-            !$acl->isPageAccessible($user, '/api/firewall/filter/apply')
-        ) {
+        if (!$this->mayChangeGuard()) {
             $this->response->setStatusCode(403);
             return ['ok' => false, 'error' => 'forbidden'];
         }

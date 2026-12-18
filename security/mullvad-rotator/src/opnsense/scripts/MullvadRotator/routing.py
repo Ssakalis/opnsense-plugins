@@ -508,6 +508,44 @@ def review_profile(p):
             'source_interfaces', 'source_alias', 'alias6', 'local_alias', 'gateway4', 'gateway6', 'ipv6')}
 
 
+def gate_label(profile_id, token, source, reverse=False):
+    role = 'to:' if reverse else ''
+    return hashlib.sha256(f'gate-v1:{role}{profile_id}:{token}:{source}'.encode()).hexdigest()[:32]
+
+
+def gate_rules(profile_id, inv, rules):
+    """Recognize only the full, first-match, literal emission of the native hook.
+
+    Keep the raw ruleset for all live checks. A partial set, stale owner, altered
+    selector, duplicate label or earlier bypass never qualifies for exclusion.
+    """
+    gate = inv.get('client_gates', {}).get(profile_id) or {}
+    guard = inv.get('guards', {}).get(profile_id) or {}
+    device = gate.get('device')
+    if not (guard and device and re.fullmatch('[a-f0-9]{32}', gate.get('token', ''))
+            and _index(inv['interfaces'], 'id').get(guard['lan'], {}).get('device') == device):
+        return []
+    expected = {}
+    for source in guard['sources']:
+        proto = 'inet6' if ipaddress.ip_address(source).version == 6 else 'inet'
+        for reverse, scope in ((False, f'on {device} {proto} from {source} to any'),
+                               (True, f'{proto} from any to {source}')):
+            digest = gate_label(profile_id, gate['token'], source, reverse)
+            expected[digest] = f'block drop in quick {scope}'
+    found = []
+    labels = set(expected)
+    for rule in rules:
+        digest = rule.id.partition(':')[2]
+        if digest in labels:
+            if rule.text != expected.pop(digest, None):
+                return []
+            found.append(rule)
+        elif expected and 'out' not in rule.words and not rule.empty_anchor:
+            if rule.kind not in ('block', 'scrub', 'no scrub'):
+                return []
+    return [] if expected else found
+
+
 def _review_parts(relevant, inv, server, tables, rules, nat):
     """Scope human review only. Never filter the input to the live safety checks."""
     scoped = {relevant['interface'], relevant['wan'], *relevant['uplinks'], *relevant['source_interfaces']}
@@ -871,7 +909,9 @@ def audit(profile, inventory, pf=_pf):
                  inv.get('skip_rules'), server.get('tunneladdress'), tables]
     legacy_policy_id = _digest(signature)
     signature.append([(r.id, r.text) for r in rules + nat])
-    parts, policy_id, protection_id = _review_parts(relevant, inv, server, tables, rules, nat)
+    own = gate_rules(p['id'], inv, rules)
+    reviewed_rules = [r for r in rules if r not in own] if own else rules
+    parts, policy_id, protection_id = _review_parts(relevant, inv, server, tables, reviewed_rules, nat)
     plan = None if mixed_scope else _guard_plan(p, inv, tables, snapshot, tag, report)
     return dict(fingerprint=_digest(parts), policy_id=policy_id, review_parts=parts, protection_id=protection_id,
                 migration_safe=migration_safe, standard_nat=standard_nat,
@@ -918,7 +958,8 @@ def record(payload, audit_result, now):
         'device': ('admin',) if review else ('A', 'B', 'C'),
         'family': _families(audit_result), 'result': ('passed', 'failed', 'leak', 'untested'),
     }
-    if any(payload.get(k) not in choices for k, choices in permitted.items()):
+    if (type(payload.get('family')) is not int
+            or any(payload.get(k) not in choices for k, choices in permitted.items())):
         raise ValueError('invalid_observation')
     before = payload.get('counters', {})
     if before == []:  # PHP encodes empty associative arrays as [].
@@ -969,6 +1010,8 @@ def _latest(records, audit_result, include_runtime_changes=False):
 
 
 def blocked(records, audit_result):
+    if audit_result.get('retests') or audit_result.get('evidence_invalid'):
+        return True
     return audit_result['errors'] or any(
         value in ('failed', 'leak') for value in _latest(records, audit_result, True).values())
 

@@ -438,6 +438,17 @@ class SelectionTests(unittest.TestCase):
         self.assertFalse(self.ranked(dict(entry_countries=[]), history=history))
         self.assertEqual(self.pairs(history=history, blocked={B + '|' + D: NOW}), {(B, D), (D, B)})
 
+    def test_isolate_failed_roles_before_relaxing_history_never_bans(self):
+        policy = dict(entry_hosts=[A, B], exit_hosts=[C, D])
+        history = [dict(entry=A, exit=D, time=NOW - DAY)]
+        kwargs = dict(avoid_entries={B}, avoid_exits={C}, history=history)
+        # The mixed retry can use A+D despite a softer recency preference.
+        self.assertEqual(self.pairs(policy, **kwargs), {(A, D)})
+        banned = {A + '|' + D: NOW + 60}
+        self.assertEqual(self.pairs(policy, blocked=banned, **kwargs), {(A, C)})
+        self.assertEqual(self.pairs(policy, blocked=banned, prefer_exit=True, **kwargs), {(B, D)})
+        self.assertEqual(self.pairs(policy, blocked=banned, exclude={(A, C), (B, D), (B, C)}, **kwargs), set())
+
     def test_loss_unknown_and_jitter(self):
         entries = {A: dict(ms=15, time=NOW, loss=35, jitter=9),
                    B: dict(ms=21, time=NOW, loss=0, jitter=2),
