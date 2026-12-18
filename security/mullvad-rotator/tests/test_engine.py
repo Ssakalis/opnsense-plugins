@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from test_selection import row, A, B, C, D
 import catalog
+import clientchecks
 import health
 import profiles
 import notifications
@@ -32,12 +33,39 @@ class Crash(BaseException):
     pass
 
 
+def lab_identities():
+    """Translate only the synthetic adapter's names for the native identity check.
+
+    The historical journals bind 'lab' literally, so changing the fixture on
+    disk would invalidate their digest. Native PF tests don't use this adapter.
+    """
+    def validate(row):
+        names = (row.get('fingerprint'), row.get('policy_id'))
+        parts = row.get('review_parts', {})
+        lab = (names == ('lab', 'lab') and isinstance(parts, dict)
+               and (not parts or (set(parts) == {'review_profile'}
+                                  and clientchecks._digest(parts['review_profile']))))
+        migrated = names == ('new', 'newpolicy') and parts == {'review_interfaces': 'component_digest'}
+        if (lab or migrated) and row.get('protection_id') is None:
+            data = dict(row, fingerprint=clientchecks._hash(names[0]), policy_id=clientchecks._hash(names[1]))
+            data.pop('protection_id', None)
+            data.pop('review_parts', None)
+            return _native_identity(data)
+        return _native_identity(row)
+
+    return patch('clientchecks._native_identity', validate)
+
+
+_native_identity = clientchecks._native_identity
+
+
 class Lab:
     """Synthetic native model and probe implementation, never contacts an IP."""
     def __init__(self):
         self.rows, self.actions, self.attempts = {}, [], []
         self.now, self.version, self.stale, self.fail, self.issues = 1782583200, 'abc', False, [], []
         self.values, self.rev, self.crash = BASE.copy(), 1, None
+        self.preimage = None
         self.fingerprint = 'lab'
         self.routed = True
 
@@ -70,14 +98,20 @@ class Lab:
                 raise Crash()
             return {}
         if op in ('inventory', 'check'):
-            return dict(revision=self.rev, issues=self.issues, timezone='Europe/Berlin',
+            inv = dict(revision=self.rev, issues=self.issues, timezone='Europe/Berlin',
                         servers=[], gateways=[], aliases=[], interfaces=[],
                         clients=[dict(self.values, uuid=PEER, psk='NEVER', privkey='NEVER')])
+            if 'prior' in args and self.preimage:
+                before, prior, after, actual = self.preimage
+                if (args['prior'], self.rev, self.values) == (prior, after, actual):
+                    inv['prior_revision'] = before
+            return inv
         if self.rev != args['revision'] or args['expected'] != self.values:
             raise ValueError('revision_conflict')
         assert args['profile']['server'] == SERVER
         self.actions.append(op)
         if op == 'write':
+            self.preimage = self.rev, self.values.copy(), self.rev + 1, args['next'].copy()
             self.values = args['next']
             self.rev += 1
             self.attempts.append(self.values)
@@ -114,6 +148,7 @@ class Lab:
 
 class Transaction(unittest.TestCase):
     def setUp(self):
+        self.enterContext(lab_identities())
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root, self.lab, self.jobs = Path(tmp.name), Lab(), []

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.7 · client checks, recovery and package maintenance
+
+- Keep unresolved client checks across cosmetic changes. Recheck uncertain legacy evidence and validate filtering on each uplink before modifying client states.
+- Recover interrupted peer changes only with a verified configuration, runtime and client block. Retain the original repair charge.
+- Isolate catalogue failures from watchdogs and distinguish recurring protection incidents. Refresh authorized actions after helper checks.
+- Preserve active history during draft measurements. Score only matching relay paths and advance sampling after actual probes.
+- Keep package maintenance across uncertain removal. Preserve verified publication history when switching platform.
+
 ## 0.6.6 · client protection and interrupted operations
 
 - Retain unresolved client failures independently of history and require a matching retest. Check surviving evidence before the first retention pass after upgrade.

@@ -30,6 +30,9 @@ HISTORICAL_FRAMEWORKS = frozenset()
 CE = "26.7"
 ARCH = "amd64"
 ABI = "FreeBSD:15:amd64"
+# Keep each reviewed Pages target here when advancing CE. Never derive paths
+# from publisher-controlled manifests or copy a historical package feed.
+HISTORY_PLATFORMS = {("26.7", "amd64"): "FreeBSD:15:amd64"}
 PACKAGE = "os-mullvad-rotator"
 PQ = "mullvad-rotator-pq"
 PQ_FILES = {"/usr/local/libexec/" + PQ: 0o755, "/usr/local/share/doc/" + PQ + "/NOTICES.txt": 0o644}

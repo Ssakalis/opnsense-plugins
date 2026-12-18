@@ -150,7 +150,7 @@ class RotationRetry(unittest.TestCase):
                 self.assertEqual(f.lab.values, base.BASE)
                 self.doCleanups()
 
-    def scheduled_failures(self, first, second, *, many_entries=False):
+    def scheduled_failures(self, first, second, *, many_entries=False, sparse=False, seed=2):
         f = self.start(exit_fault=many_entries, attempts=3)
         f.edit(preferred_hosts=[])
         for relay in self.pool:
@@ -165,10 +165,24 @@ class RotationRetry(unittest.TestCase):
         for relay in self.pool:
             relay['active'] = True
         f.lab.version = 'follow'
+        if sparse:
+            # Three independent pairs remain. A fourth apparent entry shares
+            # the exits' provider, including a different case and whitespace.
+            self.pool.extend(catalog.parse([row(14, provider='A'), row(15, provider=' b ')]))
+            entries = [A, B, self.pool[-2]['hostname']]
+            exits = [r['hostname'] for r in self.pool[2:11]]
+            allowed = set(zip(entries, exits))
+            eng = f.eng()
+            eng.state['blocked'] = {a + '|' + b: f.lab.now + 600 for a in entries for b in exits
+                                    if (a, b) not in allowed}
+            eng.persist()
+            current = selection.identify(self.pool, old)
+            self.assertEqual({r['hostname'] for r in selection.candidates(
+                self.pool, eng.p, current, blocked=eng.state['blocked'], now=f.lab.now)}, set(entries))
         f.lab.measure = lambda p, inv, entries, now: {
             r['hostname']: dict(time=now, ms=10, sent=3, received=3, loss=0, jitter=0)
             for r in entries}
-        f.service.kwargs['rng'] = random.Random(2)
+        f.service.kwargs['rng'] = random.Random(seed)
         f.lab.fail = [first, None, second, None]
         write, reservations = f.store.write, []
 
@@ -185,7 +199,35 @@ class RotationRetry(unittest.TestCase):
         attempts = [selection.identify(self.pool, v) for v in f.lab.attempts[::2]]
         self.assertEqual(len(set(attempts)), 3)
         self.assertTrue(all('|'.join(pair) in f.eng().state['blocked'] for pair in attempts[:2]))
+        if sparse:
+            self.assertEqual(set(attempts), allowed)
         return attempts
+
+    def test_scheduled_mixed_failures_with_only_one_eligible_third_pair(self):
+        faults = ('tunnel_unresponsive', 'exit_mismatch')
+        for seed in (2, 8, 21, 76):
+            for first, second in (faults, faults[::-1]):
+                with self.subTest(first=first, seed=seed):
+                    self.scheduled_failures(first, second, sparse=True, seed=seed)
+
+    def test_no_swap_excludes_the_only_reverse_pair_after_rollback(self):
+        for no_swap in (True, False):
+            with self.subTest(no_swap=no_swap):
+                f = self.start()
+                hosts = [A, self.pool[2]['hostname']]
+                f.edit(entry_countries=['DE', 'CH'], exit_countries=['DE', 'CH'],
+                       entry_hosts=hosts, exit_hosts=hosts, no_swap=no_swap)
+                f.setup_review()
+                f.lab.fail = ['exit_mismatch', None]
+                if no_swap:
+                    with self.assertRaisesRegex(ValueError, 'exit_mismatch'):
+                        f.act('activate')
+                    self.assertEqual(len(f.lab.attempts), 2)
+                else:
+                    self.assertTrue(f.act('activate')['verified'])
+                    first, _, retry = [selection.identify(self.pool, v) for v in f.lab.attempts]
+                    self.assertEqual(first[::-1], retry)
+                self.assertEqual(f.lab.attempts[1], base.BASE)
 
     def test_mixed_exit_and_entry_faults(self):
         first, second, third = self.scheduled_failures('exit_mismatch', 'tunnel_unresponsive')

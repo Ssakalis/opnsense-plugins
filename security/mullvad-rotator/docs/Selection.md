@@ -194,16 +194,28 @@ Der Profil-Lock verhindert gleichzeitige Fortschreibungen. In
 WAN, Adressfamilien, Prüfzielmenge, Modus und PQ. Der Dienst speichert
 keine Zielliste für den nächsten Lauf. Bei höchstens 24 zulässigen Entries
 erfasst die Messung alle Ziele ohne Fortschreibung. Statusabruf und
-Vorschau verändern die Zähler ebenso wenig. Pro vollständiger Stichprobe
-erfolgt höchstens ein dauerhafter Schreibvorgang für den Zähler. Auch
-ausgebliebene Antworten zählen als Messlauf. Bricht die Messung vor der
-Speicherung ab, kann der nächste Lauf dieselbe Stichprobe wiederholen.
-Der Zähler übersteht einen Neustart. Ein anderer Katalog oder Filter
-ändert die Menge, auf die der aktuelle Zähler angewendet wird. Bei
-Katalogwechsel während der Messung verwirft der Worker das Ergebnis.
-Ein neuer oder verdrängter Kontext beginnt mit dem ersten Lauf. Nach
-einem Wechsel der Eingangsadresse oder des Relay-Schlüssels verwendet
-die Bewertung keine frühere Entry-Messung für denselben Hostnamen.
+Vorschau verändern die Zähler ebenso wenig. Der Zähler übersteht einen
+Neustart. Ein anderer Katalog oder Filter ändert die Menge, auf die der
+aktuelle Zähler angewendet wird. Ein neuer oder verdrängter Kontext
+beginnt mit dem ersten Lauf.
+
+Seit 0.6.7 zählt eine abgeschlossene Stichprobe genau einmal, sobald für
+mindestens ein Ziel der Versand aller drei Pakete belegt ist. Das gilt auch
+für drei Pakete ohne Antwort und wenn weitere Ziele wegen einer ungeeigneten
+Route oder Zeitüberschreitung ausfallen. Ohne einen solchen Versandnachweis
+bleibt der Zähler stehen. Bei einem Abbruch vor dem Speichern kann sich die
+Stichprobe wiederholen. Pro Aufruf gibt es höchstens einen dauerhaften
+Schreibvorgang für den Zähler. Die Messung eines Entwurfs aktualisiert die
+Messwerte und den Fortschritt. Der Dienst wendet eine geänderte Aufbewahrung
+erst nach Übernahme der Einstellung auf den aktiven Verlauf an.
+
+Der Worker liest die veröffentlichte Katalogversion unmittelbar vor jeder
+Routenabfrage und vor jedem Ping unter einer gemeinsamen Lesesperre.
+Sobald der Prozess gestartet ist, gibt der Worker die Sperre frei.
+Wechselt der Katalog während der Messung, dürfen bereits gestartete
+Befehle enden. Der Worker startet keine weiteren Befehle mit alten Zielen
+und verwirft alle neuen Ergebnisse dieses Laufs. Vor dem Speichern prüft
+er die Version erneut. Die letzte gültige Stichprobe bleibt erhalten.
 
 | Verfügbare Messung | Basiswert B in ms |
 | --- | --- |
@@ -216,10 +228,18 @@ die Bewertung keine frühere Entry-Messung für denselben Hostnamen.
 Als aktuell gelten Werte bis sechs Stunden. Der Standortwert ist der Median
 der vollständigen Pfadmessungen für dieselbe Kombination aus Ländern und
 Stadtcodes der letzten 72 Stunden. Vollständige Pfadmessungen und
-Standortwerte bleiben nach Modus getrennt. Bei unterschiedlichen Prüfzielmengen,
-WANs, Transport- oder Tunnel-Familien werden entsprechend gekennzeichnete
-Proben verworfen. Ein direkter Ping zum Exit fließt nicht in die Bewertung
-des Paares ein.
+Standortwerte bleiben nach Modus getrennt. Der Dienst berücksichtigt
+WAN, Transport- und Tunnelfamilien, Prüfzielmenge und PQ-Modus.
+Ein SHA-256-Fingerabdruck (`path_id`) bindet die Tunnelmessung an diesen
+Kontext, die Reihenfolge der Hops, ihre Hostnamen, Adressen und öffentlichen
+Schlüssel sowie den Port. Bei Multihop mit PQ verwendet der Helfer für den
+Exit auch bei IPv6-Entry die IPv4-Adresse. Die Messhistorie enthält dafür
+keine zusätzlichen Rohschlüssel. Alte Einträge ohne passenden Fingerabdruck
+zählen weiterhin zur Nutzungshistorie, liefern aber weder einen aktuellen
+Tunnelwert noch einen Standortwert. Reine Änderungen der Anzeigenamen oder
+der Sortierung erhalten die Messwerte. Für WAN-Werte müssen Zieladresse,
+Schlüssel und Messkontext ebenfalls belegt sein. Ein direkter Ping zum Exit
+fließt nicht in die Bewertung des Paares ein.
 
 ```text
 Wertung = B + 2 × Verlust + 0,5 × Jitter + Betreiberaufschlag
@@ -291,6 +311,27 @@ Serverwahl wird nie automatisch ersetzt.
 Ohne verifizierte Rücknahme, bei Änderung von Konfiguration, Katalog oder
 Schutz sowie bei Störung des Exit-Prüfdienstes entfällt der nächste Versuch.
 
+## Measurement and retry rules in 0.6.7
+
+The worker samples up to 24 eligible entries per run with four workers and
+a 45-second budget. Larger pools advance by one visit if at least one target
+has a complete three-packet transmission report, including zero replies.
+Skipped routes, local errors and timeouts alone leave the cursor unchanged.
+A draft measurement preserves active history, approvals, bans and repair
+budgets. The new retention period applies once accepted.
+
+Before each route lookup, each ping and the final write, the worker verifies
+the published catalogue. It releases the publication lock as soon as the
+child starts. A changed catalogue cancels pending launches and discards the
+batch, including its cursor update. The next run uses the current pool.
+
+Exact tunnel readings and site estimates require matching ordered relay
+identities and measurement context. A PQ multihop exit uses IPv4 even with
+an IPv6 entry. Legacy results without a matching fingerprint remain in the
+usage history. After confirmed rollback, retries rank the entire eligible
+pool again, avoiding both failed roles when possible. All attempts share
+one daily reservation.
+
 ## Reproduzierbare Prüfung
 
 Im Verzeichnis `security/mullvad-rotator` laufen die Offline-Tests ohne Netz.
@@ -302,6 +343,8 @@ der Formatprüfung. Kein Offline-Test verbindet sich mit diesen Adressen.
 python3 -m unittest discover -s tests -p test_selection.py -v
 python3 -m unittest discover -s tests -p test_rotation_retry.py -v
 python3 -m unittest discover -s tests -p test_probes.py -v
+python3 -m unittest discover -s tests -p test_measurement_jobs.py -v
+python3 -m unittest discover -s tests -p test_draft.py -v
 ```
 
 Der getrennte Online-Test sendet genau einen öffentlichen HTTPS-Abruf und

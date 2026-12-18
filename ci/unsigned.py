@@ -40,5 +40,6 @@ if __name__ == '__main__':
         digest = release.read(Path('manifest.sha256'), 65).decode('ascii').strip()
         verify(Path('out'), target, digest)
         print('digest=' + digest)
+        print('version=' + target['version'])
     else:
         sys.exit('Expected prepare or verify')

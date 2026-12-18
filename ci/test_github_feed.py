@@ -27,6 +27,7 @@ class Publishing(unittest.TestCase):
         self.releases = {}
         self.live = {}
         self.history = {}
+        self.index = None
         self.enterContext(patch.object(verify_feed, 'download', self.https))
         self.stable = self.fixture("stable", "1.2.3")
         self.dev = self.fixture("development", "1.2.4.a1800000000")
@@ -68,6 +69,12 @@ class Publishing(unittest.TestCase):
 
     def https(self, url, path, limit):
         channel = url.rsplit('/', 1)[1]
+        if url == f'{verify_feed.BASE}/feed-history':
+            self.assertEqual(path.name, verify_feed.INDEX)
+            if not self.index:
+                raise HTTPError(url, 404, 'missing file', {}, None)
+            path.write_bytes(r.read(self.index, limit))
+            return
         if '/feed-history/' in url:
             self.assertEqual(url, f'{verify_feed.BASE}/feed-history/{r.CE}/{r.ARCH}/{channel}')
             if channel not in self.history:
@@ -84,6 +91,7 @@ class Publishing(unittest.TestCase):
         os.environ["PRIOR_" + channel.upper()] = ("init:" if initial else "") + digest
 
     def deploy(self, output):
+        self.index = output / verify_feed.HISTORY / verify_feed.INDEX
         for root, mapping in [(output, self.live), (output / 'feed-history', self.history)]:
             mapping.clear()
             for channel in r.CHANNELS:
@@ -132,6 +140,180 @@ class Publishing(unittest.TestCase):
     def assert_no_upload(self):
         self.assertFalse(any(c.args[0] == 'release' or c.args[1].endswith('/git/refs')
                              for c in self.gh.call_args_list))
+
+    def test_r12_never_used_channel_survives_single_timeout_while_off(self):
+        """Ein temporärer Fehler darf keine erfundene Vorveröffentlichung erfordern."""
+        pub = self
+        pub.trust(pub.stable, initial=True)
+        failures = []
+
+        def once(url, path, limit):
+            if url.endswith('/development') and not failures:
+                failures.append(url)
+                raise TimeoutError('Einmaliger Timeout beim deaktivierten Development-Kanal')
+            pub.https(url, path, limit)
+
+        first = pub.root / 'stable-only'
+        with patch.object(verify_feed, 'download', once):
+            try:
+                feed.build_pages(first)
+            except (TimeoutError, ValueError):
+                # Auch ein sauberer Abbruch vor dem Upload genügt. Die
+                # Erstveröffentlichung wird dann im nächsten Lauf wiederholt.
+                self.assertFalse(first.exists())
+        self.assertTrue(failures)
+        if not first.exists():
+            feed.build_pages(first)
+        pub.deploy(first)
+        self.assertEqual(set(pub.live), {'stable'})
+        pub.trust(pub.stable)
+        feed.build_pages(pub.root / 'still-off')
+        pub.deploy(pub.root / 'still-off')
+        self.assertEqual(set(pub.live), {'stable'})
+        os.environ['OPNSENSE_PAGES_DEVELOPMENT'] = pub.commit
+        pub.trust(pub.dev, 'development', initial=True)
+        try:
+            feed.build_pages(pub.root / 'first-development')
+        except ValueError as exc:
+            self.fail(f'Erste geprüfte Aktivierung von Development scheitert nach Timeout und off. {exc}')
+        pub.deploy(pub.root / 'first-development')
+        self.assertEqual(set(pub.live), {'stable', 'development'})
+
+    def test_r12_future_ce_change_preserves_deactivated_platform_record(self):
+        """Vorsorglicher Migrationstest, 27.1 ist nur eine synthetische Plattform."""
+        pub = self
+        pub.trust(pub.stable, initial=True)
+        feed.build_pages(pub.root / 'first')
+        pub.deploy(pub.root / 'first')
+        pub.trust(pub.stable)
+        os.environ['OPNSENSE_PAGES_STABLE'] = 'off'
+        old_site = pub.root / 'disabled'
+        feed.build_pages(old_site)
+        pub.deploy(old_site)
+        record = pub.history['stable'].relative_to(old_site) / r.META
+        self.assertEqual((old_site / record).read_bytes(), (pub.stable / r.META).read_bytes())
+
+        def from_site(url, path, limit):
+            local = old_site / url.removeprefix(verify_feed.BASE + '/') / path.name
+            if not local.is_file():
+                raise HTTPError(url, 404, 'missing file', {}, None)
+            path.write_bytes(r.read(local, limit))
+
+        new_site = pub.root / 'next-platform'
+        with patch.object(r, 'CE', '27.1'), patch.object(verify_feed, 'download', from_site), \
+                patch.dict(os.environ, PRIOR_STABLE=''):
+            feed.build_pages(new_site)
+        self.assertTrue((new_site / record).is_file(),
+                        f'Seitenaustausch für synthetische CE 27.1 verwirft {record}')
+        self.assertEqual((old_site / record).read_bytes(), (new_site / record).read_bytes())
+
+    def test_timeout_on_either_disabled_side_never_exposes_partial_site(self):
+        for disabled, active in [('development', 'stable'), ('stable', 'development')]:
+            def timeout(url, path, limit):
+                if url.endswith('/' + disabled):
+                    raise TimeoutError
+                self.https(url, path, limit)
+
+            self.trust(self.stable if active == 'stable' else self.dev, active, initial=True)
+            os.environ['OPNSENSE_PAGES_' + active.upper()] = self.commit
+            os.environ['OPNSENSE_PAGES_' + disabled.upper()] = 'off'
+            os.environ['PRIOR_' + disabled.upper()] = ''
+            output = self.root / ('timeout-' + disabled)
+            with patch.object(verify_feed, 'download', timeout):
+                for _ in range(2):
+                    with self.assertRaises(TimeoutError):
+                        feed.build_pages(output)
+                    self.assertFalse(output.exists())
+            feed.build_pages(output)
+            self.assertFalse((output / verify_feed.HISTORY / r.CE / r.ARCH / disabled).exists())
+
+    def test_two_retired_channels_active_new_platform_and_return(self):
+        self.trust(self.stable, initial=True)
+        self.trust(self.dev, 'development', initial=True)
+        os.environ['OPNSENSE_PAGES_DEVELOPMENT'] = self.commit
+        current = self.root / 'both'
+        feed.build_pages(current)
+        retired = {f'feed-history/26.7/amd64/{ch}/{r.META}': r.read(d / r.META)
+                   for ch, d in [('stable', self.stable), ('development', self.dev)]}
+
+        def https(url, path, limit):
+            source = current / url.removeprefix(verify_feed.BASE + '/') / path.name
+            if not source.is_file():
+                raise HTTPError(url, 404, 'missing', {}, None)
+            path.write_bytes(r.read(source, limit))
+
+        with patch.object(verify_feed, 'download', https), patch.object(r, 'HISTORY_PLATFORMS',
+                {('26.7', r.ARCH): r.ABI, ('27.1', r.ARCH): r.ABI}):
+            with patch.object(r, 'CE', '27.1'):
+                commit = 'e' * 40
+                new = self.released('2.0.0', commit)
+                self.trust(new, initial=True)
+                os.environ.update(OPNSENSE_PAGES_STABLE=commit, OPNSENSE_PAGES_DEVELOPMENT='off',
+                                  PRIOR_DEVELOPMENT='')
+                for name, raw in retired.items():
+                    path = current / name
+                    for invalid in [None, raw + b'!', r.encode(verify_feed.UNCONFIRMED)]:
+                        if invalid is None:
+                            path.unlink()
+                        else:
+                            path.write_bytes(invalid)
+                        output = self.root / 'incomplete'
+                        with self.assertRaises(ValueError):
+                            feed.build_pages(output)
+                        self.assertFalse(output.exists())
+                        path.write_bytes(raw)
+                for name in ['new', 'repeat']:
+                    output = self.root / name
+                    feed.build_pages(output)
+                    self.assertFalse((output / '26.7').exists())
+                    self.assertEqual(r.read(output / '27.1/amd64/stable' / r.META), r.read(new / r.META))
+                    for file, raw in retired.items():
+                        self.assertEqual(r.read(output / file), raw)
+                    current = output
+                    self.trust(new)
+            os.environ['OPNSENSE_PAGES_STABLE'] = self.commit
+            self.trust(self.stable)
+            self.trust(self.dev, 'development')
+            returned = self.root / 'back'
+            feed.build_pages(returned)
+            self.assertFalse((returned / '27.1').exists())
+            self.assertFalse((returned / '26.7/amd64/development').exists())
+            self.assertEqual(r.read(returned / 'feed-history/27.1/amd64/stable' / r.META), r.read(new / r.META))
+            for file, raw in retired.items():
+                self.assertEqual(r.read(returned / file), raw)
+
+    def test_interrupted_docs_build_keeps_output_absent(self):
+        self.trust(self.stable, initial=True)
+        output = self.root / 'aborted'
+        with patch('build.build', side_effect=OSError), self.assertRaises(OSError):
+            feed.build_pages(output)
+        self.assertFalse(output.exists())
+
+    def test_direct_downgrade_refused(self):
+        self.live['stable'] = self.released('1.2.10')
+        self.trust(self.live['stable'])
+        with self.assertRaisesRegex(ValueError, "strictly newer"):
+            feed.pages(self.site)
+
+    def test_deployed_off_is_not_blanket_approval(self):
+        p = self
+        self.live['stable'] = self.released('1.2.10')
+        self.trust(self.live['stable'])
+        os.environ['OPNSENSE_PAGES_STABLE'] = 'off'
+        self.assertEqual(feed.pages(p.site), {})
+        # Use the actual disabled output as history with its trusted prior digest.
+        p.deploy(p.site)
+        self.assertNotIn('stable', p.live)
+        self.assertIn('stable', p.history)
+        os.environ['OPNSENSE_PAGES_STABLE'] = p.commit
+        with self.assertRaisesRegex(ValueError, 'strictly newer', msg='1.2.3 must not silently replace 1.2.10 after off'):
+            feed.pages(p.site)
+
+    def test_current_pages_can_lag_newer_github_release(self):
+        p = self
+        p.live['stable'] = p.fixture('stable', '1.2.2', 'd' * 40)
+        p.trust(p.live['stable'])
+        self.assertEqual(feed.pages(p.site)['stable']['version'], '1.2.3')
 
     def test_release_rejects_older_version_or_equal_version_new_commit(self):
         os.environ['DIGEST'] = self.digest('stable')
@@ -534,6 +716,33 @@ class Publishing(unittest.TestCase):
         (high / r.META).write_bytes(b'{')
         with self.assertRaises(ValueError):
             feed.pages(self.site)
+
+    def test_missing_live_assets_allow_emergency_off_but_transient_failures_abort(self):
+        current = self.live['stable'] = self.released('1.2.10')
+        self.trust(current)
+        os.environ['OPNSENSE_PAGES_STABLE'] = 'off'
+        for name in (r.SIG, r.PUB, 'data.pkg'):
+            with self.subTest(missing=name):
+                output = self.root / ('off-' + name)
+                path = current / name
+                original = path.read_bytes()
+                path.unlink()
+                try:
+                    feed.build_pages(output)
+                    history = output / verify_feed.HISTORY / r.CE / r.ARCH / 'stable'
+                    self.assertEqual(feed.manifest(history), verify_feed.UNCONFIRMED)
+                    self.assertFalse((output / r.CE).exists())
+                finally:
+                    path.write_bytes(original)
+
+        def unavailable(url, path, limit):
+            if path.name == r.SIG:
+                raise HTTPError(url, 503, 'unavailable', {}, None)
+            self.https(url, path, limit)
+
+        with patch.object(verify_feed, 'download', unavailable), self.assertRaises(HTTPError):
+            feed.build_pages(self.root / 'outage')
+        self.assertFalse((self.root / 'outage').exists())
 
     def test_broken_feed_can_be_disabled_but_cannot_be_silently_reset(self):
         damaged = self.live['stable'] = self.released('1.2.10')

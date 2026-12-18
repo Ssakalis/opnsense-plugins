@@ -34,19 +34,21 @@ Open [Download Mullvad Rotator](https://github.com/Ssakalis/opnsense-plugins/act
 
 The workflow uses a disposable FreeBSD 15.1 amd64 guest with native `make`, `pkg` and the pinned OPNsense 26.7 plugins framework. It compares all packaged source files, checks metadata and hook syntax, and compares SHA-256 across the guest, runner and upload. It has read-only repository access, uses no signing keys or deployment hosts, and leaves package feeds and Pages untouched. A successful build establishes package integrity. Installation, routing and failover still require [appliance tests](../security/mullvad-rotator/docs/Lab.md).
 
-Take a snapshot and an encrypted backup of an isolated CE test machine with independent console access. Transfer the downloaded file to `/tmp` using SCP or SFTP. In the OPNsense root shell, check the following for a 0.6.6 test build.
+The two seven-day lab artifacts in `quantum.yml` use the version of the verified package pair. The three upload and summary conditions remain restricted to pushes to `test/mullvad-rotator-0.6.7`. A source version change alone does not authorize an upload from another branch. Moving this permission requires a separate review of all three conditions.
+
+Take a snapshot and an encrypted backup of an isolated CE test machine with independent console access. Transfer the downloaded file to `/tmp` using SCP or SFTP. In the OPNsense root shell, check the following for a 0.6.7 test build.
 
 ```sh
 opnsense-version -a
 uname -m
-sha256 -q /tmp/os-mullvad-rotator-0.6.6.pkg
-pkg info -l -F /tmp/os-mullvad-rotator-0.6.6.pkg
+sha256 -q /tmp/os-mullvad-rotator-0.6.7.pkg
+pkg info -l -F /tmp/os-mullvad-rotator-0.6.7.pkg
 ```
 
 Proceed only for CE `26.7`, `amd64`, the exact digest in the successful run summary and a trusted source. A checksum cannot authenticate an unsigned package. Use a clean test installation. For upgrades follow the [lifecycle procedure](../security/mullvad-rotator/docs/Build.md).
 
 ```sh
-pkg add /tmp/os-mullvad-rotator-0.6.6.pkg &&
+pkg add /tmp/os-mullvad-rotator-0.6.7.pkg &&
     /usr/local/opnsense/scripts/firmware/register.php install os-mullvad-rotator
 pkg info os-mullvad-rotator
 ```
@@ -76,7 +78,7 @@ Artifacts in a public repository may be downloadable even when publication is di
 
 ### Signed downloads on GitHub Releases
 
-1. Confirm the expected version in the plugin Makefile and review the exact main commit. Enable `OPNSENSE_SIGN` and `OPNSENSE_RELEASES`. For a reviewed 0.6.6 candidate select **Native packages → main → stable → github-release** and check **Publish verified packages to GitHub Releases**. Both the original actor and anyone retrying must have [administrator permissions](https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user).
+1. Confirm the expected version in the plugin Makefile and review the exact main commit. Enable `OPNSENSE_SIGN` and `OPNSENSE_RELEASES`. For a reviewed 0.6.7 candidate select **Native packages → main → stable → github-release** and check **Publish verified packages to GitHub Releases**. Both the original actor and anyone retrying must have [administrator permissions](https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user).
 2. Before approving signing, inspect the checks, source commit, package names, version and unsigned manifest digest. The signer checks the approved build, prepares the signed native catalogue and signs the manifest. The runner verifies the result against the channel key and unsigned package bytes.
 3. Review the signed artifact before approving the separate release job. The publisher verifies the signed feed again, reserves a new tag `opnsense-<channel>-<40-character-commit>` and [creates a release](https://cli.github.com/manual/gh_release_create) with both packages, catalogues, public key and signed manifest. Development builds are prereleases. Publishing downloads leaves Pages unchanged.
 
@@ -95,7 +97,7 @@ Choose **GitHub Actions** as the Pages source. Protect the `github-pages` enviro
 
 **For documentation only, set both values to `off`.** Missing or malformed values abort generation. Setting a previously enabled channel to `off` removes it at the next deployment. For ordinary documentation updates keep both selections unchanged. The job checks both enabled channels before uploading a single artifact. The reviewed commit may be newer than the packages it documents.
 
-To promote 0.6.6 after a successful stable release, set [the repository variable](https://github.com/Ssakalis/opnsense-plugins/settings/variables/actions) `OPNSENSE_PAGES_STABLE` to the full commit from the published `opnsense-stable-<commit>` tag. A later documentation commit can have a different SHA. Retain the current development channel selection unless you intend to change it. For a stable-only site the development selection is `off`. Confirm the public key fingerprint above. Enable `OPNSENSE_PAGES` and manually confirm **Publish documentation** on main. The job downloads assets from the pinned release in this repository. It checks the tag, signing key, signature, channel, commit and complete file set again. A failure prevents upload of the entire site.
+To promote 0.6.7 after a successful stable release, set [the repository variable](https://github.com/Ssakalis/opnsense-plugins/settings/variables/actions) `OPNSENSE_PAGES_STABLE` to the full commit from the published `opnsense-stable-<commit>` tag. A later documentation commit can have a different SHA. Retain the current development channel selection unless you intend to change it. For a stable-only site the development selection is `off`. Confirm the public key fingerprint above. Enable `OPNSENSE_PAGES` and manually confirm **Publish documentation** on main. The job downloads assets from the pinned release in this repository. It checks the tag, signing key, signature, channel, commit and complete file set again. A failure prevents upload of the entire site.
 
 #### Record and verify the last deployment
 
@@ -117,6 +119,10 @@ openssl dgst -sha256 release.json
 | Emergency removal left an unconfirmed record | After recovering independent evidence, use `restore:<previous-commit>:<previous-manifest-sha256>:<target-manifest-sha256>` on a fresh dispatch. The previous Release must verify fully. The normal version check still applies. Without evidence keep the channel off. |
 
 The site stores the canonical manifest separately under `feed-history/<CE>/<architecture>/<channel>/release.json`. This directory contains no installable catalogue or packages. Deactivation retains the record even through repeated documentation deployments. For activation, an archived manifest must match both the independent reference and all authenticated files from the exact previous GitHub Release. An active feed must verify over HTTPS. Both channels are checked again before upload. A conflict, incomplete response, bad signature, changed key or network failure stops activation. Explicit removal of a damaged feed instead leaves an unconfirmed record. A failed deployment never advances the independent log.
+
+Treat a timeout on either channel as an incomplete observation. The staged site is discarded. Retry the complete build with fresh evidence, even when the channel was off. If an earlier tool persisted an unconfirmed record for a channel which may never have been used, keep it off. Check the independent log, historical deployment artifacts, audit history and signed Releases. Only use the restoration procedure when a real previous deployment can be proved. Neither initialization nor a fabricated predecessor can resolve this special case. Proving that nothing was ever deployed requires a separately reviewed administrative correction outside this workflow.
+
+Before changing CE or architecture, build and verify `feed-history/inventory.json` on the original platform. Preserve each prior CE, architecture and ABI in `HISTORY_PLATFORMS` and retain the new platform there before any switch back. The inventory includes both channels. A digest identifies canonical manifest bytes, an empty string records absence. Paths come only from the reviewed platform list. The inventory cannot authorize an installation. Each retired record must match the pinned key, exact signed Release and complete asset set on both reads. Restore a missing or damaged history from independently verified deployment evidence before switching. Never copy a retired active feed into a new deployment.
 
 The Pages concurrency group serializes generation and deployment. Retry the whole workflow after reviewing the actual live state. Start a new dispatch for initialization or recovery. Separate workflows still permit a newer GitHub Release to await Pages approval. No deployment grants permission to roll back. After a plugins framework change, review each previous pin before adding it to `HISTORICAL_FRAMEWORKS` in `distribution/release.py`. Only authenticated historical comparisons and exact Pages rebuilds may use retired pins. All new candidates require the current pin.
 

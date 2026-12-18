@@ -1,5 +1,7 @@
 """Role policies, peer recognition and bounded-memory pair ranking."""
+import hashlib
 import heapq
+import json
 import ipaddress
 import math
 import random
@@ -329,6 +331,20 @@ def _comparable(sample, profile):
     return 'targets' not in sample or set(sample['targets']) == set(profile.get('targets', ()))
 
 
+def path_identity(entry, exit_relay, profile):
+    """Fingerprint the ordered hops and measurement context, independent of catalogue labels."""
+    address = 'ipv%d_addr_in' % profile.get('outer', 4)
+    multi = profile.get('multihop', True)
+    # quantum.connect negotiates a multihop exit over IPv4 even on an IPv6 uplink.
+    exit_address = 'ipv4_addr_in' if multi and profile.get('quantum') else address
+    path = [(entry['hostname'], entry['pubkey'], entry[address]),
+            (exit_relay['hostname'], exit_relay['pubkey'], exit_relay[exit_address])]
+    port = exit_relay['multihop_port'] if multi else SINGLE_PORT
+    context = [profile.get('wan'), profile.get('ipv6'), profile.get('quantum', False),
+               sorted(profile.get('targets', ())), multi, address, port]
+    return hashlib.sha256(json.dumps([path, context]).encode()).hexdigest()
+
+
 def _measurements(relays, now, samples, profile):
     index = {r['hostname']: r for r in relays}
     exact, by_site = {}, defaultdict(list)
@@ -338,6 +354,8 @@ def _measurements(relays, now, samples, profile):
         a, b = index.get(s['entry']), index.get(s['exit'])
         m = _metric(s, now, 3 * DAY)
         if not m or not a or not b or (m.get('ms') is None and m.get('loss') is None):
+            continue
+        if a['errors'] or b['errors'] or s.get('path_id') != path_identity(a, b, profile):
             continue
         if a['city_code'] and b['city_code'] and m.get('ms') is not None:
             by_site[_site(a, b)].append(m)

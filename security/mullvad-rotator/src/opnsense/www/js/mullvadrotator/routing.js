@@ -25,7 +25,8 @@ window.mvRouting = function (element, {actionButton, profile:p, inventory:inv, s
     };
     const texts = {
         models: t('Enabled native filter and NAT rules. Compare both editors with the effective PF order.', 'Aktive native Filter- und NAT-Regeln. Beide Verwaltungswege mit der PF-Reihenfolge abgleichen.'),
-        pf: t('PF disabled or inaccessible. Check filter status and pfctl.', 'PF inaktiv oder nicht lesbar. Filterstatus und pfctl prüfen.'),
+        pf: t('PF protection unconfirmed. Check PF status, interface mappings and skip on every required path.',
+            'PF-Schutz unbestätigt. PF-Status, Zuweisungen und Skip auf jedem erforderlichen Pfad prüfen.'),
         binding: t('Check WG assignment, Disable Routes, source interfaces and WAN.', 'WG-Zuweisung, Disable Routes, Quellinterfaces und WAN prüfen.'),
         alias: t('Create or enable this alias.', 'Diesen Alias anlegen oder aktivieren.'),
         dynamic: t('Dynamic or unresolved scope. Verify membership on every prefix change.', 'Dynamischer oder unklarer Bereich. Mitglieder bei jedem Präfixwechsel prüfen.'),
@@ -33,7 +34,8 @@ window.mvRouting = function (element, {actionButton, profile:p, inventory:inv, s
         default: t('Default network covers all hosts. Narrow the alias.', 'Default-Netz erfasst alle Geräte. Alias eingrenzen.'),
         scope: t('Check resolved client scope in this family. Include every protected address.', 'Aufgelöste Clientadressen dieser Familie prüfen und alle geschützten Geräte aufnehmen.'),
         local: t('Local prefix missing. Include real local destinations in this family.', 'Lokales Präfix fehlt. Tatsächlich lokale Ziele dieser Familie ergänzen.'),
-        firewall: t('Includes a firewall address. Check admin access and VLAN boundaries.', 'Enthält Firewall-Adresse. Admin-Zugang und VLAN-Grenzen prüfen.'),
+        firewall: t('Cannot exclude a firewall address. Check host and network aliases, VIPs and management access.',
+            'Firewall-Adresse nicht ausgeschlossen. Host- und Netzaliase, VIPs und Verwaltungszugang prüfen.'),
         wide: t('Wide network. Restrict to intended clients or dedicated VLAN.', 'Breites Netz. Auf Zielgeräte oder eigenes VLAN begrenzen.'),
         overlap: t('Overlapping networks. Consolidate the alias.', 'Überlappende Netze. Alias bereinigen.'),
         anchor: t('Inspect nested PF anchors and order manually.', 'Verschachtelte PF-Anker und Reihenfolge manuell prüfen.'),

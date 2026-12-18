@@ -66,6 +66,25 @@ widgetTest('Hybrid session row disappears immediately when the current binding i
     }
 });
 
+widgetTest('067 the widget follows each new PQ rotation decision while the session stays matched',async t=>{
+    for (const [lang,blocked] of [['de',/FreeBSD-Hilfsprogramm/],['en',/FreeBSD helper/]]) {
+        const row={...base,quantum_suite:'ML-KEM-1024 + HQC-256'};
+        const {doc,state,widget,requests}=await page(t,lang,true,[row]);
+        const rotate=()=>doc.querySelector('button[data-key="rotate"]');
+        for (const reason of ['quantum_unavailable','','quantum_unavailable','runtime_peer','']) {
+            state.profiles=[{...row,can_rotate:!reason,rotate_block:reason}];
+            await widget.onWidgetTick();
+            assert.equal(!!rotate(),!reason);
+            assert.equal(blocked.test(doc.body.textContent),reason==='quantum_unavailable');
+            assert.ok(doc.body.textContent.includes(row.quantum_suite));
+        }
+        state.permissions.rotate=false;
+        await widget.onWidgetTick();
+        assert.equal(rotate(),null);
+        assert.ok(!requests.some(r=>r.type==='POST'));
+    }
+});
+
 widgetTest('Saved grid height never caps the widget after loading a dashboard', async t => {
     const {widget,w,doc,read} = await page(t);
     w.eval(read('opnsense_widgets.js'));

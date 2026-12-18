@@ -10,6 +10,7 @@ import json
 import os
 import re
 import ssl
+import stat
 import tempfile
 import time
 import urllib.error
@@ -22,6 +23,8 @@ URL = 'https://api.mullvad.net/www/relays/all'
 WIRE_LIMIT = 4 * 1024**2
 DATA_LIMIT = 8 * 1024**2
 MAX_AGE = 72 * 3600
+RETRY_RECOVERY = 900
+MAX_RETRY = 365 * 86400
 MAX_RELAYS = 2048
 LABEL = r"[\w ,.'&()+-]{1,80}"
 
@@ -210,11 +213,29 @@ class Catalog:
         self.opener = opener
         self.publish = publish
 
-    def retry_after(self):
+    def _read_retry(self, now):
+        # A missing file is normal. Malformed contents, inaccessible storage
+        # and a concurrent replacement are distinct from a missing deadline.
         try:
-            return int(self.backoff.read_text())
+            fd = os.open(self.backoff, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
         except FileNotFoundError:
             return 0
+        with os.fdopen(fd, 'rb') as stream:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise OSError
+            data = stream.read(11)
+            if not os.path.samestat(info, self.backoff.lstat()):
+                raise OSError
+        if re.fullmatch(rb'[0-9]{1,10}', data) and int(data) <= now + MAX_RETRY:
+            return int(data)
+        return None
+
+    def retry_after(self, now=None):
+        try:
+            return self._read_retry(time.time() if now is None else now)
+        except OSError:
+            return None
 
     def load(self, now, allow_stale=False):
         try:
@@ -261,10 +282,24 @@ class Catalog:
         except (json.JSONDecodeError, UnicodeError, RecursionError):
             raise ValueError('catalog_schema') from None
 
-    def refresh(self, now):
+    def refresh(self, now, *, repair=False):
         with (self.directory / 'catalog.lock').open('a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            if self.retry_after() > now:
+            retry = self.retry_after(now)
+            if retry is None and repair:
+                # Only a leased worker after the durable delay can replace
+                # malformed bytes. Preserve unreadable files and newer limits.
+                with self.publish():
+                    try:
+                        retry = self._read_retry(now)
+                        if retry is None:
+                            _atomic(self.backoff, b'0')
+                            retry = 0
+                    except OSError:
+                        raise ValueError('catalog_retry_invalid') from None
+            if retry is None:
+                raise ValueError('catalog_retry_invalid')
+            if retry > now:
                 raise ValueError('catalog_rate_limit')
             rows = self._download(now)
             active = [r for r in rows if not r['errors'] and r['active']]

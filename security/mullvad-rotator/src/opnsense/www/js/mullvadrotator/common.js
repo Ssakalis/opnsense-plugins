@@ -9,8 +9,8 @@ window.mvUI = (() => {
         recovery_required: ['Recovery required. Check the native peer and the last interrupted operation.', 'Wiederherstellung erforderlich. Nativen Peer und letzten abgebrochenen Vorgang prüfen.'],
         gate_unconfirmed: ['Client block unconfirmed. Keep affected clients offline and verify rules and states on all uplinks.',
             'Client-Sperre unbestätigt. Betroffene Clients offline lassen und Regeln und States auf allen Uplinks prüfen.'],
-        gate_scope: ['Client scope unproven. Check sources and interface assignment.',
-            'Clientumfang ungeklärt. Quellen und Interface-Zuweisung prüfen.'],
+        gate_scope: ['Change blocked. Client isolation unconfirmed. Keep clients offline. Check for local or virtual addresses and PF skip on the LAN, tunnel and every uplink.',
+            'Änderung gesperrt. Client-Isolation unbestätigt. Clients offline lassen. Lokale und virtuelle Adressen sowie PF-Skip auf LAN, Tunnel und allen Uplinks prüfen.'],
         gate_states: ['Client connections may still be open. Check the affected PF states.',
             'Clientverbindungen können noch offen sein. Betroffene PF-States prüfen.'],
         journal_changed: ['The journal changed. Inspect it again before confirming.', 'Vorgang geändert. Vor Bestätigung erneut prüfen.'],
@@ -145,6 +145,8 @@ window.mvUI = (() => {
         refresh_running: ['Running', 'Läuft'],
         refresh_failed: ['Update failed', 'Abruf fehlgeschlagen'],
         refresh_success: ['Updated', 'Aktualisiert'],
+        catalog_retry_invalid: ['Catalogue delay unreadable. Refresh deferred. Check storage and permissions if this persists.',
+            'Katalogfrist nicht lesbar. Abruf zurückgestellt. Bei anhaltendem Fehler Speicher und Rechte prüfen.'],
         catalog_rate_limit: ['Rate limited. Wait before refreshing.', 'Abruf begrenzt. Vor Aktualisierung warten.'],
         catalog_network: ['Mullvad API connection failed', 'Mullvad-API nicht erreichbar'],
         catalog_unusable: ['No usable catalogue data', 'Keine nutzbaren Katalogdaten'],
@@ -290,6 +292,9 @@ window.mvUI = (() => {
         if (audit?.evidence_invalid) details.push(t(
             'Incomplete evidence. Keep affected clients offline and check the last trusted backup in isolation.',
             'Nachweise unvollständig. Betroffene Clients offline lassen und letzte vertrauenswürdige Sicherung isoliert prüfen.'));
+        if (audit?.evidence_uncertain) details.push(t(
+            'Previous client path unclear. Rotation blocked. Isolate affected clients and repeat each listed test on the current path.',
+            'Früherer Clientpfad unklar. Rotation gesperrt. Betroffene Clients isolieren und die angezeigten Tests auf dem aktuellen Pfad wiederholen.'));
         const scenarios = {normal:t('Normal','Normalbetrieb'),silent:t('Silent tunnel, gateway up','Stummer Tunnel, Gateway up'),
             down:t('Gateway down','Gateway ausgefallen'),restored:t('Restored','Wiederhergestellt'),
             review:t('Manual configuration review','Manuelle Konfigurationsprüfung')};

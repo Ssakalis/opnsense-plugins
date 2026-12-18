@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src/opnsense/scrip
 from main import Service
 from storage import Store
 from test_engine import A, ALL, Lab, PROFILE
+import routing
 import selection
 from xml.etree import ElementTree
 
@@ -35,7 +36,12 @@ class DashboardLab(Lab):
         raise AssertionError('dashboard refresh must never probe the tunnel')
 
     def audit(self, profile, inv):
-        return dict(fingerprint=self.fingerprint, probe_safe=True, errors=False,
+        parts = {k: routing._digest([k, self.fingerprint]) for k in (
+            'review_profile', 'review_interfaces', 'review_gateways', 'review_aliases', 'review_config')}
+        policy = routing._digest(parts)
+        parts.update(review_rules=routing._digest('rules'), review_nat=routing._digest('nat'))
+        return dict(fingerprint=routing._digest(parts), review_parts=parts, policy_id=policy,
+                    probe_safe=True, errors=False, counters={},
                     sources=['10.0.0.11/32', '10.0.0.12/32', 'fd00::/64'])
 
 
@@ -51,15 +57,18 @@ class DashboardTests(unittest.TestCase):
         self.key = self.service.save(dict(PROFILE, multihop=False))['id']
         row = self.lab.rows[self.key]
         row.update(paused=False, active=row['draft'].copy())
+        self.report = self.lab.audit(row['active'], {})
         self.state = dict(managed=self.lab.values, records=[
-            dict(scenario='review', family=f, device='admin', time=self.lab.now, fingerprint='lab', result='passed')
-            for f in (4, 6)
-        ])
+            self.record('review', f, 'admin', 'passed') for f in (4, 6)])
         self.store.write(self.key, self.state)
         self.sample = dict(runtime=dict(loaded_endpoint='8.8.8.1:51820'), time=self.lab.now - 2,
                            loss=0, jitter=1, ms=10, verified=True, status='healthy', extra='SENSITIVE')
         self.store.write(self.key, dict(checks=[self.sample],
                                         confirmed_exit=dict(host='de-xxx-wg-001', time=self.lab.now - 1)), True)
+
+    def record(self, scenario, family, device, result):
+        return routing.record(dict(scenario=scenario, family=family, device=device, result=result,
+                                   fingerprint=self.report['fingerprint']), self.report, self.lab.now)
 
     def card(self):
         result = self.service.request('dashboard', {})
@@ -104,6 +113,19 @@ class DashboardTests(unittest.TestCase):
                 self.assertFalse(card['can_rotate'])
                 self.assertEqual(self.store.path('refresh', False).read_bytes(), before)
             self.assertTrue(self.card()['can_rotate'])
+
+    def test_corrupt_retry_is_read_only_for_the_dashboard_and_index(self):
+        from catalog import Catalog
+        self.service.cache = Catalog(self.store.durable)
+        self.service.cache.backoff.write_text('untrusted-content')
+        before = {p: p.read_bytes() for d in (self.store.durable, self.store.run) for p in d.iterdir()}
+        index = self.service.index()
+        card = self.card()
+        self.assertEqual(index['catalog']['refresh_error'], 'catalog_retry_invalid')
+        self.assertEqual(card['schedule_status'], 'waiting_catalog')
+        self.assertFalse(card['can_rotate'])
+        self.assertNotIn('untrusted-content', json.dumps([index, card]))
+        self.assertEqual(before, {p: p.read_bytes() for d in (self.store.durable, self.store.run) for p in d.iterdir()})
 
     def test_dashboard_is_passive_and_minimal(self):
         before = {p: p.read_bytes() for d in (self.store.durable, self.store.run) for p in d.iterdir()}
@@ -156,6 +178,36 @@ class DashboardTests(unittest.TestCase):
             self.store.write(self.key, dict(self.state, managed={}))
             self.assertNotIn('quantum_suite', self.card())
 
+    def test_pq_recheck_updates_dashboard_and_index_without_changing_the_live_profile(self):
+        from test_protected_operations import ProtectedOperations
+        lab = ProtectedOperations()
+        self.addCleanup(lab.doCleanups)
+        lab.setUp()
+        runtime = dict(matches=True, quantum=True, quantum_suite='ML-KEM-1024 + HQC-256',
+                       loaded_endpoint='8.8.8.1:3015')
+        before = lab.service.row(lab.key)
+        with patch.object(lab.lab, 'snapshot', return_value=runtime):
+            for helper in ('unverified', 'verified', 'checking', 'failed', 'manual', 'incomplete'):
+                with self.subTest(helper=helper):
+                    lab.helper.return_value = helper
+                    allowed = helper in ('verified', 'manual')
+                    index = lab.service.index()
+                    card = lab.service.request('dashboard', {})['profiles'][0]
+                    self.assertEqual(index['quantum_available'], allowed)
+                    self.assertEqual(card['can_rotate'], allowed)
+                    self.assertEqual(card.get('rotate_block', ''), index['profiles'][0]['state']['actions']['rotate'])
+                    self.assertEqual(card['quantum_suite'], runtime['quantum_suite'])
+            lab.record('silent', 'A', 'leak')
+            for helper in ('unverified', 'verified'):
+                lab.helper.return_value = helper
+                card = lab.service.request('dashboard', {})['profiles'][0]
+                self.assertFalse(card['can_rotate'])
+                self.assertEqual(card['rotate_block'], lab.status()['actions']['rotate'])
+                self.assertNotEqual(card['rotate_block'], 'quantum_unavailable')
+        self.assertEqual(lab.service.row(lab.key), before)
+        self.assertFalse(lab.lab.actions)
+        self.assertFalse(lab.lab.exchanges)
+
     def test_dashboard_blocks_pending_draft_and_runtime_conflicts(self):
         self.lab.rows[self.key]['draft']['multihop'] = True
         item = self.card()
@@ -172,8 +224,7 @@ class DashboardTests(unittest.TestCase):
 
     def test_dashboard_expiry_and_failed_evidence(self):
         self.lab.alias_kind = 'network'
-        self.state['records'].append(dict(scenario='silent', family=4, device='A', time=self.lab.now,
-                                          fingerprint='lab', result='leak'))
+        self.state['records'].append(self.record('silent', 4, 'A', 'leak'))
         self.store.write(self.key, self.state)
         item = self.card()
         self.assertIsNone(item['evidence']['hosts4'])
@@ -254,8 +305,7 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(self.card()['rotate_block'], 'runtime_peer')
 
     def test_persistent_retest_required_after_raw_leak_expires_on_native_policy(self):
-        old = dict(scenario='silent', family=4, device='C', time=self.lab.now - 366 * 86400,
-                   fingerprint='lab', result='leak', manual=True)
+        old = dict(self.record('silent', 4, 'C', 'leak'), time=self.lab.now - 366 * 86400)
         self.state['records'].insert(0, old)
         self.store.write(self.key, self.state)
         before = self.store.path(self.key, False).read_bytes()

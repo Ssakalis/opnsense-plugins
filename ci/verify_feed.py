@@ -83,11 +83,46 @@ HISTORY = 'feed-history'
 UNCONFIRMED = {'unconfirmed': True}
 
 
-def archived(directory, channel):
+INDEX = 'inventory.json'
+
+
+def history_paths():
+    platforms = {**r.HISTORY_PLATFORMS, (r.CE, r.ARCH): r.ABI}
+    return {f'{ce}/{arch}/{channel}': (ce, abi, channel)
+            for (ce, arch), abi in platforms.items() for channel in r.CHANNELS}
+
+
+def history_index():
+    """Only acknowledge absence on the original, pre-inventory platform."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / INDEX
+        try:
+            download(BASE + '/' + HISTORY, path, 65536)
+        except HTTPError as error:
+            if error.code == 404 and set(r.HISTORY_PLATFORMS) == {(r.CE, r.ARCH)}:
+                return None
+            raise
+        data = r.read(path)
+    entries = json.loads(data)
+    paths = history_paths()
+    r.require(isinstance(entries, dict) and entries and entries.keys() <= paths.keys()
+              and all(isinstance(v, str) and (not v or re.fullmatch(r.HEX, v)) for v in entries.values())
+              and data == r.encode(entries), 'Invalid platform inventory')
+    for key in paths:
+        prefix = key.rsplit('/', 1)[0]
+        if prefix != f'{r.CE}/{r.ARCH}' or any(k.startswith(prefix + '/') for k in entries):
+            r.require(key in entries, 'Incomplete platform inventory')
+    return entries
+
+
+def archived(directory, channel, *, location=None):
     """Constrain historical metadata even when only copying it through another off."""
     path = directory / r.META
     try:
-        download(r.endpoint(BASE + '/' + HISTORY, channel), path, 65536)
+        location = location or f'{r.CE}/{r.ARCH}/{channel}'
+        ce, abi, expected_channel = history_paths()[location]
+        r.require(channel == expected_channel, 'Wrong archive channel')
+        download(f'{BASE}/{HISTORY}/{location}', path, 65536)
     except HTTPError as error:
         if error.code == 404:
             return None
@@ -96,7 +131,8 @@ def archived(directory, channel):
     if data == r.encode(UNCONFIRMED):
         return UNCONFIRMED
     manifest = json.loads(data)
-    target = r.signed_identity(manifest, channel, manifest['commit'], history=True)
+    target = r.signed_identity(manifest, channel, manifest['commit'], history=True, current_platform=False)
+    r.require((target['ce'], target['abi']) == (ce, abi), 'Unexpected archived platform')
     files = manifest['files']
     packages = {r.filename(target, name) for name in r.packages(target)}
     r.require(isinstance(files, dict) and len(files) <= 18 and packages | {r.PUB, 'meta.conf'} <= files.keys()
@@ -110,7 +146,14 @@ def archived(directory, channel):
 def observed(channel, fingerprint):
     """Read both surfaces. A normal active channel may predate the history feature."""
     with tempfile.TemporaryDirectory() as tmp:
-        live = signed_snapshot(Path(tmp), channel, fingerprint)
+        try:
+            live = signed_snapshot(Path(tmp), channel, fingerprint)
+        except HTTPError as error:
+            # signed_snapshot already handles a missing manifest. At this
+            # point only a required asset of an observed feed can be absent.
+            if error.code == 404:
+                raise ValueError('Incomplete deployed feed') from error
+            raise
     with tempfile.TemporaryDirectory() as tmp:
         record = archived(Path(tmp), channel)
     r.require(not live or not record or record == live, 'Pages history and active feed disagree')

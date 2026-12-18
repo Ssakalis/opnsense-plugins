@@ -67,6 +67,28 @@ function lab({url = 'https://test.invalid/', fail = '', confirm = true} = {}) {
     return {w,d,field,panel,submit,upload,posts,messages,reloads,selections};
 }
 
+test('067 an import finishing during the PQ busy state stays local until explicitly discarded',async t=>{
+    const l=lab();
+    t.after(()=>l.w.close());
+    const file=l.panel.querySelector('input[type=file]'), pending=Promise.withResolvers();
+    Object.defineProperty(file,'files',{value:[{size:config.length,text:()=>pending.promise}]});
+    const reading=file.onchange();
+    assert.ok(l.panel.unsaved());
+    l.panel.parentNode.inert=true;
+    pending.resolve(config);
+    await reading;
+    l.panel.parentNode.inert=false;
+    assert.ok(l.panel.open && l.panel.unsaved());
+    assert.equal(l.field('Private key').value,key);
+    assert.ok(!l.d.body.innerHTML.includes(key));
+    assert.equal(l.w.localStorage.length+l.w.sessionStorage.length,0);
+    l.panel.discard();
+    assert.equal(l.field('Private key').value,'');
+    assert.equal(l.panel.unsaved(),false);
+    assert.deepEqual(l.posts,[]);
+    assert.deepEqual(l.reloads,[]);
+});
+
 test('Native wizard creates one disabled peer and bound instance, never applies or posts to Rotator', async () => {
     const l = lab();
     await l.upload(config);

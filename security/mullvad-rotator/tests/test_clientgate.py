@@ -86,7 +86,8 @@ class ClientGate(unittest.TestCase):
 
     def pf(self, *args):
         if args == ('-v', '-s', 'Interfaces'):
-            return 'igb0\nigb1' + (' (skip)' if self.skip else '') + '\nlo0 (skip)\n'
+            listing = self.f.pf(*args)
+            return listing.replace('igb1\n', 'igb1 (skip)\n') if self.skip else listing
         if args == ('-si',):
             return f'Status: Enabled for 3 days\nState Table    Total    Rate\n  current entries            {len(self.states)}   \n'
         if args == ('-vvss',):
@@ -152,6 +153,110 @@ class ClientGate(unittest.TestCase):
         self.gate.release(dict(self.job, phase='opening'), self.inspect())
         self.assertEqual(self.f.lines, self.original)
 
+    def test_both_wan_orders_require_unique_filtered_bindings_before_hold(self):
+        self.dual()
+        plan = self.e.row['guard']
+        for order in (['wan', 'wan2'], ['wan2', 'wan']):
+            plan['uplinks'] = self.f.p['uplinks'] = order
+            for device in ('igb0', 'igb2'):
+                for replacement in ('', device + ' (skip)\n', device + '\n' + device + '\n',
+                                    device + ' (unknown)\n', 'igb9\n'):
+                    with self.subTest(order=order, device=device, replacement=replacement):
+                        def pf(*args):
+                            result = self.pf(*args)
+                            if args == ('-v', '-s', 'Interfaces'):
+                                return result.replace(device + '\n', replacement)
+                            return result
+
+                        self.gate.pf = pf
+                        report = routing.audit(self.f.p, self.inspect(), pf)
+                        self.assertTrue(report['errors'])
+                        self.assertFalse(report['probe_safe'])
+                        self.assertIsNone(report['guard_plan'])
+                        self.assertFalse(routing.guard_loaded(fw.LABEL, plan, self.inspect(), pf))
+                        self.assertFalse(routing.probe_safe(self.f.p, self.inspect(), fw.SRC, pf))
+                        self.job['fingerprint'] = report['fingerprint']
+                        with self.assertRaisesRegex(ValueError, 'gate_scope'):
+                            self.gate.arm(self.job, self.inspect())
+                        self.assertFalse(self.gate.pending())
+                        self.assertEqual(self.calls, [])
+
+    def test_filter_loss_on_hold_reload_never_kills_a_state_or_releases(self):
+        self.dual()
+
+        def pf(*args):
+            output = self.pf(*args)
+            if self.calls and args == ('-v', '-s', 'Interfaces'):
+                return output.replace('igb2\n', 'igb2 (skip)\n')
+            return output
+
+        self.gate.pf = pf
+        with self.assertRaisesRegex(ValueError, 'gate_scope'):
+            self.gate.arm(self.job, self.inspect())
+        self.assertEqual(self.gate.status(None), 'unconfirmed')
+        with self.assertRaisesRegex(ValueError, 'gate_scope'):
+            self.gate.release(dict(self.job, phase='opening'), self.inspect())
+        self.assertEqual(self.store.read(self.gate.key)['phase'], 'hold')
+        self.assertEqual(self.calls, ['hold'])
+        self.assertEqual(self.states, [CONTROL, TCP, PROBE, DNS, V6])
+
+    def test_all_local_addresses_are_ineligible_on_any_interface(self):
+        self.dual()
+        inv = self.f.inv
+        for iface in inv['interfaces']:
+            for address in ('192.0.2.10/24', '2001:0DB8:0002:0:0:0:0:10/64'):
+                with self.subTest(iface=iface['id'], address=address):
+                    iface['addresses'] = [address]
+                    with self.assertRaisesRegex(ValueError, 'gate_scope'):
+                        self.gate.arm(self.job, self.inspect())
+            iface['addresses'] = []
+        for vip in ('192.0.2.10', '::ffff:192.0.2.10', '2001:db8:2::10', 'corrupt'):
+            inv['local_addresses'] = [vip]
+            with self.assertRaisesRegex(ValueError, 'gate_scope'):
+                self.gate.arm(self.job, self.inspect())
+        inv['local_addresses'] = ['192.0.2.1/24', '2001:db8:2::1/64']
+        inv['servers'].append(dict(uuid='second', tunneladdress=['192.0.2.10/32']))
+        with self.assertRaisesRegex(ValueError, 'gate_scope'):
+            self.gate.arm(self.job, self.inspect())
+        self.assertEqual(self.calls, [])
+        self.assertFalse(self.gate.pending())
+        inv['servers'][-1]['tunneladdress'] = ['192.0.2.100/32']
+        self.gate.arm(self.job, self.inspect())
+        self.assertEqual(self.states, [CONTROL, PROBE])
+        self.assertEqual(self.gate.status(None), 'loaded')
+
+    def test_dhcp_during_state_read_prevents_first_removal(self):
+        self.dual()
+
+        def pf(*args):
+            data = self.pf(*args)
+            if args == ('-vvss',):
+                self.f.inv['interfaces'][1]['addresses'] = ['192.0.2.10/24']
+            return data
+
+        self.gate.pf = pf
+        with self.assertRaisesRegex(ValueError, 'gate_scope'):
+            self.gate.arm(self.job, self.inspect())
+        self.assertEqual(self.calls, ['hold'])
+        self.assertEqual(self.states, [CONTROL, TCP, PROBE, DNS, V6])
+        self.assertEqual(self.gate.status(None), 'unconfirmed')
+
+    def test_new_vip_stops_further_state_removals(self):
+        self.dual()
+
+        def pf(*args):
+            data = self.pf(*args)
+            if args[0] == '-k':
+                self.f.inv['local_addresses'] = ['2001:0db8:2:0::10']
+            return data
+
+        self.gate.pf = pf
+        with self.assertRaisesRegex(ValueError, 'gate_scope'):
+            self.gate.arm(self.job, self.inspect())
+        self.assertEqual(self.calls, ['hold', '0123456789abcdef/5a4b3c2d'])
+        self.assertEqual(self.states, [CONTROL, PROBE, DNS, V6])
+        self.assertEqual(self.gate.status(None), 'unconfirmed')
+
     def test_partial_or_ambiguous_reload_precedes_state_effects(self):
         self.dual()
         for failure in ('partial', 'shadow', 'ignore', 'wan', 'lost'):
@@ -205,7 +310,8 @@ class ClientGate(unittest.TestCase):
 
     def test_unparseable_ambiguous_or_incomplete_state_tables_are_not_empty(self):
         for text in (None, 'unreadable', TCP.split('   id:')[0], TCP.replace('abcdef', 'xyz'),
-                     TCP + TCP, TCP.replace('<-', '->'), DNS.replace('192.0.2.10', '??'),
+                     TCP + TCP, TCP[:-1], TCP.replace('<-', '->'), DNS.replace('192.0.2.10', '??'),
+                     DNS.replace('10.67.9.4', '192.0.2.10'),
                      ''.join(TCP.replace('0123456789abcdef', f'{n:016x}') for n in range(1, 130))):
             with self.assertRaisesRegex(ValueError, 'gate_states'):
                 clientgate.state_ids(text, ['192.0.2.10'], 'igb1', {'wg7'})

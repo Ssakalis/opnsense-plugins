@@ -32,6 +32,36 @@ function uniqueRow(array $rows, string $key, mixed $value): ?array
     return $found;
 }
 
+/** Recheck native assignment and address ownership right at the filter reload.
+ * The PF interface flags and loaded rules are verified separately by the worker.
+ */
+function checkGuardScope(array $inv, array $guard, ?string $tunnel = null): void
+{
+    $required = [$guard['lan'], ...$guard['uplinks']];
+    if ($tunnel !== null) {
+        $required[] = $tunnel;
+    }
+    foreach ($required as $name) {
+        $row = uniqueRow($inv['interfaces'], 'id', $name);
+        if (
+            !$row || !$row['enabled'] || !$row['present'] || $row['skip_pf'] ||
+            !uniqueRow($inv['interfaces'], 'device', $row['device'])
+        ) {
+            throw new Refusal('gate_scope');
+        }
+    }
+    $clients = array_map('inet_pton', $guard['sources']);
+    foreach ($inv['local_addresses'] as $address) {
+        $ip = @inet_pton($address);
+        if (
+            $ip === false || in_array($ip, $clients, true) ||
+            (str_starts_with($ip, str_repeat("\0", 10) . "\xff\xff") && in_array(substr($ip, 12), $clients, true))
+        ) {
+            throw new Refusal('gate_scope');
+        }
+    }
+}
+
 function triple(array $peer): array
 {
     $port = $peer['serverport'] ?? null;

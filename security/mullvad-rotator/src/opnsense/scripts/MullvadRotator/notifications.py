@@ -34,7 +34,7 @@ REASONS = {
     'dns_native_required', 'guard_rule_conflict', 'quantum_verify',
     'rescue_limit', 'rescue_cooldown', 'outage_unconfirmed',
     'manual_review_required', 'recovery_target',
-    'catalog_network', 'catalog_rate_limit', 'catalog_http', 'catalog_schema', 'catalog_unusable',
+    'catalog_network', 'catalog_rate_limit', 'catalog_retry_invalid', 'catalog_http', 'catalog_schema', 'catalog_unusable',
     'catalog_changed', 'catalog_shrunk', 'catalog_corrupt', 'catalog_empty', 'catalog_size',
     'catalog_encoding', 'catalog_invalid_rows', 'catalog_missing',
     'manual', 'failed', 'degraded', 'unverifiable', 'cooldown', 'repair_limit', 'repair_cooldown',
@@ -205,9 +205,51 @@ def catalog_due(eng, day):
 
 def _rebuild(eng, key, reason, when):
     """Reconstruct only the native warning. Never repeat an external delivery."""
-    if reason in REASONS and type(when) is int and eng.store.read(key, True).get('reason') != reason:
+    old = eng.store.read(key, True)
+    if reason in REASONS and type(when) is int and (old.get('reason'), old.get('time')) != (reason, when):
         eng.store.write(key, dict(event='problem', reason=reason, time=when, profile=eng.key[:8],
                                   message=TITLES['problem'] + ' (' + reason + ')'), True)
+
+
+def _guard_incident(state, job, now):
+    # 0.6.6 used the shared problem slot. Bind only a warning that arose
+    # during this validated, still-open transaction.
+    if 'guard' not in state and state.get('problem') == 'guard_unconfirmed':
+        start, when = job.get('time'), state.get('problem_at')
+        if type(start) is int and type(when) is int and start <= when <= now:
+            state['guard'] = dict(tx=job['restore'], time=when)
+            for field in ('problem', 'problem_at', 'since'):
+                state.pop(field, None)
+    return state.get('guard', {})
+
+
+def _close_guard(eng, job):
+    state = eng.store.read(_key(eng))
+    guard = _guard_incident(state, job, eng.now())
+    if guard and guard.get('tx') != job['restore']:
+        return
+    # After a crash before dispatch, reconcile can have reconstructed just
+    # the local bell at the journal's original time.
+    when = guard.get('time', job.get('time'))
+    alarm = eng.store.read(_bell(eng), True)
+    if type(when) is int and alarm.get('reason') == 'guard_unconfirmed' and alarm.get('time') == when:
+        eng.store.write(_bell(eng), None, True)
+        p = eng.row.get('active') or {}
+        if (not eng.row['paused'] and 'native' in p.get('notify_channels', ())
+                and 'problem' in p['notify_events']):
+            _rebuild(eng, _bell(eng), state.get('problem'), state.get('problem_at'))
+    if guard:
+        state.pop('guard')
+        eng.store.write(_key(eng), state)
+
+
+def guard_confirmed(eng, job):
+    """Only invoked after verified PF and the durable confirmed journal phase."""
+    try:
+        _close_guard(eng, job)
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        # A broken notification file cannot hold up an authenticated recovery.
+        syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator guard notification unavailable')
 
 
 def _journal_notice(eng, state, local):
@@ -260,14 +302,17 @@ def reconcile(eng):
         if not eng.guard_pending():
             _journal_notice(eng, state, local)
         elif local:
-            if state.get('problem') == 'guard_unconfirmed':
+            if not state.get('guard') and state.get('problem') == 'guard_unconfirmed':
                 _rebuild(eng, _bell(eng), 'guard_unconfirmed', state.get('problem_at', state.get('since')))
             else:
                 # The worker may have died before dispatch. A validated
                 # uncertain guard journal is itself evidence of this warning.
                 from guardops import GuardChange
                 job = GuardChange(eng).read()
-                if job['phase'] == 'uncertain':
+                guard = state.get('guard', {})
+                if guard.get('tx') == job['restore']:
+                    _rebuild(eng, _bell(eng), 'guard_unconfirmed', guard.get('time'))
+                elif job['phase'] == 'uncertain':
                     _rebuild(eng, _bell(eng), 'guard_unconfirmed', job.get('time'))
     except (OSError, ValueError, TypeError, AttributeError, KeyError):
         syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator local notification unavailable')
@@ -325,7 +370,7 @@ def _summary(eng, zone, state, p):
     return dict(event='summary', start=start, end=end, **counts)
 
 
-def _transition(eng, action, error, state):
+def _transition(eng, action, error, state, now):
     """Inspect final state only, after commit/rollback. Ignore stale job attempts."""
     if action not in ('watchdog', 'activate', 'rotate', 'scheduled', 'manual', 'restore', 'recover',
                       'reassign', 'guard', 'guard_recover'):
@@ -335,14 +380,17 @@ def _transition(eng, action, error, state):
     if reason in ('revision_changed', 'already_ran', 'paused', 'busy', 'activation_required'):
         return None
     if action in ('guard', 'guard_recover') and not reason and not eng.guard_pending():
-        # A confirmed filter clears this specific alarm. It doesn't establish
-        # that any VPN connection is healthy.
-        if state.get('problem') == 'guard_unconfirmed':
-            for field in ('problem', 'problem_at', 'since'):
-                state.pop(field, None)
-        if eng.store.read(_bell(eng), True).get('reason') == 'guard_unconfirmed':
-            eng.store.write(_bell(eng), None, True)
+        # The filter transaction already closed its own incident. Its success
+        # never proves the tunnel healthy.
         return None
+    if reason == 'guard_unconfirmed' and eng.store.path('guard-' + eng.key, False).exists():
+        from guardops import GuardChange
+        job = GuardChange(eng).read()
+        guard = _guard_incident(state, job, now)
+        if guard.get('tx') == job['restore']:
+            return None
+        state['guard'] = dict(tx=job['restore'], time=now)
+        return dict(event='problem', reason=reason)
     if not reason and watch:
         if watch.get('reason') == 'grace':
             return None
@@ -360,8 +408,8 @@ def _transition(eng, action, error, state):
             if 'native' in p['notify_channels'] and 'problem' in p['notify_events']:
                 _rebuild(eng, _bell(eng), code, state.get('problem_at', state.get('since')))
             return None
-        state.setdefault('since', eng.now())
-        state['problem_at'] = eng.now()
+        state.setdefault('since', now)
+        state['problem_at'] = now
         state['problem'] = code
         return dict(event='problem', reason=code)
     history = eng.state.get('history')
@@ -377,8 +425,8 @@ def _transition(eng, action, error, state):
         state.pop('problem_at', None)
         event = dict(event='recovery')
         since = state.pop('since', None)
-        if type(since) is int and since < eng.now():
-            event['incident_seconds'] = eng.now() - since
+        if type(since) is int and since < now:
+            event['incident_seconds'] = now - since
         return event
     if new and action != 'watchdog' and latest.get('old') != latest.get('new'):
         return dict(event='rotation')
@@ -436,7 +484,7 @@ def _dispatch(eng, action, error, zone):
         state['catalog'] = dict(day=day, reason=code, time=now)
         data = dict(event='problem', reason=code)
     else:
-        data = _transition(eng, action, error, state)
+        data = _transition(eng, action, error, state, now)
     if state != before:
         # Mark attempts before any external sends, including after process restart.
         eng.store.write(_key(eng), state)

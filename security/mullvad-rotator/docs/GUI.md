@@ -307,6 +307,16 @@ Bestätigung ausschließlich eine lokale Nachprüfung aus. Dafür sind dieselben
 für die Installation nötig. Der Helfer bleibt bis zum Erfolg gesperrt. Die Prüfung
 aktiviert die Quantenresistenz nicht und ändert kein laufendes Profil.
 
+Ab 0.6.7 lässt sich auch ein bereits verifiziertes Paket erneut prüfen. Nach
+Erfolg oder Fehler liest der Rotator den Status des gewählten Profils neu ein.
+Ungespeicherte Eingaben, die manuelle Serverwahl und der offene Tunnel-Assistent
+bleiben erhalten. Das Dashboard übernimmt die Entscheidung bei seiner nächsten
+Aktualisierung. **Paket verifiziert** bestätigt das Paket. Für **Jetzt rotieren**
+prüft der Rotator zusätzlich die Rechte, die Client-Befunde, den Katalog und
+den Tunnel. Bleibt die Aktion nach einer Zeitüberschreitung oder einem externen
+Profilwechsel gesperrt, die Eingaben sichern und **Neu laden** wählen. Vor
+einer weiteren Prüfung den aktuellen Paketstatus kontrollieren.
+
 Nach einem Installationsabbruch unterscheidet 0.6.6 zwei Fälle.
 
 * **Installation unterbrochen** ohne Registrierung und ohne verbliebene Dateien erlaubt
@@ -402,6 +412,21 @@ The profile tests reorder replies and delay confirmations, reject timeouts, remo
 and mixed revisions, and assert the profile UUID, revision and target of each POST.
 They also cover interrupted filter changes, blocked package helpers and explicit reassignment
 of a retired server while a profile is paused.
+
+Since 0.6.7, **Recheck package** is also available for a verified package with
+configuration and firmware permissions. After success or failure the page reads
+the current authorization for the selected profile and revision. Unsaved fields,
+manual relay selections and the open tunnel wizard stay intact. The widget updates
+on its next refresh. **Package verified** alone cannot enable rotation. Check the
+client findings, catalogue, tunnel and permissions. If a timeout or external
+revision change prevents a complete status update, preserve your edits, choose
+**Reload** and check the package status before retrying.
+
+The offline Chromium test in `tests/mobile.cjs` exercises six mobile sizes and a
+desktop viewport in both languages and both themes. It checks keyboard focus,
+edited fields and exactly one request per confirmation on narrow and wide layouts,
+both when verification succeeds and when the next check fails.
+The responses are synthetic. Testing on physical devices remains separate.
 
 For the native markup check, set `OPNSENSE_CORE` to an extracted CE source checkout, as in
 [Adapter.md](Adapter.md). Install PHP CLI with Phalcon, SimpleXML and gettext. This loads

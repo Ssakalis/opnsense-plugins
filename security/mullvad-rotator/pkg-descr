@@ -11,6 +11,13 @@ quantum resistance is off by default and intended for lab use only.
 Plugin Changelog
 ================
 
+0.6.7
+
+* Keep unresolved client checks across cosmetic changes and upgrades.
+* Verify filtering and runtime during recovery. Preserve repair limits.
+* Protect scheduled checks, measurement history and package maintenance.
+* Refresh action permissions after checking the optional helper.
+
 0.6.6
 
 * Keep unresolved client failures after history cleanup. Require a

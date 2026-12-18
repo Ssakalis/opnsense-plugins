@@ -82,6 +82,30 @@ class ProtectionScope(unittest.TestCase):
                 self.assertFalse(routing.reusable([], now, self.saved))
                 self.f.lines.insert(i, rule)
 
+    def test_native_mapping_and_each_configured_vti_layer_need_independent_proof(self):
+        iface = self.f.inv['interfaces'][1]
+        iface['device'] = 'ipsec42'
+        iface['filter_layers'] = ['enc0']
+        self.f.lines = [line.replace('igb2', 'ipsec42') for line in self.f.lines]
+        self.f.nat = [line.replace('igb2', 'ipsec42') for line in self.f.nat]
+        original = self.f.pf
+        self.f.pf = lambda *a: original(*a) + (layer if a == ('-v', '-s', 'Interfaces') else '')
+        for layer in ('', 'enc0 (skip)\n', 'enc0\nenc0\n'):
+            with self.subTest(layer=layer):
+                report = self.report()
+                self.assertFalse(report['guard_loaded'])
+                self.assertIsNone(report['guard_plan'])
+                self.assertTrue(report['errors'])
+                self.assertTrue(all(not r['loaded'] for r in report['wan_guards'] if r['uplink'] == 'wan2'))
+        layer = 'enc0\n'
+        self.assertTrue(self.report()['guard_loaded'])
+        for change in (dict(skip_pf=True), dict(present=False)):
+            iface.update(change)
+            self.assertFalse(self.report()['guard_loaded'])
+            iface.pop(next(iter(change)))
+        self.f.inv['interfaces'].append(dict(iface, id='opt42'))
+        self.assertFalse(self.report()['guard_loaded'])
+
     def test_absent_binding_or_different_guard_cannot_reuse_proof(self):
         self.f.inv['guards'].clear()
         now = self.report()

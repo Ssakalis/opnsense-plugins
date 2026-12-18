@@ -1,4 +1,5 @@
 """Deterministic FreeBSD command fixtures. No network or appliance required."""
+from contextlib import contextmanager
 from datetime import datetime
 import json
 from pathlib import Path
@@ -230,6 +231,22 @@ class ExitSocketTests(unittest.TestCase):
 class RuntimeTests(unittest.TestCase):
     def setUp(self):
         self.lab = Lab()
+
+    def test_partial_or_mixed_runtime_read_never_proves_ownership(self):
+        lab = self.lab
+        self.assertTrue(lab.probes.snapshot(lab.p, lab.inv, FIELDS)["matches"])
+        for field, response in (("latest-handshakes", None), ("latest-handshakes", "other 0"),
+                                ("latest-handshakes", "public -1"), ("transfer", None),
+                                ("transfer", "public 1"), ("transfer", "public 1 -2"),
+                                ("transfer", "other 0 0"), ("transfer", "public ? ?")):
+            with self.subTest(field=field, response=response):
+                def command(args, timeout):
+                    return response if args[-1] == field else lab.command(args, timeout)
+
+                with patch.object(lab.probes, "command", command):
+                    runtime = lab.probes.snapshot(lab.p, lab.inv, FIELDS)
+                self.assertFalse(runtime["matches"])
+                self.assertFalse(runtime.get("quantum"))
 
     def test_hybrid_suite_requires_current_session_and_loaded_endpoint(self):
         lab = self.lab
@@ -467,6 +484,26 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual({call[-2] for call in lab.sent()}, {"198.51.100.10"})
         self.assertEqual({row["ms"] for row in result.values()}, {12})
 
+    def test_deadline_is_rechecked_after_generation_lock_before_route_and_ping(self):
+        lab = self.lab
+        rows = [dict(country_code="SE", hostname="entry", ipv4_addr_in=ENDPOINT)]
+        for times, expected in (([45], []), ([0, 45], [1.5]), ([44, 44.75], [1, 0.25])):
+            with self.subTest(generation_lookup_seconds=times):
+                clock = 0
+                ticks = iter(times)
+                lab.probes.monotonic = lambda: clock
+
+                @contextmanager
+                def start():
+                    nonlocal clock
+                    clock = next(ticks)
+                    yield
+
+                with patch.object(lab.probes, 'command', wraps=lab.command) as command:
+                    result = lab.probes.measure(lab.p, lab.inv, probes.ProbeBatch(rows, start), NOW)
+                self.assertEqual([call.args[1] for call in command.call_args_list], expected)
+                self.assertEqual(result['entry']['sent'], 3 if len(expected) == 2 else 0)
+
     def test_budget_and_unsafe_entry_skip(self):
         lab = self.lab
         rows = [{"hostname": "bad", "country_code": "DE", "ipv4_addr_in": "10.3.4.5"}]
@@ -571,6 +608,45 @@ class MeasurementProgress(unittest.TestCase):
         # No sample cursor required if the entire eligible pool fits.
         self.assertEqual(before, f.store.path(f.key, False).read_bytes())
 
+    def test_wan_requires_complete_identity_but_survives_catalogue_reordering(self):
+        f = self.f
+        server = self.pool[1]
+        host = server['hostname']
+        self.assertTrue(f.edit(entry_hosts=[host])['ok'])
+        self.assertEqual(f.act('measure')[host]['ms'], 12)
+        server['city_name'] = 'Display only'
+        self.pool.reverse()
+        f.lab.version = 'new'
+        self.assertEqual(f.act('preview')['ranked'][0]['entry_ms'], 12)
+        for field in ('relay', 'wan', 'outer', 'multihop', 'ipv6', 'targets', 'quantum'):
+            with self.subTest(missing=field):
+                eng = f.eng()
+                del eng.live['entries'][host][field]
+                self.assertIsNone(eng.rank(self.pool, None, False)[0]['entry_ms'])
+        server['pubkey'] = self.pool[0]['pubkey']
+        self.pool.pop(0)
+        f.lab.version = 'rekey'
+        self.assertIsNone(f.act('preview')['ranked'][0]['entry_ms'])
+
+    def test_multihop_progress_and_de_filter_are_independent_of_single_hop(self):
+        f = self.f
+        allowed = ['DE', 'AT', 'CH']
+        self.assertTrue(f.edit(entry_countries=allowed)['ok'])
+        single = set(f.act('measure'))
+        self.assertEqual(len(single), 24)
+        self.assertTrue(f.edit(multihop=True, exit_countries=['CH'])['ok'])
+        # Swiss entries cannot form a two-country path with a Swiss exit.
+        eligible = {r['hostname'] for r in self.pool if r['country_code'] in ('DE', 'AT')}
+        self.assertEqual(set(f.act('measure')), eligible)
+        self.assertTrue(f.edit(exit_countries=['BE'])['ok'])
+        self.assertEqual(set(f.act('measure')), single)
+        self.assertEqual(sorted(f.store.read(f.key)['sample_v1'].values()), [1, 1])
+        f.restart()
+        self.assertTrue(f.edit(multihop=False)['ok'])
+        self.assertEqual(single | set(f.act('measure')), {
+            r['hostname'] for r in self.pool if r['country_code'] in allowed})
+        self.assertEqual(sorted(f.store.read(f.key)['sample_v1'].values()), [1, 2])
+
     def test_catalogue_changed_mid_measurement_discards_batch(self):
         f = self.f
         measurements = f.act('measure')
@@ -605,6 +681,37 @@ class MeasurementProgress(unittest.TestCase):
         self.assertEqual(f.store.path(f.key, False).read_bytes(), state)
         again = set(f.act('measure'))
         self.assertFalse(first & again)
+
+    def test_worker_progress_after_partial_send_but_not_local_errors_or_full_timeout(self):
+        f = self.f
+        first = probes.sample(self.pool, 0)
+        next_names = {r['hostname'] for r in probes.sample(self.pool, 1)}
+        first_names = {r['hostname'] for r in first}
+        self.assertNotEqual(first_names, next_names)
+        # A local command timeout is not evidence that all three probes were sent.
+        with patch.object(self.network.probes, '_ping', return_value=None):
+            errors = f.act('measure')
+        self.assertEqual(set(errors), first_names)
+        self.assertEqual({r['probe_status'] for r in errors.values()}, {'error'})
+        self.assertNotIn('sample_v1', f.store.read(f.key))
+        f.restart()
+        with patch.object(self.network.probes, 'monotonic', side_effect=[0] + [45] * 24):
+            skipped = f.act('measure')
+        self.assertEqual(set(skipped), first_names)
+        self.assertFalse(self.network.calls)
+        self.assertNotIn('sample_v1', f.store.read(f.key))
+        # One complete transmission, even without replies, commits exactly one visit.
+        self.network.routes = {r['ipv4_addr_in']: 'wg7' for r in first[1:]}
+        self.network.failed.add(first[0]['ipv4_addr_in'])
+        job = f.service.request('measure', dict(id=f.key, rev=f.eng().row['rev']))['job']
+        f.service.worker(job)
+        self.assertEqual(f.service.job(job)['status'], 'done')
+        self.assertEqual([c[-1] for c in self.network.sent()], [first[0]['ipv4_addr_in']])
+        self.assertEqual(list(f.store.read(f.key)['sample_v1'].values()), [1])
+        f.restart()
+        self.network.routes.clear()
+        self.assertEqual(set(f.act('measure')), next_names)
+        self.assertEqual(list(f.store.read(f.key)['sample_v1'].values()), [2])
 
     def test_only_fresh_allowed_entries_after_filter_or_catalogue_change(self):
         f = self.f

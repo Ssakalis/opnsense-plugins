@@ -82,7 +82,7 @@ Bei einem bestätigten Wechsel speichert das Plugin lokal die bisherigen Hostnam
 
 Unter **Rotation** das bisherige Ziel kontrollieren und den Ersatz ausdrücklich auswählen. Eine Pause bleibt erhalten. Die öffentliche IP kann wechseln, Verbindungen können abbrechen. Die Prüfung verwendet den zulässigen Weg zum neuen Entry. Nur ein geprüfter Datenpfad mit erwartetem Exit und unverändertem Schutz gilt als Erfolg. Bei fehlender Bestätigung bleibt das Journal offen. Der Worker schreibt keinen entfallenen Server zurück.
 
-Nach Behebung der Ursache kann ein Administrator in der isolierten VM den **einen** kritischen Vorgang an der lokalen Root-Konsole fortsetzen. Vorher Revision aus `status/index`, Profil-ID, geladenes Ziel, Sicherung und Zeitfenster prüfen. Ein gesperrtes Paar muss die Sperrzeit abwarten. Bei Wiederzuordnung muss das bereits geschriebene Ziel tatsächlich geladen sein. Ein verifiziertes PQ-Journal kann nach Sitzungsverlust die gesicherte Sitzung neu aushandeln. Bei anderen Vorgängen ist auch eine echte gezielte Rücknahme möglich.
+Nach Behebung der Ursache kann ein Administrator in der isolierten VM den **einen** kritischen Vorgang an der lokalen Root-Konsole fortsetzen. Vorher Revision aus `status/index`, Profil-ID, geladenes Ziel, Sicherung und Zeitfenster prüfen. Ein gesperrtes Paar muss die Sperrzeit abwarten. Bei einer Wiederzuordnung muss der laufende Peer eindeutig feststehen. Ab 0.6.7 kann die Konsole das bereits gespeicherte Ziel unter wirksamer Clientsperre anwenden, wenn noch der belegte Vorgänger läuft. Ein verifiziertes PQ-Journal kann nach Sitzungsverlust die gesicherte Sitzung neu aushandeln. Bei anderen Vorgängen ist auch eine echte gezielte Rücknahme möglich.
 
 ```sh
 /usr/local/bin/python3 -B /usr/local/opnsense/scripts/MullvadRotator/main.py resume-journal "$PROFILE_UUID" "$PROFILE_REV"
@@ -118,6 +118,28 @@ Vor dem Upgrade Konfiguration und das vollständige private Verzeichnis unter `/
 
 Bereits vor dem Upgrade verdrängte oder gelöschte Befunde sind nicht rekonstruierbar. Bei unklarer Historie die geschützten Geräte unabhängig isolieren, die Regeln nachlesen und den [geführten Client- und Ausfalltest](Lab.md) je Gerät, Szenario und Familie wiederholen. Einen offenen Fehler nur mit dem passenden aussagekräftigen Retest auf dem betroffenen Pfad klären. Danach die erforderliche manuelle Konfigurationsprüfung wiederholen. Bei beschädigter Nachweisdatei eine intakte Sicherung verwenden. Keine Freigabe durch Dateilöschung erzeugen.
 
+### Entscheidungsgrundlagen für die Wiederaufnahme ab 0.6.7
+
+Vor jeder Aktion prüft der Worker erneut, ob Journal, Profilrevision, Instanz, gebundener Peer und gespeicherter Schutz zusammenpassen. Sobald das Journal die native Revision enthält, gilt sie auch für normale Wechsel ohne zusätzliche Clientsperre. Bei verlorener Schreibantwort rekonstruiert der Adapter die vorige Revision auf einer privaten XML-Kopie. Dabei ersetzt er nur die drei geänderten Peer-Felder. Jede weitere relevante Abweichung stoppt den Vorgang. Eine positive Statusanzeige erteilt keine Berechtigung.
+
+| Phase und gespeicherter Peer | Nachgewiesene Laufzeit | Sperre, Budget und nächster Schritt |
+|---|---|---|
+| `prepared`, Vorgänger unverändert | Vorgänger | Ohne Peer-Änderung abschließen. Bereits gebuchte Versuche bleiben verbraucht. Bei abgebrochenem Ersatz bleibt der frühere Vorgang unter seiner Sperre offen. |
+| `prepared` nach verlorener Antwort oder `written`, Ziel gespeichert | Vorgänger oder Ziel | Native Revision prüfen. Nur der bestätigte Vorgänger oder das eigene Ziel erlauben die Fortsetzung. Ein gespeichertes Ziel gilt erst nach Anwendung und erfolgreicher Prüfung als aktiv. |
+| `applied` oder vor dem Zurückschreiben in `rollback`, Ziel gespeichert | Eigener Peer | Zulässigkeit des Vorgängers im aktuellen Katalog und Paarsperren prüfen. Ist die Rücknahme unzulässig, Clientsperre anfordern und in PF prüfen. Erst danach dasselbe Ziel erneut prüfen oder einen anderen Ersatz ausdrücklich bestätigen. |
+| `rollback` nach verlorener Antwort oder `reverted`, Vorgänger gespeichert | Ziel oder Vorgänger | Den weiterhin zulässigen Vorgänger nur bei Bedarf anwenden. Vor Abschluss den Rückweg prüfen. |
+| `parked` oder `resuming` | Belegter inaktiver PQ-Platzhalter oder gebundene Sitzung | Clientsperre halten. Für eine neue Sitzung den Helfer prüfen. Für ein anderes zulässiges Ziel einen neuen Versuch bestätigen. |
+| `verified` oder `opening`, Ziel gespeichert | Gebundenes Ziel | Unklare Öffnung zunächst wieder absichern. Erst nach aktueller Prüfung von Peer, Tunnel, vorgeschriebenem Prüfweg, Exit und Filter freigeben. |
+| `restored` oder passende dauerhafte Abschlussquittung | Zugeordneter Endzustand | Zuordnung und Budget erneut abgleichen. Nur den ausstehenden Abschluss nachholen. |
+
+Fehlt der Nachweis für die Laufzeit, eine bereits gespeicherte Revision, das Reparaturbudget oder den zuständigen Vorgang, bleibt das Journal erhalten. Eine angeforderte Sperre und eine vorhandene Markierung sind jeweils **kein Nachweis für die Filterwirkung**. Bei fehlendem Nachweis den Testclient unabhängig isolieren. Während einer unterbrochenen Öffnung kann das Gerät bereits Verkehr senden. Erst die erneute Prüfung im Labor erlaubt das Aufheben der unabhängigen Isolation.
+
+Ein offener Wiederzuordnungsversuch aus 0.6.5 kann noch ohne temporäre Clientsperre vorliegen. Bei einer teilweisen Übernahme durch 0.6.6 kann die Sperre bereits angelegt sein, während die Zuordnung zum kritischen Vorgang fehlt. Die Konsole ordnet ausschließlich einen eindeutig belegten fehlgeschlagenen Versuch dem zugehörigen Journal zu. Dafür müssen unter anderem der letzte bestätigte Peer, die Fehlerhistorie, die ursprüngliche Buchung, die aktive Konfiguration und das laufende Ziel übereinstimmen. Die frühere native Revision lässt sich bei diesen Altdaten nicht nachträglich beweisen. Bei der Übernahme bindet der Worker den aktuellen Stand. Eine erfolglose erste Exit-Prüfung lässt Sperre und Zuordnung für die nächste Prüfung bestehen. Fehlen die historischen Belege oder widersprechen sie sich, die unabhängige Isolation beibehalten und den letzten vollständigen, konsistenten VM-Stand untersuchen.
+
+### Wenn Clientbefund und Peer-Journal gleichzeitig offen sind
+
+Ein erforderlicher Retest für den aktuellen Pfad sperrt auch die Wiederaufnahme. Während ein Peer-Journal offen ist, lehnt der Worker neue Regelprüfungen und Clientprotokolle mit `recovery_required` ab. Das verhindert nachträgliche Freigaben mitten im Vorgang. Es gibt dann keinen direkten Retest in der Oberfläche. Betroffene Clients unabhängig isoliert lassen und eine nachweislich intakte, zusammengehörige Sicherung vor dem Vorgang offline wiederherstellen. Fehlt diese, den Vorfall mit der zuständigen Administration klären und gesperrt bleiben. Erst nach Klärung und ohne offenes Journal die Clienttests und das Review wiederholen. Einen unabhängigen Altbefund auf einem anderen Pfad bewahrt auch ein zulässiger Wiederanlauf.
+
 ### Bedienung der lokalen Wiederherstellung
 
 Ausschließlich als Administrator über eine unabhängige lokale Konsole vorgehen. Die Shell-Variablen für Profil-ID und aktuelle Revision aus der eigenen gesicherten Statusansicht übernehmen. Geladenen Peer, aktive Instanz, ursprünglichen Schutz und betroffene Clients abgleichen. Der Katalog muss frisch sein. Bei unbestätigter Sperre die Clients zuerst physisch oder über die isolierte Laborumgebung trennen. Keine fremden PF-States, Konfigurationen oder Schlüssel in Diagnoseausgaben kopieren.
@@ -142,3 +164,37 @@ if [ -n "${EXIT:-}" ]; then set -- "$@" "$EXIT"; fi
 ```
 
 Nach jedem Schritt das JSON-Ergebnis lesen, Übersicht neu laden und Kontrolltunnel, effektive MTU, PQ-Zuordnung, neuen Ausgang, normale WAN-Sperren und Testgerät getrennt prüfen. Erst nach dokumentierter Prüfung die unabhängige Isolation beenden. Bei `journal_changed`, `revision_conflict` oder `external_change` die Unterbrechung anhand der Sicherung untersuchen. Niemals eine alte Bestätigung wiederverwenden.
+
+## Paketwartung ab 0.6.7
+
+Die Vorab-Hooks sperren neue Aufträge und warten auf laufende Worker. Bei offener Clientsperre warnt der Ausbau. Der Paketmanager kann trotz dieser Warnung fortfahren. Solange der Ausgang unklar ist, bleiben Tick, Startwiederherstellung und Schreibvorgänge blockiert. Die Wartungsmarke überdauert den Verlust flüchtiger Daten. Sie hat keine Zeitfreigabe und beweist keine Paketfilterwirkung. Ein erfolgreicher Ersatz schließt seine eigene Wartung ab. Ein fehlgeschlagener Nachlauf muss zuerst geklärt werden.
+
+1. Unabhängige Konsole verwenden und betroffene Clients außerhalb der Firewall isolieren. Die Anzeige des Paketmanagers, Protokoll und laufende Prozesse prüfen. Bei laufendem, teilweise abgeschlossenem oder unbekanntem Ausbau gesperrt bleiben. Bei fehlenden Dateien zum vollständigen gesicherten VM-Stand zurückkehren. Bei entferntem Plugin fehlt dessen Schutz beim nächsten Filteraufbau.
+2. Nur wenn der Ausbau nachweislich abgebrochen wurde und das bisherige Paket vollständig installiert blieb, als root die ursprüngliche Version, Herkunft und Integrität prüfen. Das Beispiel gilt exakt für 0.6.7. Bei anderer Version deren Verfahren verwenden.
+
+```sh
+pkg info os-mullvad-rotator
+pkg check -s os-mullvad-rotator
+```
+
+3. Bei passendem Ergebnis und administrativ bestätigtem Abbruch den folgenden Befehl einzeln ausführen. Er verlangt exklusiven Zugang, eine eigene Ausbaumarke, einen ruhenden Paketmanager und ein unverändertes geprüftes Paket. Er protokolliert die Bestätigung lokal. Beim Fehlschlag gesperrt bleiben. Weder fremde Marken noch Journale bearbeiten.
+
+```sh
+/usr/local/bin/python3 -B /usr/local/opnsense/scripts/MullvadRotator/main.py resume-package 0.6.7 --confirm-aborted
+```
+
+   Gab es schon vor dem Ausbau eine Wartungsmarke, bleibt auch nach Verlust des Laufzeitverzeichnisses eine eigene Sperre bestehen. Der obige Befehl reicht dafür nicht. Den ursprünglichen Besitzer und den Abschluss seines Vorgangs unabhängig nachweisen. Nur wenn auch dessen Marke nicht mehr vorhanden ist, bei belegtem Abbruch und intaktem Paket zusätzlich `--confirm-prior-ended` an den Befehl anhängen. Ohne diesen Nachweis zum zusammengehörigen Snapshot zurückkehren.
+
+4. Nur bei `ok=true` ist die Paketwartung beendet. Schon der nächste Cron-Tick kann fällige Aufträge starten. Deshalb vorher externe Isolation sicherstellen und die Profile möglichst bereits vor dem Paketvorgang pausieren. Die Paketbestätigung schließt kein Peer-Journal und bestätigt kein PQ-Paket. Offene Vorgänge wie oben unter unabhängiger Kontrolle klären. Nach zwei Starts die geladenen Sperren und [alle Clientpfade](Lab.md) prüfen.
+
+Bei der Migration übernimmt `client_checks` Version 2 noch vorhandene Fehler vor dem ersten Kürzen. Alte zusammengefasste Nachweise können den ursprünglichen Pfad nicht immer eindeutig belegen. Den angezeigten Retest je Gerät, Szenario und Familie ausführen. Bei beschädigter Historie bleibt die Freigabe gesperrt. Eine intakte Sicherung verwenden. Keine fehlenden Belege konstruieren.
+
+### Package maintenance
+
+Isolate clients separately and use an independent console. A failed pre-removal hook may be ignored. Never infer filtering from a paused worker or remove a maintenance marker. Keep clients offline during removal, replacement, reboot or an uncertain transaction. If files are missing, recover the complete snapshot with its matching configuration and private state. Removal can disable client protection at the next filter reload.
+
+Only after independent evidence of an aborted removal with the original package intact, check the package history, running processes, origin, version and checksums as root. The `pkg info`, `pkg check` and explicit `resume-package` commands above apply to 0.6.7. Read each result before continuing. If another owner had already started maintenance, confirm the prior operation ended independently. Only after its marker has gone and the aborted package change is verified, append `--confirm-prior-ended`. Otherwise keep clients isolated and restore the complete snapshot. A successful confirmation is logged and allows future scheduled work. It leaves peer journals and client protection unchanged. Check every uplink, both IP families and the actual running peer. Resolve pending recovery with the current profile revision from the local console. Recheck the authorized PQ package separately. Repeat each requested client test on the affected path before enabling automation. Restore a consistent backup for corrupt evidence.
+
+If an outstanding client test blocks a pending peer journal, the worker also refuses new audit and record actions. Keep clients independently isolated. Recover a verified full snapshot from before the operation or escalate to the responsible administrator. Never forge a retest or delete the journal. Repeat client checks after the journal is resolved.
+
+For acceptance follow the [isolated lab procedure](Lab.md). Verify both boots, control traffic and independent management before ending isolation.

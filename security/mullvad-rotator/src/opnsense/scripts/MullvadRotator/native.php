@@ -76,9 +76,23 @@ function reviewConfig(\SimpleXMLElement $root): array
 {
     // Canonicalising a single node in the original document walks that
     // entire document for every rule. Isolate each subtree before C14N.
-    $itemHash = static function (\SimpleXMLElement $node): string {
+    $itemHash = static function (\SimpleXMLElement $node, ?string $description = null): string {
         $doc = new \DOMDocument();
         $doc->appendChild($doc->importNode(dom_import_simplexml($node), true));
+        if ($description !== null) {
+            // Only a single, plain rule description is cosmetic. Preserve
+            // ownership markers, labels, tags and all unknown structure.
+            $fields = (new \DOMXPath($doc))->query('/rule/' . $description);
+            if ($fields->length === 1) {
+                $field = $fields->item(0);
+                if (
+                    !$field->hasAttributes() && $field->childElementCount === 0 &&
+                    !preg_match('/Mullvad Rotator|MV_NO_WAN_/i', $field->textContent)
+                ) {
+                    $field->remove();
+                }
+            }
+        }
         return hash('sha256', $doc->C14N());
     };
     $result = [
@@ -89,7 +103,7 @@ function reviewConfig(\SimpleXMLElement $root): array
             'OPNsense/Firewall/*[not(self::Filter)]',
             'OPNsense/Firewall/Filter/*[not(self::rules or self::snatrules)]',
         ])),
-        'interfaces' => [], 'rules' => [], 'nat' => [],
+        'interfaces' => [], 'rules' => [], 'nat' => [], 'client_rules' => [], 'client_nat' => [],
     ];
     foreach ($root->xpath('interfaces/*') as $node) {
         $result['interfaces'][$node->getName()] = $itemHash($node);
@@ -108,7 +122,11 @@ function reviewConfig(\SimpleXMLElement $root): array
             ) {
                 $scope = '';
             }
-            $result[$key][] = [$scope, $itemHash($node)];
+            $full = $itemHash($node);
+            $result[$key][] = [$scope, $full];
+            $description = $node->xpath('ancestor::OPNsense') ? 'description' : 'descr';
+            $result['client_' . $key][] = [$scope, isset($node->$description)
+                ? $itemHash($node, $description) : $full];
         }
     }
     return $result;
@@ -124,6 +142,25 @@ function revision(\SimpleXMLElement $root, string $routingHash, ?string $peer): 
         $root,
         'OPNsense/wireguard/general|OPNsense/wireguard/server|hasync|OPNsense/wireguard/' . $client
     ));
+}
+
+/** Reconstruct the revision before a lost write reply on a private XML copy.
+ * The peer triple is the complete set of fields the adapter may change.
+ */
+function priorRevision(\SimpleXMLElement $root, string $hash, string $peer, array $prior): string
+{
+    $copy = clone $root;
+    $matches = uuid($peer) ? $copy->xpath('OPNsense/wireguard/client/clients/client[@uuid="' . $peer . '"]') : [];
+    if (count($matches) !== 1) {
+        throw new Refusal('peer_ambiguous');
+    }
+    foreach (triple($prior) as $field => $value) {
+        if (count($matches[0]->$field) !== 1) {
+            throw new Refusal('model_inconsistent');
+        }
+        $matches[0]->$field = (string)$value;
+    }
+    return revision($copy, $hash, $peer);
 }
 
 function interfaceHashCurrent(object $node): bool
@@ -145,6 +182,14 @@ function interfaceHashCurrent(object $node): bool
 function interfaces(\SimpleXMLElement $root, array $live): array
 {
     $items = [];
+    $skip = ['lo0', 'pfsync0'];
+    // Both reviewed CE cores emit "set skip on ipsec<reqid>" in filter.inc.
+    // Reject a pending skip even before the next filter reload.
+    foreach ($root->xpath('OPNsense/Swanctl/VTIs/VTI') as $vti) {
+        if (!empty((string)$vti->skip_fw)) {
+            $skip[] = 'ipsec' . (string)$vti->reqid;
+        }
+    }
     foreach ($root->xpath('interfaces/*') as $node) {
         $device = (string)$node->if;
         $details = $live[$device] ?? [];
@@ -156,11 +201,38 @@ function interfaces(\SimpleXMLElement $root, array $live): array
         }
         $items[] = [
             'id' => $node->getName(), 'name' => (string)$node->descr ?: $node->getName(),
+            'present' => isset($live[$device]), 'skip_pf' => in_array($device, $skip, true),
+            'filter_layers' => preg_match('/^ipsec[0-9]+$/D', $device) ? ['enc0'] : [],
             'device' => $device, 'addresses' => $addresses, 'enabled' => isset($node->enable) &&
                 (string)$node->enable !== '0', 'up' => in_array('up', $details['flags'] ?? [], true),
         ];
     }
     return $items;
+}
+
+/** Include unassigned devices, VIPs and transitional addresses. Never expose this inventory via the API. */
+function localAddresses(\SimpleXMLElement $root, array $live, array $servers): array
+{
+    $addresses = [];
+    foreach ($live as $info) {
+        foreach (array_merge($info['ipv4'] ?? [], $info['ipv6'] ?? []) as $address) {
+            $addresses[] = (string)($address['ipaddr'] ?? '');
+        }
+    }
+    foreach ($root->xpath('interfaces/*/ipaddr|interfaces/*/ipaddrv6') as $ip) {
+        if (filter_var((string)$ip, FILTER_VALIDATE_IP)) {
+            $addresses[] = (string)$ip;
+        }
+    }
+    foreach ($root->xpath('virtualip/vip') as $vip) {
+        $addresses[] = (string)$vip->subnet;
+    }
+    foreach ($servers as $server) {
+        foreach ($server['tunneladdress'] as $cidr) {
+            $addresses[] = explode('/', $cidr, 2)[0];
+        }
+    }
+    return array_values(array_unique($addresses));
 }
 
 function rules(\SimpleXMLElement $root, string $legacyPath, object $mvcRules): array
@@ -263,6 +335,7 @@ function inventory(
         'gateway_switching' => isset($root->system->gw_switch_default),
         'gateway_groups' => array_map('strval', $root->xpath('gateways/gateway_group/name')),
         'aliases' => $aliases, 'interfaces' => interfaces($root, $live),
+        'local_addresses' => localAddresses($root, $live, $servers),
         'nat_mode' => (string)$filter->general->snat_mode,
         'rules' => rules($root, 'filter/rule', $filter->rules->rule),
         'nat' => rules($root, 'nat/outbound/rule', $filter->snatrules->rule),
@@ -382,6 +455,11 @@ function inspect(array $request, bool $write = false): array
             $request['profile']['peer'] ?? null
         );
         if (!$write) {
+            if ($request['op'] === 'check' && isset($request['prior'])) {
+                $inv['prior_revision'] = priorRevision(
+                    $cfg->object(), $inv['routing_hash'], $request['profile']['peer'], $request['prior']
+                );
+            }
             return $inv;
         }
         if ($request['op'] === 'mtu') {
@@ -433,6 +511,7 @@ function reloadGate(array $req, callable $inspect, Backend $backend): array
         ) {
             throw new Refusal('gate_scope');
         }
+        checkGuardScope($inv, $req['guard'], $req['profile']['interface']);
     };
     $verify();
     if (trim($backend->configdRun('filter reload skip_alias', false, 25, 2)) !== 'OK') {
@@ -457,6 +536,9 @@ function dispatch(array $req): array
             !array_key_exists('guard', $req) || (((array)$inventory['guards'])[$id] ?? null) != $req['guard']
         ) {
             throw new Refusal('routing_changed');
+        }
+        if ($req['guard'] !== null) {
+            checkGuardScope($inventory, $req['guard']);
         }
         if (trim((new Backend())->configdRun('filter reload skip_alias')) !== 'OK') {
             throw new Refusal('guard_reload');

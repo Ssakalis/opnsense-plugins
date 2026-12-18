@@ -2688,3 +2688,237 @@ test('066 untouched wizard causes no prompt and closing clears imported secrets 
         assert.deepEqual(posts(),[]);
     }
 });
+
+// Use two real Service.index responses from the synthetic backend.
+test('067 successful PQ recheck updates the active rotation decision',async t=>{
+    const {execFileSync}=require('node:child_process');
+    const payload=execFileSync(process.env.PYTHON || 'python3',['-B','-c',`
+import json
+from unittest.mock import patch
+from test_protected_operations import ProtectedOperations
+t=ProtectedOperations()
+t.setUp()
+try:
+    row=t.lab.rows[t.key]
+    t.packet_filter.inv['servers'][0].update(peers=[row['active']['peer']],name='Fixture')
+    runtime=dict(matches=True, quantum=True, quantum_suite='ML-KEM-1024 + HQC-256',
+                 loaded_endpoint='8.8.8.1:3015')
+    states=[]
+    with patch.object(t.lab,'snapshot',return_value=runtime):
+        for state in ['unverified','verified']:
+            t.helper.return_value=state
+            states.append(dict(t.service.index(), quantum_verifiable=True))
+    print(json.dumps(states))
+finally:
+    t.doCleanups()
+`],{cwd:__dirname,encoding:'utf8'});
+    const [before,after] = JSON.parse(payload);
+    assert.ok(before.profiles[0].state.actions.rotate);
+    assert.equal(after.profiles[0].state.actions.rotate,'');
+    const ui=await page('de',false,false,'multi',before);
+    t.after(()=>ui.w.close());
+    assert.equal(ui.button('Jetzt rotieren').disabled,true);
+    const recheck=ui.button('Paket erneut prüfen');
+    assert.ok(recheck);
+    ui.w.confirm=()=>{Object.assign(before,structuredClone(after));return true;};
+    recheck.click();
+    await tick();
+    await tick();
+    assert.match(ui.get('quantum_hint').textContent,/Paket verifiziert/);
+    const fresh=await page('de',false,false,'multi',after);
+    t.after(()=>fresh.w.close());
+    assert.equal(fresh.button('Jetzt rotieren').disabled,false);
+    assert.deepEqual(ui.requests.filter(r=>r.method==='POST').map(r=>r.endpoint),['settings/installhelper']);
+    assert.equal(ui.button('Jetzt rotieren').disabled,false,ui.get('switch_status')?.textContent);
+});
+
+function pqIndex(helper='unverified') {
+    const row=profileSet()[0];
+    const verified=helper==='verified';
+    row.active.quantum=true;
+    row.state.actions={...activeActions,rotate:verified ? '' : 'quantum_unavailable'};
+    return {profiles:[row],catalog:{fetched:1000,version:'a'.repeat(64)},permissions:{...allRights},
+        can_operate:true,quantum_available:verified,quantum_helper:helper,quantum_verifiable:true};
+}
+
+async function pqPage(t,index) {
+    const ui=await page('en',false,false,'multi',index);
+    t.after(()=>ui.w.close());
+    return {...ui,recheck:()=>ui.button('Recheck package'),rotate:()=>ui.button('Rotate now'),
+        posts:()=>ui.requests.filter(r=>r.method==='POST')};
+}
+
+test('067 PQ recheck keeps native fields and manual targets with one POST',async t=>{
+    const index=pqIndex();
+    const {w,d,get,submit,posts,recheck,rotate}=await pqPage(t,index);
+    assert.ok(rotate().disabled);
+    submit('manual_entry','test-wg-002');
+    submit('manual_exit','test-wg-003');
+    for (const [field,value] of [[get('name'),'Unsaved'],[get('interval'),'08'],[get('target_ms'),'0042']]) {
+        field.value=value;
+        field.dispatchEvent(new w.Event('input',{bubbles:true}));
+    }
+    const job=Promise.withResolvers(), ajax=w.$.ajax;
+    w.$.ajax=async req=>{
+        const reply=await ajax(req);
+        if (req.url.includes('/status/job/')) await job.promise;
+        return reply;
+    };
+    recheck().focus();
+    recheck().click();
+    await tick();
+    assert.ok(recheck().disabled && get('nav').inert && rotate().disabled);
+    recheck().click();
+    Object.assign(index,pqIndex('verified'));
+    job.resolve();
+    await tick();
+    assert.ok(!rotate().disabled);
+    assert.equal(d.activeElement,recheck());
+    assert.equal(get('manual_entry').value,'test-wg-002');
+    assert.equal(get('manual_exit').value,'test-wg-003');
+    assert.equal(get('name').value,'Unsaved');
+    assert.equal(get('target_ms').value,'0042');
+    assert.equal(get('interval').value,'08');
+    assert.match(get('dirty').textContent,/Unsaved/);
+    assert.deepEqual(posts(),[{endpoint:'settings/installhelper',method:'POST',body:{confirm:true,verify_only:true}}]);
+});
+
+test('067 PQ recheck preserves the open wizard on a new profile and never posts its inputs',async t=>{
+    const index=pqIndex();
+    const {w,button,get,posts,recheck}=await pqPage(t,index);
+    button('Create tunnel').click();
+    await tick();
+    const panel=get('tunnel_setup'), secret=panel.querySelector('[type=password]');
+    secret.value='synthetic-only';
+    secret.dispatchEvent(new w.Event('input',{bubbles:true}));
+    Object.assign(index,pqIndex('verified'));
+    recheck().click();
+    await tick();
+    assert.match(get('quantum_hint').textContent,/Package verified/);
+    assert.ok(panel.open && panel.isConnected && panel.unsaved());
+    assert.equal(secret.value,'synthetic-only');
+    assert.match(get('dirty').textContent,/Unsaved/);
+    assert.deepEqual(posts(),[{endpoint:'settings/installhelper',method:'POST',body:{confirm:true,verify_only:true}}]);
+});
+
+test('067 a failed or timed out recheck revokes a previously verified package and refreshes the reason',async t=>{
+    for (const [helper,error,text] of [['failed','quantum_verify',/Package verification failed/],
+        ['checking','timeout',/Time limit reached/]]) {
+        const index=pqIndex('verified');
+        const {w,get,posts,recheck,rotate}=await pqPage(t,index);
+        assert.ok(!rotate().disabled);
+        const ajax=w.$.ajax;
+        w.$.ajax=async req=>{
+            const reply=await ajax(req);
+            if (req.url.includes('/status/job/')) {
+                Object.assign(index,pqIndex(helper));
+                return {ok:true,status:'error',error};
+            }
+            return reply;
+        };
+        recheck().click();
+        await tick();
+        const fresh=await pqPage(t,index);
+        assert.ok(rotate().disabled && fresh.rotate().disabled);
+        for (const id of ['switch_status','quantum_hint']) assert.equal(get(id).textContent,fresh.get(id).textContent);
+        assert.match(get('msg').textContent,text);
+        assert.deepEqual(posts().map(p=>p.endpoint),['settings/installhelper']);
+        assert.ok(!recheck().disabled);
+    }
+});
+
+test('067 package status never overrides rights, client findings, an open journal, expiry or tunnel state',async t=>{
+    for (const reason of ['readonly','can_operate','manual_review_required','manual_required','catalog_stale',
+        'external_change','runtime_peer']) {
+        const index=pqIndex();
+        const ui=await pqPage(t,index);
+        const after=pqIndex('verified'), state=after.profiles[0].state;
+        if (reason==='readonly') after.permissions={};
+        else if (reason==='can_operate') after.can_operate=false;
+        else if (reason==='catalog_stale') after.catalog.error=reason;
+        else if (reason==='manual_required') state.critical=reason;
+        else state.actions.rotate=reason;
+        Object.assign(index,after);
+        ui.recheck().click();
+        await tick();
+        const fresh=await pqPage(t,index);
+        assert.ok(ui.rotate().disabled && fresh.rotate().disabled,reason);
+        assert.equal(ui.get('switch_status').textContent,fresh.get('switch_status').textContent,reason);
+        assert.match(ui.get('quantum_hint').textContent,/Package verified/);
+        if (reason==='readonly') {
+            assert.equal(ui.recheck(),undefined);
+            assert.match(ui.get('toolbar').textContent,/Read-only access/);
+            for (const name of ['Create tunnel','Pause','Check only · no repair']) {
+                assert.equal(ui.button(name).disabled,true,name);
+            }
+        }
+        assert.deepEqual(ui.posts().map(p=>p.endpoint),['settings/installhelper']);
+    }
+});
+
+test('067 rechecking a package also refreshes resume for a paused profile',async t=>{
+    const index=pqIndex(), row=index.profiles[0];
+    row.paused=true;
+    row.state.actions.resume='quantum_unavailable';
+    const ui=await pqPage(t,index);
+    assert.ok(ui.button('Resume').disabled);
+    Object.assign(index,{quantum_available:true,quantum_helper:'verified'});
+    row.state.actions.resume='';
+    row.state.actions.rotate='inactive';
+    ui.recheck().click();
+    await tick();
+    assert.equal(ui.button('Resume').disabled,false);
+    assert.equal(ui.rotate(),undefined);
+    assert.deepEqual(ui.posts().map(p=>p.endpoint),['settings/installhelper']);
+});
+
+test('067 stale or partial helper status cannot reuse previous authorization',async t=>{
+    for (const issue of ['revision','binding','profile','catalog','actions','rights','helper','timeout']) {
+        const ui=await pqPage(t,pqIndex('verified'));
+        const ajax=ui.w.$.ajax;
+        ui.w.$.ajax=async req=>{
+            const reply=await ajax(req);
+            if (req.url.endsWith('/status/index')) {
+                const row=reply.profiles[0];
+                if (issue==='revision') row.rev='different';
+                if (issue==='binding') row.active.peer=uuid(99);
+                if (issue==='profile') reply.profiles=[];
+                if (issue==='catalog') reply.catalog.version='b'.repeat(64);
+                if (issue==='actions') delete row.state.actions;
+                if (issue==='rights') delete reply.permissions;
+                if (issue==='helper') delete reply.quantum_helper;
+                if (issue==='timeout') throw {status:504};
+            }
+            return reply;
+        };
+        ui.recheck().click();
+        await tick();
+        assert.ok(ui.rotate().disabled,issue);
+        assert.doesNotMatch(ui.get('quantum_hint').textContent,/Package verified/);
+        assert.ok(ui.get('msg').classList.contains('alert-danger'));
+        assert.deepEqual(ui.posts().map(p=>p.endpoint),['settings/installhelper']);
+    }
+});
+
+test('067 a delayed helper confirmation expires on profile change even after a newer recheck',async t=>{
+    const index=pqIndex(), second=profileSet()[1];
+    index.profiles.push(second);
+    const ui=await pqPage(t,index);
+    const old=Promise.withResolvers();
+    ui.w.confirm=()=>old.promise;
+    ui.recheck().click();
+    const picker=ui.get('toolbar').querySelector('select');
+    picker.value=second.id;
+    picker.dispatchEvent(new ui.w.Event('change'));
+    await tick();
+    ui.w.confirm=()=>true;
+    index.quantum_available=true;
+    index.quantum_helper='verified';
+    ui.recheck().click();
+    await tick();
+    old.resolve(true);
+    await tick();
+    assert.equal(ui.get('name').value,second.active.name);
+    assert.match(ui.get('quantum_hint').textContent,/Package verified/);
+    assert.deepEqual(ui.posts().map(p=>p.endpoint),['settings/installhelper']);
+});

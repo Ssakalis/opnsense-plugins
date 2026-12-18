@@ -1,6 +1,15 @@
 # The cron file and startup hook are package-owned. Drop cached actions
 # only after pkg has removed their definitions. Retain recovery journals.
+# During replacement only the successful post-install hook may reopen.
+[ "${PKG_UPGRADE:-}" != true ] || exit 0
 if [ -x /usr/local/etc/rc.d/configd ]; then
     /usr/local/etc/rc.d/configd restart || exit 1
 fi
-rm -rf /var/run/mullvadrotator
+marker=/conf/mullvadrotator/package-maintenance
+runtime=/var/run/mullvadrotator
+if [ ! -L "$marker" ] && [ ! -L "$runtime/maintenance" ] &&
+        [ "$(cat "$marker" 2>/dev/null)" = remove ] &&
+        cmp -s "$marker" "$runtime/maintenance"; then
+    rm -rf /var/run/mullvadrotator || exit 1
+    rm -f "$marker"
+fi

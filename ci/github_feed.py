@@ -174,11 +174,12 @@ def download(channel, commit, directory, *, history=False):
     return verify(directory, channel, commit, history=history)
 
 
-def authenticated_release(channel, commit):
+def authenticated_release(channel, commit, *, platform=None):
     """Revalidate all signed files at the exact GitHub tag, including the package inventory."""
     with tempfile.TemporaryDirectory() as tmp:
         prior = download(channel, commit, Path(tmp), history=True)
-        require((prior["ce"], prior["abi"]) == (release.CE, release.ABI), "Unexpected release platform")
+        require((prior["ce"], prior["abi"]) == (platform or (release.CE, release.ABI)),
+                "Unexpected release platform")
         return manifest(Path(tmp))
 
 
@@ -208,6 +209,23 @@ def compare_pages(channel, previous, candidate):
     require(not advanced or candidate["framework"] == release.FRAMEWORK, "Retired candidate framework")
 
 
+def verified_history(location, expected):
+    """Revalidate a retired platform against its pinned, fully signed Release."""
+    import verify_feed
+    ce, abi, channel = verify_feed.history_paths()[location]
+    with tempfile.TemporaryDirectory() as tmp:
+        record = verify_feed.archived(Path(tmp), channel, location=location)
+        if not expected:
+            require(record is None, "Unlisted historical record")
+            return None
+        require(record and record != verify_feed.UNCONFIRMED, "Missing or unconfirmed historical record")
+        raw = release.read(Path(tmp) / release.META)
+        require(release.sha(raw) == expected and
+                authenticated_release(channel, record["commit"], platform=(ce, abi)) == record,
+                "Invalid historical release reference")
+        return raw
+
+
 def pages(site):
     import verify_feed
     require(release.absolute(site).is_dir(), "Use a fresh Pages output directory")
@@ -221,7 +239,19 @@ def pages(site):
     with tempfile.TemporaryDirectory(dir=site.parent) as tmp:
         stage = Path(tmp)
         deployed = {}
+        index = verify_feed.history_index()
+        inventory, retired = {}, {}
+        for location, (ce, abi, channel) in verify_feed.history_paths().items():
+            if (ce, abi) == (release.CE, release.ABI):
+                continue
+            retired[location] = inventory[location] = index[location]
+            raw = verified_history(location, index[location])
+            if raw:
+                destination = stage / verify_feed.HISTORY / location
+                destination.mkdir(parents=True)
+                (destination / release.META).write_bytes(raw)
         for channel, commit in pins.items():
+            location = f"{release.CE}/{release.ARCH}/{channel}"
             disabled = commit == "off"
             fingerprint = os.environ.get(f"OPNSENSE_{channel.upper()}_SHA256", "")
             if not disabled:
@@ -236,8 +266,13 @@ def pages(site):
                 fingerprint = "0" * 64
             try:
                 previous = verify_feed.observed(channel, fingerprint)
+                if index is not None and location in index:
+                    prior = release.sha(release.encode(previous[1])) if previous[1] else ""
+                    require(prior == index[location], "Changed or missing indexed history")
                 deployed[channel] = fingerprint, previous
-            except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+            except (ValueError, TypeError, KeyError):
+                # Transport outages are inconclusive. Abort the whole build
+                # instead of manufacturing history for a never-used channel.
                 if not disabled:
                     raise
                 # Allow emergency shutdown even if authentication failed, but
@@ -255,6 +290,7 @@ def pages(site):
                 compare_pages(channel, previous, record)
                 selected[channel] = candidate
                 print("Verified", channel, commit, "release.json SHA-256", release.sha(release.encode(record)))
+            inventory[location] = release.sha(release.encode(record)) if record else ""
             if record:
                 history = stage / verify_feed.HISTORY / release.CE / release.ARCH / channel
                 history.mkdir(parents=True)
@@ -269,6 +305,11 @@ def pages(site):
                 compare_pages(channel, previous, record)
         for channel, (fingerprint, previous) in deployed.items():
             verify_feed.recheck(channel, fingerprint, previous)
+        for location, expected in retired.items():
+            verified_history(location, expected)
+        require(verify_feed.history_index() == index, "History inventory changed during validation")
+        (stage / verify_feed.HISTORY).mkdir(exist_ok=True)
+        (stage / verify_feed.HISTORY / verify_feed.INDEX).write_bytes(release.encode(inventory))
         require(not any((site / name).exists() or (site / name).is_symlink()
                         for name in (release.CE, verify_feed.HISTORY)), "Use a fresh Pages output")
         for child in stage.iterdir():
@@ -280,11 +321,17 @@ def build_pages(site):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "site"))
     from build import build
     with tempfile.TemporaryDirectory(dir=site.parent) as tmp:
-        selected = pages(Path(tmp))
-        build(site, stable_version=selected.get("stable", {}).get("version", ""),
+        output = Path(tmp) / "complete"
+        output.mkdir()
+        selected = pages(output)
+        docs = Path(tmp) / "docs"
+        build(docs, stable_version=selected.get("stable", {}).get("version", ""),
               development_version=selected.get("development", {}).get("version", ""))
-        for child in Path(tmp).iterdir():
-            child.rename(site / child.name)
+        for child in docs.iterdir():
+            child.rename(output / child.name)
+        release.absolute(site)
+        require(not site.exists() or (site.is_dir() and not any(site.iterdir())), "Use a fresh Pages output")
+        output.replace(site)
 
 
 if __name__ == "__main__":

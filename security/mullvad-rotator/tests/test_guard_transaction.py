@@ -382,3 +382,151 @@ class GuardChanges(unittest.TestCase):
             t.service.worker(t.service.request('guard', args)['job'])
             self.assertFalse(t.store.read('bell-' + t.key, True))
             send.assert_not_called()
+
+    def enable_alerts(self):
+        self.row.update(active=self.row['draft'].copy(), paused=False)
+        for section in ('active', 'draft'):
+            self.row[section].update(notify_channels=['native', 'ntfy'], schedule=False, watchdog=False)
+
+    def guard_worker(self, enabled):
+        t = self.t
+        args = dict(id=t.key, rev=self.row['rev'], enabled=enabled, plan=self.plan if enabled else None)
+        job = t.service.request('guard', args)['job']
+        t.service.worker(job)
+        return t.service.job(job)
+
+    def test_r07_crash_after_confirmed_guard_before_alert_cleanup(self):
+        t = self.t
+        self.enable_alerts()
+
+        bell = 'bell-' + t.key
+        notified = 'notified-' + t.key
+        with patch('notifications._external', return_value=['ntfy']) as send:
+            self.failure = 'partial'
+            self.assertEqual(self.guard_worker(False)['error'], 'guard_unconfirmed')
+            self.assertEqual(t.store.read(bell, True)['time'], t.lab.now)
+            send.assert_called_once()
+            self.failure = None
+            t.lab.now += 30
+            with patch('notifications.dispatch', side_effect=lab.Crash()), \
+                    self.assertRaises(lab.Crash):
+                self.guard_worker(True)
+            self.assertTrue(self.confirmed())
+            self.assertFalse(t.eng().guard_pending())
+            self.assertEqual(t.eng().state['guard_status'], 'restored')
+            t.service.tick()
+            stale = bool(t.store.read(bell, True))
+            self.restart()
+            t.service.tick(boot=True)
+            t.service.tick()
+            older_problem = t.store.read(notified).get('problem')
+            self.assertNotIn('guard', t.store.read(notified))
+            send.assert_called_once()
+            self.failure = 'partial'
+            t.lab.now += 60
+            self.assertEqual(self.guard_worker(False)['error'], 'guard_unconfirmed')
+            self.assertEqual((stale, older_problem, t.store.read(bell, True).get('time'), send.call_count),
+                             (False, None, t.lab.now, 2),
+                             'Neue Störung benötigt neuen Zeitpunkt und genau eine weitere Zustellung')
+
+    def test_guard_alert_completion_replays_only_verified_receipts(self):
+        for fault in ('missing_rule', 'revision', 'confirmed', 'bell_removed', 'notice_committed'):
+            with self.subTest(fault=fault), patch('notifications._external', return_value=['ntfy']) as send:
+                if fault != 'missing_rule':
+                    self.fresh()
+                self.enable_alerts()
+                t = self.t
+                self.failure = 'partial'
+                self.assertEqual(self.guard_worker(False)['error'], 'guard_unconfirmed')
+                self.failure = None
+                t.lab.now += 30
+                write = t.store.write
+                notice = 'notified-' + t.key
+                bell = 'bell-' + t.key
+                before = t.store.read(notice)
+
+                def interrupt(key, data, *args):
+                    write(key, data, *args)
+                    if fault == 'bell_removed':
+                        hit = key == bell and data is None
+                    elif fault == 'notice_committed':
+                        hit = key == notice and 'guard' not in data
+                    else:
+                        hit = key == 'guard-' + t.key and data and data['payload']['phase'] == 'confirmed'
+                    if hit:
+                        raise lab.Crash()
+
+                with patch.object(t.store, 'write', interrupt), self.assertRaises(lab.Crash):
+                    self.guard_worker(True)
+                self.assertTrue(t.eng().guard_pending())
+                self.restart()
+                t.jobs.clear()
+                if fault == 'missing_rule':
+                    self.loaded['wan2'] = None
+                elif fault == 'revision':
+                    self.hash = 'foreign'
+                t.service.tick(boot=True)
+                self.assertEqual(len(t.jobs), 1)
+                self.assertEqual(t.service.job(t.jobs[0])['action'], 'guard_recover')
+                t.service.worker(t.jobs[0])
+                if fault in ('missing_rule', 'revision'):
+                    self.assertTrue(t.eng().guard_pending())
+                    self.assertEqual(t.store.read(notice), before)
+                    self.assertEqual(t.store.read(bell, True)['reason'], 'guard_unconfirmed')
+                else:
+                    self.assertFalse(t.eng().guard_pending())
+                    self.assertFalse(t.store.read(bell, True))
+                    self.assertNotIn('guard', t.store.read(notice))
+                send.assert_called_once()
+
+    def test_unknown_external_receipt_does_not_repeat_guard_attempt(self):
+        for sent in (False, True):
+            with self.subTest(sent=sent), patch('notifications._external', return_value=['ntfy']) as send:
+                if sent:
+                    self.fresh()
+                self.enable_alerts()
+                t = self.t
+                self.failure = 'partial'
+                write = t.store.write
+
+                def interrupt(key, data, *args):
+                    if key == 'notified-' + t.key and 'last' in data:
+                        raise lab.Crash()
+                    write(key, data, *args)
+                    if not sent and key == 'notified-' + t.key:
+                        raise lab.Crash()
+
+                with patch.object(t.store, 'write', interrupt), self.assertRaises(lab.Crash):
+                    self.guard_worker(False)
+                for _ in range(2):
+                    self.restart()
+                    t.service.tick(boot=True)
+                    t.service.tick()
+                    self.assertEqual(t.store.read('bell-' + t.key, True)['time'], t.lab.now)
+                self.assertEqual(self.guard_worker(True)['error'], 'guard_unconfirmed')
+                self.assertEqual(send.call_count, int(sent))
+                self.assertNotIn('last', t.store.read('notified-' + t.key))
+
+    def test_open_legacy_guard_incident_migrates_without_external_replay(self):
+        self.enable_alerts()
+        t = self.t
+        notice = 'notified-' + t.key
+        self.failure = 'partial'
+        with patch('notifications._external', return_value=['ntfy']) as send:
+            self.assertEqual(self.guard_worker(False)['error'], 'guard_unconfirmed')
+            old = t.store.read(notice)
+            when = old.pop('guard')['time']
+            old.update(problem='guard_unconfirmed', problem_at=when, since=when)
+            t.store.write(notice, old)
+            self.restart()
+            t.service.tick(boot=True)
+            t.lab.now += 60
+            self.assertEqual(self.guard_worker(True)['error'], 'guard_unconfirmed')
+            self.assertEqual(t.store.read(notice)['guard']['time'], when)
+            self.failure = None
+            t.lab.now += 60
+            self.assertEqual(self.guard_worker(True)['status'], 'done')
+            send.assert_called_once()
+            self.assertFalse(t.store.read('bell-' + t.key, True))
+            self.assertNotIn('guard', t.store.read(notice))
+            self.assertNotIn('problem', t.store.read(notice))

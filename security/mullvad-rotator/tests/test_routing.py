@@ -63,6 +63,8 @@ class StaticChecks(unittest.TestCase):
         self.packets = 10
 
     def pf(self, *args):
+        if args == ('-v', '-s', 'Interfaces'):
+            return ''.join(i['device'] + '\n' for i in self.inv['interfaces']) + 'lo0 (skip)\n'
         if args == ('-si',):
             return 'Status: Enabled for 2 days'
         if args == ('-vvsr',):
@@ -118,6 +120,19 @@ class StaticChecks(unittest.TestCase):
             self.assertFalse(routing.guard_loaded(LABEL, plan, self.inv, self.pf))
         self.lines = [PASS, BLOCK, WAN, WAN2]
         self.assertTrue(routing.guard_loaded(LABEL, None, self.inv, self.pf))
+
+    def test_alias_ranges_only_conflict_with_actual_local_hosts(self):
+        self.tables['MULLVAD_CLIENTS'] = '192.0.2.8/30'
+        self.tables['CLIENTS6'] = '2001:db8:2::10/126'
+        for local, collision in (('192.0.2.7/24', False), ('192.0.2.8/24', True),
+                                 ('192.0.2.11/24', True), ('192.0.2.12/24', False),
+                                 ('2001:db8:2::f/64', False), ('2001:0DB8:2::10/64', True),
+                                 ('2001:db8:2::13/64', True), ('2001:db8:2::14/64', False)):
+            with self.subTest(local=local):
+                self.inv['local_addresses'] = [local]
+                report = self.check()
+                self.assertEqual(report['errors'], collision)
+                self.assertEqual(any(f['code'] == 'firewall' for f in report['findings']), collision)
 
     def test_uplink_diagnostics_do_not_mix_families_or_interfaces(self):
         self.p['ipv6'] = 'tunnel'
@@ -216,6 +231,29 @@ class StaticChecks(unittest.TestCase):
                 read = report | clientchecks.status(raw, report)
                 self.assertTrue(read['evidence_invalid'])
                 self.assertTrue(routing.blocked([], read))
+
+    def test_native_legacy_evidence_requires_both_complete_manual_sha256_fields(self):
+        report = self.check()
+        row = dict(time=10, manual=True, scenario='normal', device='A', family=4, result='passed',
+                   fingerprint=report['legacy_fingerprint'], policy_id=report['legacy_policy_id'])
+        valid = dict(records=[row])
+        clientchecks.restore(valid, LABEL)
+        self.assertFalse(clientchecks.status(valid, report)['evidence_invalid'])
+        for field in ('fingerprint', 'policy_id'):
+            for value in (None, {}, 64, False, '0' * 48, 'f' * 32, 'g' * 64, '0' * 65):
+                with self.subTest(field=field, value=value):
+                    broken = dict(row)
+                    if value is None:
+                        broken.pop(field)
+                    else:
+                        broken[field] = value
+                    state = dict(records=[broken])
+                    clientchecks.restore(state, LABEL)
+                    self.assertTrue(clientchecks.status(state, report)['evidence_invalid'])
+                    self.assertEqual(state['records'], [])
+        self.assertFalse(clientchecks._observation(dict(row, manual=1)))
+        self.assertFalse(clientchecks._observation(dict(row, review_parts={})))
+        self.assertFalse(clientchecks._observation(dict(row, review_parts=report['review_parts'])))
 
     def test_capacity_limit_and_profile_isolation(self):
         report = self.check()

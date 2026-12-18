@@ -224,6 +224,13 @@ class SelectionTests(unittest.TestCase):
         self.rng = random.Random(12)
 
     def ranked(self, p=None, current=None, **kw):
+        # Positive scoring fixtures describe measurements on the current catalogue.
+        if 'samples' in kw:
+            index = {r['hostname']: r for r in self.rows}
+            kw['samples'] = [
+                dict(s, path_id=selection.path_identity(index[s['entry']], index[s['exit']], p or {}))
+                for s in kw['samples']
+            ]
         return selection.rank(self.rows, p or {}, current, NOW, rng=self.rng, **kw)
 
     def pairs(self, *args, **kw):
@@ -517,6 +524,57 @@ class SelectionTests(unittest.TestCase):
             best = self.ranked(profile | changed, samples=[sample])[0]
             self.assertIsNone(best['e2e_ms'])
             self.assertIsNone(best['estimate_ms'])
+
+    def test_exact_and_site_samples_require_the_original_ordered_hops_and_context(self):
+        # Freeze the proof at measurement time. Never regenerate it from the candidate catalogue.
+        for multi, outer in ((False, 4), (False, 6), (True, 4), (True, 6)):
+            p = dict(multihop=multi, outer=outer, ipv6='block', wan='wan', quantum=False,
+                     targets=['cloudflare', 'quad9'], entry_hosts=[A], exit_hosts=[D])
+            exit_index = 3 if multi else 0
+            sample = dict(entry=A, exit=D if multi else A, time=NOW, ms=40, loss=0)
+            proof = selection.path_identity(self.rows[0], self.rows[exit_index], p)
+            self.assertRegex(proof, '^[0-9a-f]{64}$')
+
+            def ranked(data=sample, rows=self.rows, now=NOW, **changed):
+                result, = selection.rank(rows, p | changed, None, now, samples=[data], rng=self.rng)
+                return result['e2e_ms'], result['estimate_ms']
+
+            self.assertEqual(ranked(), (None, None))
+            sample['path_id'] = proof
+            self.assertEqual(ranked(), (40, None))
+            self.assertEqual(ranked(now=NOW + selection.FRESH + 1), (None, 40))
+            self.assertEqual(ranked(now=NOW + 3 * DAY + 1), (None, None))
+            self.assertEqual(ranked(targets=p['targets'][::-1]), (40, None))
+            self.assertEqual(ranked(entry_hosts=[B]), (None, 40))
+            self.assertEqual(ranked(rows=[dict(r, city_name='Renamed') for r in self.rows]), (40, None))
+            for key, value in (('wan', 'wan2'), ('outer', 10 - outer), ('ipv6', 'tunnel'),
+                               ('targets', ['google', 'quad9']), ('quantum', True),
+                               ('multihop', not multi)):
+                with self.subTest(multi=multi, outer=outer, changed=key):
+                    self.assertEqual(ranked(**{key: value}), (None, None))
+            for hop in {0, exit_index}:
+                attrs = ['pubkey', f'ipv{outer}_addr_in']
+                if multi and hop == exit_index:
+                    attrs.append('multihop_port')
+                for key in attrs:
+                    with self.subTest(multi=multi, outer=outer, hop=hop, changed=key):
+                        rows = self.rows.copy()
+                        rows[hop] = dict(rows[hop], **{key: row(11)[key]})
+                        self.assertEqual(ranked(rows=rows), (None, None))
+                        self.assertEqual(ranked(rows=rows, entry_hosts=[B]), (None, None))
+            if multi:
+                swapped = dict(sample, entry=D, exit=A)
+                self.assertEqual(ranked(swapped, entry_hosts=[D], exit_hosts=[A]), (None, None))
+
+    def test_pq_multihop_v6_entry_uses_v4_exit_endpoint(self):
+        p = dict(multihop=True, outer=6, quantum=True, entry_hosts=[A], exit_hosts=[D])
+        proof = selection.path_identity(self.rows[0], self.rows[3], p)
+        sample = dict(entry=A, exit=D, time=NOW, ms=40, loss=0, quantum=True, path_id=proof)
+        before, = selection.rank(self.rows, p, None, NOW, samples=[sample])
+        self.assertEqual(before['e2e_ms'], 40)
+        self.rows[3]['ipv4_addr_in'] = row(11)['ipv4_addr_in']
+        after, = selection.rank(self.rows, p, None, NOW, samples=[sample])
+        self.assertEqual((after['e2e_ms'], after['estimate_ms']), (None, None))
 
     def test_hard_filters_apply_to_exploration(self):
         samples = [dict(entry=A, exit=host, time=NOW, ms=10) for host in (C, D, E, F, G, H)]

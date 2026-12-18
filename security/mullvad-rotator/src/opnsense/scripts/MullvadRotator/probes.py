@@ -1,5 +1,6 @@
 """FreeBSD probes. No wg dump, proxy, shell, configurable URL or fallback route."""
 from collections import defaultdict
+from contextlib import contextmanager, nullcontext
 from concurrent.futures import ThreadPoolExecutor
 import http.client
 from ipaddress import ip_address, ip_interface
@@ -21,14 +22,29 @@ EXIT_MAXSEG = 1180
 WG = "/usr/bin/wg"
 
 
-def _command(argv, timeout):
+class ProbeBatch(list):
+    """Eligible rows plus permission to launch work on their catalogue generation."""
+    def __init__(self, rows, start):
+        super().__init__(rows)
+        self.start = start
+
+
+def _command(argv, timeout, start=nullcontext):
     try:
-        proc = subprocess.run(argv, timeout=timeout, stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                              env={"LC_ALL": "C"}, check=False)
+        with start() as remaining:
+            if remaining is not None:
+                timeout = min(timeout, remaining)
+            proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, env={"LC_ALL": "C"})
+        with proc:
+            try:
+                output, _ = proc.communicate(timeout=timeout)
+            except BaseException:
+                proc.kill()
+                raise
         # ping returns 2 if all probes were sent but none returned.
         if proc.returncode == 0 or (argv[0] == "/sbin/ping" and proc.returncode == 2):
-            return proc.stdout.decode("ascii", "replace")
+            return output.decode("ascii", "replace")
     except (OSError, subprocess.SubprocessError):
         pass
     return None
@@ -179,22 +195,28 @@ class Probes:
             policy = policy or routing.probe_policy
         self.safe, self.policy = safe, policy
 
-    def _via(self, dest, timeout=1.5):
+    def _launch(self, args, timeout, start):
+        if self.command is _command:
+            return _command(args, timeout, start)
+        with start() as remaining:
+            return self.command(args, min(timeout, remaining) if remaining is not None else timeout)
+
+    def _via(self, dest, timeout=1.5, start=nullcontext):
         family = "-inet" if ip_address(dest).version == 4 else "-inet6"
-        raw = self.command(["/sbin/route", "-n", "get", family, dest], timeout)
+        raw = self._launch(["/sbin/route", "-n", "get", family, dest], timeout, start)
         if not raw or "REJECT" in raw or "BLACKHOLE" in raw:
             return None
         found = re.search(r"^\s*interface:\s+([^\s]+)\s*$", raw, re.MULTILINE)
         return found.group(1) if found else None
 
-    def _wan(self, p, inv, dest, timeout=1.5):
+    def _wan(self, p, inv, dest, timeout=1.5, start=nullcontext):
         family = p["outer"]
         dest = public_ip(dest, family)
         wan = _find(inv["interfaces"], "id", p["wan"])
         if not wan.get("up", True):
             raise ValueError("wan_down")
         if (not wan["enabled"] or wan["device"].startswith("wg") or
-                self._via(dest, timeout) != wan["device"]):
+                self._via(dest, timeout, start) != wan["device"]):
             raise ValueError("entry_route")
         monitor = [g.get("online") for g in inv["gateways"]
                    if g["interface"] == wan["id"] and g["enabled"] and g["family"] == family]
@@ -215,11 +237,11 @@ class Probes:
         source, online = self._wan(profile, inventory, entry)
         return online or bool(self._ping(source, entry, 2, 4))
 
-    def _ping(self, source, dest, count, timeout):
+    def _ping(self, source, dest, count, timeout, *, start=nullcontext):
         family = ip_address(source).version
         dest = public_ip(dest, family)
-        text = self.command(["/sbin/ping", f"-{family}", "-n", "-c", str(count),
-                             "-i", "0.4", "-t", "3", "-W", "1200", "-S", source, dest], timeout)
+        text = self._launch(["/sbin/ping", f"-{family}", "-n", "-c", str(count),
+                             "-i", "0.4", "-t", "3", "-W", "1200", "-S", source, dest], timeout, start)
         if not text:
             return None
         # Reject partial runs, local command errors and duplicates.
@@ -235,18 +257,31 @@ class Probes:
     def measure(self, profile, inventory, candidates, now):
         deadline = self.monotonic() + 45
 
+        @contextmanager
+        def guarded_start():
+            # Checking the shared catalogue may itself consume the remaining
+            # budget. Recheck inside the lock immediately before each launch.
+            with candidates.start():
+                remaining = deadline - self.monotonic()
+                if remaining <= 0:
+                    raise ValueError('probe_deadline')
+                yield remaining
+
+        start = guarded_start if isinstance(candidates, ProbeBatch) else nullcontext
+
         def run(row):
             dest = row[f'ipv{profile["outer"]}_addr_in']
             try:
                 remaining = deadline - self.monotonic()
                 if remaining > 0:
-                    source, _ = self._wan(profile, inventory, dest, min(1.5, remaining))
+                    source, _ = self._wan(profile, inventory, dest, min(1.5, remaining), start)
                     remaining = deadline - self.monotonic()
                     if remaining > 0:
-                        times = self._ping(source, dest, 3, min(4, remaining))
+                        times = self._ping(source, dest, 3, min(4, remaining), start=start)
                         return row["hostname"], stats(times or [], 3 if times is not None else None, self.clock())
-            except ValueError:
-                pass
+            except ValueError as exc:
+                if str(exc).startswith("catalog_"):
+                    raise
             return row["hostname"], stats([], 0, self.clock())
 
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -262,7 +297,7 @@ class Probes:
             server = _server(profile, inventory)
             device = server["interface"]
             listing = self.command(["/sbin/ifconfig", "-l", "-u"], 2)
-            if listing is None:
+            if not listing or not listing.strip():
                 return runtime
             runtime["interface_up"] = device in listing.split()
             if not runtime["interface_up"]:
@@ -293,16 +328,20 @@ class Probes:
             if not 1 <= port <= 65535:
                 return runtime
             runtime["loaded_endpoint"] = f"[{ip}]:{port}" if ip.version == 6 else f"{ip}:{port}"
+            # A matching endpoint alone cannot authorize recovery. Each
+            # independent wg response must identify the same, single peer.
+            counts = show("latest-handshakes", 1) + show("transfer", 2)
+            if any(not re.fullmatch(r"[0-9]{1,20}", n) or int(n) >= 1 << 64 for n in counts):
+                return runtime
+            runtime["handshake"], runtime["rx"], runtime["tx"] = map(int, counts)
             if binding:
                 runtime["matches"] = binding["endpoint"] == runtime["loaded_endpoint"]
             else:
                 runtime["matches"] = ip == ip_address(fields["serveraddress"]) and port == int(fields["serverport"])
-            runtime["handshake"] = int(show("latest-handshakes", 1)[0])
-            runtime["rx"], runtime["tx"] = map(int, show("transfer", 2))
             if binding and runtime["matches"]:
                 runtime.update(quantum=True, quantum_suite=binding["suite"])
         except (ValueError, TypeError, KeyError):
-            pass
+            runtime["matches"] = False
         return runtime
 
     def _path(self, p, inv, source, targets):

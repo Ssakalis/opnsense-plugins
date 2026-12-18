@@ -1,5 +1,11 @@
 # Testbericht für Mullvad Rotator
 
+## 0.6.7 · Lokale Prüfung und offene Abnahme
+
+Basis ist der Teststand `8afa169`. Die 59 externen Fälle umfassten 24 bisherige Regressionen, 27 Nachtests und acht Grenzfälle. Auf 0.6.6 bestanden 34 je Core, auf dem neuen lokalen Stand 59. Die Auswertung der beiden mehrzeiligen Python-Erfolgsmeldungen wurde separat geprüft. Die reguläre Suite enthält die Szenarien einschließlich der bisherigen positiven Gegenproben. Sie benötigt weder das externe Archiv noch einen alten Checkout. Zur Reproduktion siehe [Build](Build.md) und die [Paketprüfungen](../../../distribution/README.md).
+
+Die acht lokalen Upgrade-Pläne und synthetischen Zustandsübernahmen belegen weder eine native Installation noch die Filterwirkung im Betrieb. Für diese Version ist die [Laborabnahme](Lab.md) offen. Der nachstehende Bericht und frühere Live-Messungen gelten jeweils für die dort genannte Version.
+
 ## 0.6.6 · Vorher-Nachher-Bericht
 
 **Empfehlung für OPNsense CE 26.7 amd64** — Diesen Quellstand für die isolierte Laborabnahme verwenden. Die Freigabe für Stable und Produktivbetrieb bleibt offen. Der wichtigste fehlende Nachweis ist die Wirkung der zeitweisen Clientsperre im FreeBSD-Kernel bei bestehenden Verbindungen, Filterwechsel und Neustart.

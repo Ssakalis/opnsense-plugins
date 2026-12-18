@@ -89,6 +89,33 @@ class NotificationFlow(unittest.TestCase):
         self.assertEqual(self.eng.store.read(n._bell(self.eng), True), initial)
         self.assertEqual(self.external.call_count, 2)
 
+    def test_guard_recovery_preserves_watchdog_and_catalogue_incidents(self):
+        from test_guard_transaction import GuardChanges
+        case = GuardChanges()
+        self.addCleanup(case.doCleanups)
+        case.setUp()
+        case.enable_alerts()
+        eng = case.t.eng()
+        eng.live['watchdog'] = dict(status='failed', reason='tunnel_unresponsive')
+        n.dispatch(eng, 'watchdog')
+        n.dispatch(eng, 'catalog_warning', error='catalog_network', zone=ZONE)
+        original = eng.store.read(n._key(eng))
+        watch = eng.store.read(n._bell(eng), True)
+        catalogue = eng.store.read(n._catalog_bell(eng), True)
+        case.failure = 'partial'
+        case.t.lab.now += 30
+        self.assertEqual(case.guard_worker(False)['error'], 'guard_unconfirmed')
+        self.assertEqual(eng.store.read(n._bell(eng), True)['reason'], 'guard_unconfirmed')
+        case.failure = None
+        case.t.lab.now += 30
+        self.assertEqual(case.guard_worker(True)['status'], 'done')
+        current = eng.store.read(n._key(eng))
+        for key in ('problem', 'problem_at', 'since', 'catalog'):
+            self.assertEqual(current[key], original[key])
+        self.assertEqual(eng.store.read(n._bell(eng), True), watch)
+        self.assertEqual(eng.store.read(n._catalog_bell(eng), True), catalogue)
+        self.assertEqual(self.external.call_count, 3)
+
     def test_journal_alert_survives_restart_until_verified_console_recovery(self):
         from test_reassign import Reassignment
         t = Reassignment()

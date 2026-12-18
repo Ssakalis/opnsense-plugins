@@ -62,6 +62,8 @@ def capture(paired):
         with t.assertRaises(pq.Crash):
             t.act('rotate')
         item = snapshot(t)
+        if 'native_rev' in item['journal-job']['payload']:
+            item['revision'] = t.lab.rev
         t.assertTrue(item['state']['blocked'])
         t.assertEqual(item['state']['backoff']['repairs'], [t.lab.now - 120])
         return item
@@ -106,8 +108,8 @@ def scenarios():
     return data
 
 
-def main():
-    source = subprocess.check_output(['git', 'archive', BASE, PLUGIN])
+def main(generate=scenarios, base=BASE):
+    source = subprocess.check_output(['git', 'archive', base, PLUGIN])
     with tempfile.TemporaryDirectory() as root:
         with tarfile.open(fileobj=BytesIO(source)) as archive:
             archive.extractall(root, filter='data')
@@ -116,7 +118,7 @@ def main():
         ids, revs = itertools.count(1), itertools.count(41)
         with patch.object(uuid, 'uuid4', lambda: uuid.UUID(int=next(ids), version=4)), \
                 patch.object(secrets, 'token_hex', lambda size: format(next(revs), '032x')):
-            print(json.dumps(scenarios(), indent=2, sort_keys=True))
+            print(json.dumps(generate(), indent=2, sort_keys=True))
 
 
 if __name__ == '__main__':

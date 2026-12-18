@@ -46,7 +46,7 @@ def state_ids(text, sources, lan, paths):
     state or ambiguous translation involving that client needs operator review.
     PF ids are paired with creator ids as in CE's filter/lib/states.py.
     """
-    require(text is not None, 'gate_states')
+    require(isinstance(text, str) and (not text or text.endswith('\n')), 'gate_states')
     seen, selected = set(), []
     endpoint = r'([^ ()]+)(?: \(([^ ()]+)\))?'
     row = re.compile(r'^(\S+) \S+ ' + endpoint + r' (->|<-) ' + endpoint + r' +[^ ]+$')
@@ -60,9 +60,11 @@ def state_ids(text, sources, lan, paths):
         seen.add(state)
         iface, left, left_nat, arrow, right, right_nat = parts.groups()
         sender = (left_nat or left) if arrow == '->' else (right_nat or right)
+        endpoints = [address(v) for v in (left, left_nat, right, right_nat) if v]
         if address(sender) not in sources:
-            require(all(address(v) not in sources for v in (left, left_nat, right, right_nat) if v), 'gate_states')
+            require(not set(endpoints).intersection(sources), 'gate_states')
             continue
+        require(sum(ip in sources for ip in endpoints) == 1, 'gate_states')
         # A floating state ('all') must still identify the ingress interface
         # or, for the translated outbound leg, one of this profile's paths.
         orig = re.findall(r'^ +origif: (\S+)$', record, re.M)
@@ -85,7 +87,7 @@ class ClientGate:
     def plan(self, inv):
         guard = self.e.row.get('guard')
         require(guard and inv.get('guards', {}).get(self.e.key) == guard and not inv.get('issues')
-                and inv.get('supported') and not inv.get('ha'), 'gate_scope')
+                and inv.get('supported') and not inv.get('ha') and routing.client_sources(guard, inv), 'gate_scope')
         interfaces = [i for i in inv['interfaces'] if i['id'] == guard['lan'] and i['enabled']]
         require(len(interfaces) == 1, 'gate_scope')
         dev = interfaces[0]['device']
@@ -94,12 +96,11 @@ class ClientGate:
         return guard, dev
 
     def snapshot(self, inv, token, *, hold, fingerprint=None):
-        plan, device = self.plan(inv)
+        plan, _ = self.plan(inv)
         # One independent snapshot per checkpoint, shared by the WAN guard,
         # audit and quarantine parser to avoid mixing different PF revisions.
         pf = lru_cache(maxsize=32)(self.pf)
-        interfaces = pf('-v', '-s', 'Interfaces')
-        require(interfaces and [s for s in interfaces.splitlines() if s.split(' ')[0] == device] == [device],
+        require({plan['lan'], *plan['uplinks'], self.e.p['interface']} <= routing.filtered_interfaces(inv, pf),
                 'gate_scope')
         enabled, rules, nat, nat_ok = routing._snapshot(pf)
         require(enabled and rules and nat_ok, 'gate_unconfirmed')
@@ -129,9 +130,9 @@ class ClientGate:
         # FreeBSD pfctl's show-states path may lose the iteration error.
         # Reject a truncated or silently empty reply even with exit code 0.
         def count():
-            match = re.search(r'^ +current entries +([0-9]+) *$', self.pf('-si') or '', re.M)
-            require(match, 'gate_states')
-            return int(match[1])
+            counts = re.findall(r'^ +current entries +([0-9]+) *$', self.pf('-si') or '', re.M)
+            require(len(counts) == 1, 'gate_states')
+            return int(counts[0])
 
         interfaces = routing._index(inv['interfaces'], 'id')
         lan = interfaces[plan['lan']]['device']
@@ -162,6 +163,12 @@ class ClientGate:
             return 'unconfirmed'
 
     def reload(self, inv, record):
+        current = self.e.inspect()
+        require(current['revision'] == inv['revision'], 'revision_conflict')
+        require(self.owned(record['token'], current) == record, 'gate_unconfirmed')
+        guard = self.e.row['guard']
+        require({guard['lan'], *guard['uplinks'], self.e.p['interface']}
+                <= routing.filtered_interfaces(current, self.pf), 'gate_scope')
         peers = [r for r in inv['clients'] if r['uuid'] == self.e.p['peer']]
         require(len(peers) == 1, 'gate_scope')
         expected = {k: peers[0][k] for k in ('serveraddress', 'serverport', 'pubkey')}
@@ -183,12 +190,9 @@ class ClientGate:
         fingerprint = job['fingerprint']
         if self.pending():
             saved = self.owned(token, inv)
-            if job['phase'] != 'resuming':
-                self.check(job, inv)
-                return
-            # A reboot after durable verification can lose the PQ session
-            # while a release is unfinished. Only the exact prior hook or
-            # its fully removed image is an admissible starting point.
+            # A durable marker may precede PF activation or state cleanup.
+            # Retry only on an exact marker and a coherent filter snapshot.
+            require(saved['phase'] == 'hold' or job['phase'] in ('opening', 'resuming'), 'gate_unconfirmed')
             if saved['phase'] == 'hold' and self.status(inv) == 'loaded':
                 self.check(job, inv)
                 return
@@ -204,14 +208,40 @@ class ClientGate:
         # wildcard is safe here. Re-read all states after the exact removals.
         deadline = time.monotonic() + 8
         for state in self.states(plan, current):
+            # DHCP and VIP ownership can change without altering the config
+            # revision. Recheck the live owner, loaded rules and exact state
+            # under the gate before each targeted removal.
+            require(time.monotonic() < deadline, 'gate_states')
+            if state not in self.states(plan, current):
+                continue  # the connection expired on its own
+            fresh = self.e.inspect()
+            require(fresh['revision'] == current['revision'], 'revision_conflict')
+            require(self.owned(token, fresh) == record, 'gate_unconfirmed')
+            self.snapshot(fresh, token, hold=True, fingerprint=fingerprint)
             require(time.monotonic() < deadline and self.pf('-k', 'id', '-k', state) is not None, 'gate_states')
         self.check(job, self.e.inspect())
+
+    def retain_hold(self, job, inv):
+        """Restore the request for the next filter reload, never assert PF protection."""
+        token = job['gate']
+        prior = inv.get('client_gates', {}).get(self.e.key)
+        if not prior:
+            return
+        plan, device = self.plan(inv)
+        hold = marker(self.e.key, token, plan, device, 'hold')
+        opening = marker(self.e.key, token, plan, device, 'opening')
+        # A concurrent change to another owner's marker must survive.
+        if prior in (hold, opening) and (not self.pending() or self.e.store.read(self.key) == opening):
+            self.e.store.write(self.key, hold)
 
     def release(self, job, inv):
         token = job['gate']
         require(job['phase'] in ('prepared', 'opening'), 'gate_unconfirmed')
         if self.pending():
             saved = self.owned(token, inv)
+            expected = labels(self.e.key, token, saved)
+            present = any(r.id.partition(':')[2] in expected for r in routing._snapshot(self.pf)[1])
+            self.snapshot(inv, token, hold=present, fingerprint=job['fingerprint'])
             if saved['phase'] == 'hold':
                 if job['phase'] == 'opening':
                     self.check(job, inv)
@@ -219,9 +249,13 @@ class ClientGate:
                 # made no peer change, including when PF activation failed.
                 saved = marker(self.e.key, token, self.e.row['guard'], saved['device'], 'opening')
                 self.e.store.write(self.key, saved)
-            expected = labels(self.e.key, token, saved)
-            if any(r.id.partition(':')[2] in expected for r in routing._snapshot(self.pf)[1]):
-                inv = self.reload(inv, saved)
+            fresh = self.e.inspect()
+            require(fresh['revision'] == inv['revision'], 'revision_conflict')
+            require(self.owned(token, fresh) == saved, 'gate_unconfirmed')
+            plan = self.snapshot(fresh, token, hold=present, fingerprint=job['fingerprint'])
+            if present and job['phase'] == 'opening':
+                require(not self.states(plan, fresh), 'gate_states')
+            inv = self.reload(fresh, saved) if present else fresh
         self.snapshot(inv, token, hold=False, fingerprint=job['fingerprint'])
         if self.pending():
             self.e.store.write(self.key, None)

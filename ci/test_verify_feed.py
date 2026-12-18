@@ -33,6 +33,26 @@ class PublishedFeed(unittest.TestCase):
         (cls.site / r.META).write_bytes(r.encode(dict(cls.target, files=r.inventory(cls.site))))
         r.sign_manifest(cls.site, secret)
 
+    def test_history_inventory_is_canonical_complete_and_scoped(self):
+        data = {key: '' for key in feed.history_paths()}
+
+        def index(raw):
+            with patch.object(feed, 'download', lambda url, path, limit: path.write_bytes(raw)):
+                return feed.history_index()
+
+        self.assertEqual(index(r.encode(data)), data)
+        first = next(iter(data))
+        for bad in [{}, {first: ''}, {**data, '../channel': self.pin}, {**data, first: 'x'},
+                    {**data, first: True}, {**data, first: self.pin.upper()}]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                index(r.encode(bad))
+        with self.assertRaises(ValueError):
+            index(r.encode(data) + b' ')
+        with patch.object(r, 'CE', '27.1'):
+            self.assertEqual(index(r.encode(data)), data)
+            with self.assertRaises(ValueError):
+                index(r.encode({'27.1/amd64/' + ch: '' for ch in r.CHANNELS}))
+
     def snapshot(self, *, channel='stable', commit=None, pin=None, corrupt=None):
         def copy(url, path, limit):
             data = (self.site / path.name).read_bytes()

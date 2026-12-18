@@ -35,3 +35,7 @@ class Filter:
         if self.failure == 'release':
             raise ValueError('gate_unconfirmed')
         self.loaded = self.saved = None
+
+    def retain_hold(self, job, inv):
+        if self.saved is None:
+            self.saved = job['gate']

@@ -321,6 +321,25 @@ class InstallHelper(unittest.TestCase):
         self.assertFalse(any('fetch' in args for args in self.calls))
         self.assertEqual(self.native.actions, [])
 
+    def test_rechecking_a_verified_package_revokes_availability_on_failure(self):
+        self.command('add', '-I', 'fixture')
+        c.recheck(self.store)
+        self.assertTrue(self.service.index()['quantum_available'])
+        self.corrupt = True
+        self.calls.clear()
+        job = self.service.request('installhelper', dict(confirm=True, verify_only=True))['job']
+        with patch.object(self.service, 'native', return_value={'supported': True}):
+            self.service.worker(job)
+        self.assertEqual(self.service.job(job)['error'], 'quantum_verify')
+        for _ in range(2):
+            status = self.service.index()
+            self.assertEqual(status['quantum_helper'], 'failed')
+            self.assertFalse(status['quantum_available'])
+            self.assertFalse(status['quantum_installable'])
+        self.assertEqual(sum(call[0] == 'check' for call in self.calls), 1)
+        self.assertFalse(any('fetch' in call or 'add' in call for call in self.calls))
+        self.assertEqual(self.native.actions, [])
+
     def test_replacement_during_check_cannot_run_even_if_pkg_reports_success(self):
         self.command('add', '-I', 'fixture')
         c.quantum.HELPER.write_bytes(b'replaced')

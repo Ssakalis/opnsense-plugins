@@ -29,7 +29,7 @@ class SchedulerFiles(unittest.TestCase):
         firmware = re.findall(r'^\d+\.\d+\.\d+$', (PLUGIN / 'pkg-descr').read_text(), re.M)
         self.assertEqual(changes[0], version)
         self.assertEqual(changes[:len(firmware)], firmware)
-        for previous in ('0.6.3', '0.6.4', '0.6.5'):
+        for previous in ('0.6.3', '0.6.4', '0.6.5', '0.6.6'):
             self.assertIn(previous, firmware[1:])
             self.assertGreater(tuple(map(int, version.split('.'))), tuple(map(int, previous.split('.'))))
         expected = f'os-{PLUGIN.name}-{version}.pkg'
@@ -138,8 +138,189 @@ class PackageLifecycle(unittest.TestCase):
                                 capture_output=True, timeout=5)
         self.assertNotEqual(denied.returncode, 0)
         self.assertIn(b'client gate', denied.stderr)
-        self.assertFalse(self.marker.exists())  # if aborted, allow journal recovery
+        self.assertTrue(self.marker.exists())
+        self.assertEqual((marker.parent / 'package-maintenance').read_text(), 'remove\n')
         self.assertEqual(marker.read_text(), 'pending')
+
+    def removal_window(self, existing):
+        # test_package replaces every system path before invoking /bin/sh.
+        # Neither an actual pkg invocation nor a real service is used.
+        with patch.object(sys, 'path', [str(SRC / 'opnsense/scripts/MullvadRotator'), *sys.path]):
+            import main
+        case = self
+        gate = case.root / 'durable' / 'gate-profile.json'
+        gate.parent.mkdir(mode=0o700, exist_ok=True)
+        gate.write_text('pending')
+        if existing:
+            case.runtime.mkdir(mode=0o700)
+            case.marker.touch()
+        event = subprocess.run(case.command('+PRE_DEINSTALL'), cwd=case.root,
+                               env=dict(os.environ, PKG_UPGRADE=''), capture_output=True, timeout=5)
+        self.assertNotEqual(event.returncode, 0)
+        self.assertIn(b'client gate', event.stderr)
+        self.assertEqual(gate.read_text(), 'pending')
+        # A nonzero hook return may be ignored. Keep the synthetic service
+        # disconnected and observe whether a tick reaches it in this interval.
+        previous = os.umask(0o077)
+        self.addCleanup(os.umask, previous)
+        store = main.Store(gate.parent, case.runtime)
+        with patch.object(main, 'Store', return_value=store), patch.object(main, 'Service') as service, \
+                patch.object(main.signal, 'alarm'), patch.object(main.signal, 'signal'):
+            try:
+                main.main(['tick'])
+            except ValueError as exc:
+                self.assertIn(str(exc), ('maintenance', 'busy'))
+            service.return_value.tick.assert_not_called()
+        if existing:
+            self.assertTrue(case.marker.is_file())
+        self.assertEqual(gate.read_text(), 'pending')
+
+    def test_K_preexisting_maintenance_stays_blocked(self):
+        self.removal_window(True)
+
+    def test_K_fresh_maintenance_blocks_tick_if_removal_continues(self):
+        self.removal_window(False)
+
+    def test_prior_maintenance_survives_reboot_and_needs_separate_resolution(self):
+        self.removal_window(True)
+        import main
+        store = main.Store(self.root / 'durable', self.runtime)
+        self.assertEqual(self.marker.read_bytes(), b'')
+        command = ['resume-package', '0.6.7', '--confirm-aborted']
+        resolved = command + ['--confirm-prior-ended']
+        with patch.object(main, 'Store', return_value=store), patch.object(main, 'Service') as service, \
+                patch.object(main.os, 'geteuid', return_value=0), patch.object(main.subprocess, 'run') as running, \
+                patch.object(main.companion, 'identity', return_value=('0.6.7', 'commit', 'tree')), \
+                patch.object(main.companion, 'pkg'), patch.object(main.syslog, 'syslog') as audit:
+            running.return_value.returncode = 1
+            shutil.rmtree(self.runtime)
+            self.runtime.mkdir(mode=0o700)
+            for args in (['tick'], ['worker'], command):
+                with self.assertRaisesRegex(ValueError, 'maintenance'):
+                    main.main(args)
+            self.marker.write_text('other operation')
+            with self.assertRaisesRegex(ValueError, 'maintenance'):
+                main.main(resolved)
+            self.assertEqual(self.marker.read_text(), 'other operation')
+            self.marker.unlink()  # the previous owner has finished independently
+            self.assertTrue(main.main(resolved)['ok'])
+            audit.assert_called_once()
+            service.assert_not_called()
+            self.assertEqual((store.durable / 'gate-profile.json').read_text(), 'pending')
+
+    def test_aborted_removal_needs_independent_confirmation_idle_pkg_and_intact_package(self):
+        self.removal_window(False)
+        import main
+        durable = self.root / 'durable'
+        store = main.Store(durable, self.runtime)
+        marker = durable / 'package-maintenance'
+        command = ['resume-package', '0.6.7', '--confirm-aborted']
+        previous = os.umask(0o077)
+        self.addCleanup(os.umask, previous)
+        with patch.object(main, 'Store', return_value=store), patch.object(main, 'Service') as service, \
+                patch.object(main.os, 'geteuid', return_value=0) as uid, \
+                patch.object(main.subprocess, 'run') as running, patch.object(main.companion, 'pkg') as pkg, \
+                patch.object(main.companion, 'identity', return_value=('0.6.7', 'commit', 'tree')) as identity, \
+                patch.object(main.syslog, 'syslog') as audit:
+            uid.return_value = 1
+            with self.assertRaisesRegex(ValueError, 'invalid_action'):
+                main.main(command)
+            uid.return_value = 0
+            with self.assertRaisesRegex(ValueError, 'invalid_action'):
+                main.main(command[:-1])
+            running.return_value.returncode = 0
+            with self.assertRaisesRegex(ValueError, 'busy'):
+                main.main(command)
+            running.return_value.returncode = 1
+            with self.assertRaisesRegex(ValueError, 'package_changed'):
+                main.main([command[0], '0.6.6', command[2]])
+            pkg.side_effect = subprocess.CalledProcessError(1, 'pkg')
+            with self.assertRaises(subprocess.CalledProcessError):
+                main.main(command)
+            pkg.side_effect = None
+            self.assertTrue(marker.exists() and self.marker.exists())
+            self.marker.unlink()  # simulated loss of volatile state
+            with self.assertRaisesRegex(ValueError, 'maintenance'):
+                main.main(['tick'])
+            with store.lock('install', shared=True), self.assertRaisesRegex(ValueError, 'busy'):
+                main.main(command)
+            audit.assert_not_called()
+            self.assertTrue(main.main(command)['ok'])
+            pkg.assert_called_with('check', '-s', 'os-mullvad-rotator')
+            service.assert_not_called()
+            audit.assert_called_once()
+            self.assertFalse(marker.exists() or self.marker.exists())
+            self.assertEqual((durable / 'gate-profile.json').read_text(), 'pending')
+            with self.assertRaisesRegex(ValueError, 'maintenance'):
+                main.main(command)
+
+    def test_replacement_and_failed_post_removal_keep_interlock(self):
+        self.hook('+PRE_INSTALL')
+        with patch.dict(os.environ, PKG_UPGRADE='true'):
+            self.hook('+PRE_DEINSTALL')
+            self.hook('+POST_DEINSTALL.post')
+        self.assertTrue(self.marker.exists())
+        self.hook('+POST_INSTALL.post')
+        self.removal_window(False)
+        self.configd.write_text('#!/bin/sh\nexit 1\n')
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.hook('+POST_DEINSTALL.post')
+        self.assertTrue(self.marker.exists())
+        self.configd.write_text('#!/bin/sh\nexit 0\n')
+        self.hook('+POST_DEINSTALL.post')
+        self.assertFalse(self.runtime.exists())
+        self.assertTrue((self.root / 'durable' / 'gate-profile.json').exists())
+
+    def test_old_upgrade_touch_and_new_upgrade_order(self):
+        with patch.dict(os.environ, PKG_UPGRADE='true'):
+            self.hook('+PRE_INSTALL')
+            self.marker.touch()  # versions through 0.6.6
+            self.hook('+POST_INSTALL.post')
+            self.assertFalse(self.marker.exists())
+            self.hook('+PRE_DEINSTALL')
+            self.hook('+PRE_INSTALL')
+            self.assertEqual(self.marker.read_text(), 'upgrade\n')
+            self.hook('+POST_INSTALL.post')
+            self.assertFalse(self.marker.exists())
+
+    def test_reboot_during_removal_and_foreign_marker_before_post(self):
+        self.removal_window(False)
+        self.marker.unlink()
+        self.removal_window(False)
+        self.assertEqual(self.marker.read_text(), 'remove\n')
+        self.marker.write_text('other operation')
+        self.hook('+POST_DEINSTALL.post')
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.hook('+POST_INSTALL.post')
+        self.assertEqual(self.marker.read_text(), 'other operation')
+        self.assertEqual((self.root / 'durable/package-maintenance').read_text(), 'remove\n')
+
+    def test_legacy_recovery_journal_survives_package_window_and_can_finish(self):
+        import main
+        import test_recovery_upgrade
+        case = test_recovery_upgrade.ExtraRotation()
+        self.addCleanup(case.doCleanups)
+        t, f, key, rev = case.legacy(False)
+        store = f.service.store
+        # Run the real hooks on the store holding the 0.6.5 reassignment.
+        self.root = store.durable.parent
+        self.runtime = store.run
+        self.marker = self.runtime / 'maintenance'
+        store.durable = store.durable.rename(self.root / 'durable')
+        self.addCleanup(os.umask, os.umask(0o077))
+        journal = store.read('journal-' + key)
+        with patch.dict(os.environ, PKG_UPGRADE='true'):
+            self.hook('+PRE_INSTALL')
+            self.hook('+PRE_DEINSTALL')
+            with patch.object(main, 'Store', return_value=store), self.assertRaisesRegex(ValueError, 'maintenance'):
+                main.main(['recover'])
+            self.assertEqual(journal, store.read('journal-' + key))
+            self.hook('+POST_INSTALL.post')
+        self.assertEqual(journal, store.read('journal-' + key))
+        f.service.resume_journal(key, rev)
+        self.assertEqual(t.pf.status(None), 'absent')
+        self.assertFalse(store.read('journal-' + key))
+        self.assertEqual(store.read(key)['good'], f.lab.values)
 
     def test_worker_respects_package_gate(self):
         with patch.object(sys, 'path', [str(SRC / 'opnsense/scripts/MullvadRotator'), *sys.path]):

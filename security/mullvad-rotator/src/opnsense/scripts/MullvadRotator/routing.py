@@ -4,6 +4,7 @@ import ipaddress
 import json
 import re
 import subprocess
+from collections import Counter
 from dataclasses import dataclass
 
 ALIAS = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,30}")
@@ -96,6 +97,58 @@ def _table(name, pf):
 
 def _index(rows, key='uuid'):
     return {row[key]: row for row in rows}
+
+
+def filtered_interfaces(inv, pf):
+    """Return only exact, unique native assignments with PF enabled on every required layer."""
+    listing = pf('-v', '-s', 'Interfaces')
+    if not isinstance(listing, str) or not listing.endswith('\n'):
+        return set()
+    seen = Counter()
+    plain = set()
+    for line in listing.splitlines():
+        if line.strip():
+            device = line.split()[0]
+            seen[device] += 1
+            if line == device:
+                plain.add(device)
+    filtered = {dev for dev in plain if seen[dev] == 1}
+    devices = Counter(i['device'] for i in inv['interfaces'])
+    names = Counter(i['id'] for i in inv['interfaces'])
+    return {i['id'] for i in inv['interfaces']
+            if names[i['id']] == devices[i['device']] == 1 and i['enabled']
+            and i.get('present', True) and not i.get('skip_pf')
+            and isinstance(i['device'], str) and re.fullmatch('[a-zA-Z][a-zA-Z0-9._-]{0,30}', i['device'])
+            and {i['device'], *i.get('filter_layers', ())} <= filtered}
+
+
+def _local_addresses(inv):
+    # A configured /24 (or /64) describes one local endpoint, not 256
+    # firewall addresses. Client aliases, by contrast, may describe networks.
+    values = [*inv.get('local_addresses', ())]
+    values.extend(a for i in inv['interfaces'] for a in i.get('addresses', ()))
+    values.extend(a for s in inv['servers'] for a in s.get('tunneladdress', ()))
+    values.extend(g['managed']['probe'] for g in inv.get('guards', {}).values() if g.get('managed'))
+    result = set()
+    for value in values:
+        if not isinstance(value, str):
+            raise ValueError('gate_scope')
+        ip = ipaddress.ip_interface(value).ip
+        result.add(ip)
+        if ip.version == 6 and ip.ipv4_mapped:
+            result.add(ip.ipv4_mapped)
+    return result
+
+
+def client_sources(plan, inv):
+    """Gate sources are individually pinned hosts, never ranges or local addresses."""
+    try:
+        own = _local_addresses(inv)
+        hosts = [ipaddress.ip_address(s) for s in plan['sources']]
+        return bool(hosts) and all(ip not in own and not (ip.version == 6 and ip.ipv4_mapped)
+                                   for ip in hosts)
+    except (ValueError, KeyError, TypeError):
+        return False
 
 
 def _snapshot(pf):
@@ -218,6 +271,8 @@ def _guard_plan(p, inv, tables, snapshot, tag, report):
     if 4 not in sources or (p['alias6'] and 6 not in sources):
         return None
     plan = dict(sources=[sources[f] for f in sorted(sources)], lan=lans[0], uplinks=uplinks)
+    if not client_sources(plan, inv):
+        return None
     saved = inv.get('guards', {}).get(p['id'])
     if saved and any(saved.get(k) != v for k, v in plan.items()):
         return None
@@ -374,7 +429,8 @@ def guard_loaded(profile_id, plan, inv, pf=_pf):
     if not plan:
         # A manual Pass and its WAN block can legitimately retain the same tag.
         return not any(r.kind == 'match' and r.value('tag') == tag for r in rules)
-    if (not nat_ok or _retags(rules + nat, tag, plan['sources'])
+    if (not nat_ok or not {plan['lan'], *plan['uplinks']} <= filtered_interfaces(inv, pf)
+            or not client_sources(plan, inv) or _retags(rules + nat, tag, plan['sources'])
             or any('anchor' in r.kind and not r.empty_anchor for r in rules + nat)):
         return False
     interfaces = _index(inv['interfaces'], 'id')
@@ -492,11 +548,13 @@ def _probe_path(p, inv, source, snapshot, managed=None):
 
 
 def probe_safe(profile, inventory, source, pf=_pf):
-    return _probe_path(profile, inventory, source, _snapshot(pf))[0]
+    return (set(profile['uplinks']) <= filtered_interfaces(inventory, pf)
+            and _probe_path(profile, inventory, source, _snapshot(pf))[0])
 
 
 def probe_policy(profile, inventory, source, pf=_pf):
-    return _probe_path(profile, inventory, source, _snapshot(pf))[1]
+    return (set(profile['uplinks']) <= filtered_interfaces(inventory, pf)
+            and _probe_path(profile, inventory, source, _snapshot(pf))[1])
 
 
 def _digest(value):
@@ -607,11 +665,15 @@ def _review_parts(relevant, inv, server, tables, rules, nat):
         addresses = sorted(a for a in row.get('addresses', []) if name not in unrelated or overlaps(a))
         if name not in unrelated or addresses:
             assignments[name] = (row['device'], row.get('enabled'), addresses, configured.get(name))
+
     # Without the partitioned native view retain the full conservative digest.
-    common = [config.get('common', inv.get('routing_hash')), inv.get('skip_rules'), inv.get('nat_mode')]
-    for group in ('rules', 'nat'):
-        common.append([(name, digest) for name, digest in config.get(group, ())
-                       if name not in unrelated])
+    def configuration(prefix=''):
+        common = [config.get('common', inv.get('routing_hash')), inv.get('skip_rules'), inv.get('nat_mode')]
+        for group in ('rules', 'nat'):
+            common.append([(name, digest) for name, digest in config.get(prefix + group, ())
+                           if name not in unrelated])
+        return _digest(common)
+
     aliases = {a['name']: [a.get('uuid'), a.get('type'), a.get('enabled')]
                for a in inv['aliases'] if a['name'] in tables}
     parts = {
@@ -619,13 +681,14 @@ def _review_parts(relevant, inv, server, tables, rules, nat):
         'review_interfaces': _digest([assignments, sorted(server.get('tunneladdress', []))]),
         'review_gateways': _digest(gateways),
         'review_aliases': _digest([tables, aliases]),
-        'review_config': _digest(common),
+        'review_config': configuration(),
     }
     policy_id = _digest(parts)
     parts['review_rules'], packet_rules = active(rules)
     parts['review_nat'], translations = active(nat)
     pinned = inv.get('guards', {}).get(relevant['id'])
     protection_id = None
+    scope = dict(parts, review_rules=packet_rules, review_nat=translations)
     if pinned:
         # A DHCP lease on an Internet uplink is not the binding. Keep its
         # configured interface, device, enabled flag and any collisions. All
@@ -636,7 +699,7 @@ def _review_parts(relevant, inv, server, tables, rules, nat):
             paths += [ipaddress.ip_network(row['gateway']) for key, row in gateways.items()
                       if key in selected_gw and row.get('gateway')]
         except ValueError:
-            return parts, policy_id, None
+            return parts, policy_id, None, None
 
         def collides(value):
             if overlaps(value):
@@ -648,10 +711,15 @@ def _review_parts(relevant, inv, server, tables, rules, nat):
             if key in bindings:
                 dev, enabled, addresses, definition = bindings[key]
                 bindings[key] = (dev, enabled, [a for a in addresses if collides(a)], definition)
-        scope = dict(parts, review_interfaces=_digest([bindings, sorted(server.get('tunneladdress', []))]),
-                     review_rules=packet_rules, review_nat=translations)
+        scope['review_interfaces'] = _digest([bindings, sorted(server.get('tunneladdress', []))])
         protection_id = _digest(['protection-v1', pinned, scope])
-    return parts, policy_id, protection_id
+    # Keep the existing review and revision identities byte-compatible.
+    # A retest is specific to the actual path, even without a pinned guard.
+    client_path = None
+    if 'client_rules' in config and 'client_nat' in config:
+        scope['review_config'] = configuration('client_')
+        client_path = _digest(['client-v1', pinned, scope])
+    return parts, policy_id, protection_id, client_path
 
 
 def _migration_path(rules, boundary, dev, family, nets, local, wg, gateway):
@@ -712,7 +780,9 @@ def audit(profile, inventory, pf=_pf):
         if rule and rule.packets is not None:
             counters[rule.id] = rule.packets
 
-    if not enabled or not rules:
+    filtered = filtered_interfaces(inv, pf)
+    paths_ok = {p['interface'], *p['source_interfaces'], *p['uplinks']} <= filtered
+    if not enabled or not rules or not paths_ok:
         report('error', 'pf')
     versions = {kind: sum(row['enabled'] and row['type'] == kind for row in inv.get('rules', []))
                 for kind in ('mvc', 'legacy')}
@@ -751,13 +821,11 @@ def audit(profile, inventory, pf=_pf):
                                  any(n.version == 6 for n in tables[source4]))
     if mixed_scope:
         report('error', 'scope', f'IPv6 · {source6}')
-    addresses = []
-    for i in ifaces.values():
-        for address in i.get('addresses', []):
-            try:
-                addresses.append(ipaddress.ip_interface(address))
-            except ValueError:
-                report('unknown', 'dynamic', i['id'])
+    try:
+        addresses = _local_addresses(inv)
+    except (ValueError, TypeError):
+        addresses = set()
+        report('error', 'firewall')
     if any('anchor' in r.kind and not r.empty_anchor for r in rules + nat):
         report('unknown', 'anchor')
     if any(r.device and r.device not in ('lo0', 'enc0') and r.device not in {i['device'] for i in ifaces.values()}
@@ -776,8 +844,8 @@ def audit(profile, inventory, pf=_pf):
             report('error', 'scope', context)
         if not any(n.version == family for n in tables[local]):
             report('unknown', 'local', context)
-        if any(a.ip in n for a in addresses for n in nets):
-            report('unknown', 'firewall', context)
+        if any(a in n for a in addresses for n in nets):
+            report('error', 'firewall', context)
         if any(n.prefixlen < (24 if family == 4 else 64) for n in nets):
             report('unknown', 'wide', context)
         if any(n.overlaps(m) for n, m in zip(nets, nets[1:])):
@@ -839,7 +907,7 @@ def audit(profile, inventory, pf=_pf):
             for uplink in p['uplinks']:
                 dev = ifaces.get(uplink, {}).get('device')
                 path = context + ' · ' + uplink
-                valid = bool(enabled and dev and dev != wg and ifaces[uplink]['enabled'])
+                valid = bool(enabled and dev and dev != wg and uplink in filtered)
                 found, shadow = _first_guard(rules, tag, 'out', dev, family, None) if valid else (None, None)
                 wan_guards.append(dict(family=family, uplink=uplink, loaded=bool(found), id=found.id if found else ''))
                 if not valid:
@@ -892,7 +960,8 @@ def audit(profile, inventory, pf=_pf):
         except ValueError:
             continue
         if ip.version == 4 or p['ipv6'] == 'tunnel':
-            ok, policy = _probe_path(p, inv, str(ip), snapshot)
+            ok, policy = (_probe_path(p, inv, str(ip), snapshot)
+                          if set(p['uplinks']) <= filtered else (False, False))
             probe_paths.append(dict(family=ip.version, protected=ok, routed=policy))
             proof[str(ip)] = ok
             policies[str(ip)] = policy
@@ -911,10 +980,10 @@ def audit(profile, inventory, pf=_pf):
     signature.append([(r.id, r.text) for r in rules + nat])
     own = gate_rules(p['id'], inv, rules)
     reviewed_rules = [r for r in rules if r not in own] if own else rules
-    parts, policy_id, protection_id = _review_parts(relevant, inv, server, tables, reviewed_rules, nat)
-    plan = None if mixed_scope else _guard_plan(p, inv, tables, snapshot, tag, report)
+    parts, policy_id, protection_id, client_path = _review_parts(relevant, inv, server, tables, reviewed_rules, nat)
+    plan = None if mixed_scope or not paths_ok else _guard_plan(p, inv, tables, snapshot, tag, report)
     return dict(fingerprint=_digest(parts), policy_id=policy_id, review_parts=parts, protection_id=protection_id,
-                migration_safe=migration_safe, standard_nat=standard_nat,
+                client_path=client_path, migration_safe=migration_safe, standard_nat=standard_nat,
                 legacy_fingerprint=_digest(signature), legacy_policy_id=legacy_policy_id,
                 errors=any(f['status'] == 'error' for f in findings),
                 ipv4_only=ipv4_only, guard_plan=plan, wan_guards=wan_guards, probe_paths=probe_paths,
@@ -969,6 +1038,7 @@ def record(payload, audit_result, now):
     delta = {key: value - before[key] for key, value in audit_result['counters'].items()
              if type(before.get(key)) is int and 0 <= before[key] <= value}
     return dict(time=int(now), fingerprint=audit_result['fingerprint'], manual=True, delta=delta,
+                **({'client_path': audit_result['client_path']} if audit_result.get('client_path') else {}),
                 policy_id=audit_result.get('policy_id', audit_result['fingerprint']),
                 review_parts=audit_result.get('review_parts', {}), protection_id=audit_result.get('protection_id'),
                 local=payload.get('local') is True, dns=payload.get('dns') is True,
@@ -991,7 +1061,9 @@ def _same_policy(row, report):
 def _latest(records, audit_result, include_runtime_changes=False):
     latest = {}
     for row in records:
-        if not _exact(row, audit_result):
+        same_client_path = (row['scenario'] != 'review' and row.get('client_path')
+                            and row['client_path'] == audit_result.get('client_path'))
+        if not same_client_path and not _exact(row, audit_result):
             if not include_runtime_changes or not _same_policy(row, audit_result):
                 continue
             # A fault follows the policy through a gateway-down reload.

@@ -1,4 +1,4 @@
-"""Replay synthetic 0.6.3, 0.6.4 and 0.6.5 model data.
+"""Replay synthetic 0.6.3 through 0.6.6 model data.
 
 upgrade-065.json includes the original guard/peer journals, repair and ban
 records, an orphaned error and a paused profile with an unresolved leak.
@@ -28,12 +28,14 @@ import quantum
 from storage import Store
 
 
-VERSIONS = ('0.6.3', '0.6.4', '0.6.5')
+VERSIONS = ('0.6.3', '0.6.4', '0.6.5', '0.6.6')
+SOURCES = {'0.6.5': '0cf0accd75e1bd01a84e1afba276750c680036f9',
+           '0.6.6': '8afa16951a4c8998076900d3c541df083ef5b843'}
 
 
-def old_snapshot(name):
-    fixture = json.loads(Path(__file__).with_name('upgrade-065.json').read_text())
-    if fixture['commit'] != '0cf0accd75e1bd01a84e1afba276750c680036f9':
+def old_snapshot(name, version='0.6.5'):
+    fixture = json.loads(Path(__file__).with_name('upgrade-' + version.replace('.', '') + '.json').read_text())
+    if fixture['commit'] != SOURCES[version]:
         raise ValueError('Unexpected fixture source')
     return fixture[name]
 
@@ -41,8 +43,9 @@ def old_snapshot(name):
 class Upgrade(unittest.TestCase):
     @contextmanager
     def installation(self, version, mode, *, interrupted=False, paused=False):
-        if version == '0.6.5':
-            item = old_snapshot(mode)
+        self.enterContext(base.lab_identities())
+        if version in SOURCES:
+            item = old_snapshot(mode, version)
             fixture = dict(profile=item['active'], guard=item['guard'], state={})
             data = dict(state=item['state'], journal=item['journal-job'])
         else:
@@ -56,6 +59,12 @@ class Upgrade(unittest.TestCase):
                              active=profile, draft=copy.deepcopy(profile))
         lab.values = copy.deepcopy(job['target' if interrupted else 'old'])
         lab.now, lab.mtu, lab.runtime_mtu = job['time'], 1396, job.get('before_mtu', 1396)
+        if version == '0.6.6':
+            lab.rev = job['native_rev']
+            if interrupted:
+                self.assertEqual(item['values'], job['target'])
+                lab.rev = item['revision']
+                lab.preimage = (job['native_rev'], job['old'], lab.rev, item['values'])
         state = fixture['state'] | data['state']
         if version == '0.6.4':
             state['protection'] = ''
@@ -135,7 +144,7 @@ class Upgrade(unittest.TestCase):
                 state = store.read(key)
                 for field in ('baseline', 'managed', 'good', 'records', 'blocked', 'day', 'mtu'):
                     self.assertEqual(state.get(field), before.get(field), field)
-                if version == '0.6.5':
+                if version in SOURCES:
                     self.assertEqual(len(state['backoff']['repairs']), 1)
                     self.assertEqual(state['backoff'], before['backoff'])
                     self.assertEqual(state['repair_cycle'], before['repair_cycle'])
@@ -182,8 +191,8 @@ class Upgrade(unittest.TestCase):
 
 
 class Original065(unittest.TestCase):
-    def replay(self, name):
-        saved = old_snapshot(name)
+    def replay(self, name, version='0.6.5'):
+        saved = old_snapshot(name, version)
         key, active = saved['id'], saved['active']
         for module in (base, pq):
             self.enterContext(patch.object(module, 'PEER', active['peer']))
@@ -202,6 +211,7 @@ class Original065(unittest.TestCase):
             service.store = store
             lab.now = saved['state']['records'][1]['time'] + active['retention'] * 86400 + 1
         else:
+            self.enterContext(base.lab_identities())
             lab = pq.QuantumLab()
             lab.now = saved['time']
             service = Service(store, lab.native, lab, lab, lambda: lab.now, self.fail,
@@ -223,6 +233,114 @@ class Original065(unittest.TestCase):
         service.request('dashboard', {})
         self.assertEqual(files(), before)
         return row
+
+    def test_066_open_and_corrupt_evidence_survive_boot_and_pruning(self):
+        for corrupt in (False, True):
+            with self.subTest(corrupt=corrupt):
+                service, lab, key = self.replay('negative', '0.6.6')
+                saved = service.store.read(key)
+                self.assertEqual(saved['client_checks']['version'], 1)
+                if corrupt:
+                    saved['client_checks']['digest'] = '0' * 64
+                    service.store.write(key, saved)
+                original = copy.deepcopy(lab.rows)
+                for boot in range(3):
+                    if boot:
+                        for path in service.store.run.glob('*.json'):
+                            path.unlink()
+                        service.tick(boot=True)
+                    row = self.read_only(service)
+                    review = row['state']['active_review']
+                    self.assertFalse(review['verified'])
+                    if corrupt:
+                        self.assertTrue(review['evidence_invalid'])
+                    else:
+                        self.assertEqual(review['retests'], [dict(scenario='silent', device='A', family=4)])
+                    current = service.store.read(key)
+                    self.assertEqual(current['client_checks']['version'], 2 if boot else 1)
+                    if boot == 1:
+                        migrated = current
+                    if boot == 2:
+                        self.assertEqual(current, migrated)
+                    self.assertEqual(lab.rows, original)
+                    self.assertEqual(lab.actions + lab.exchanges, [])
+                self.doCleanups()
+
+    def test_066_guard_recovery_and_revocations_survive_two_boots(self):
+        service, lab, key = self.replay('guard', '0.6.6')
+        journal = service.store.read('guard-' + key)
+        for _ in range(2):
+            service.tick(boot=True)
+            self.assertEqual(self.read_only(service)['state']['guard_status'], 'unconfirmed')
+            self.assertEqual(service.store.read('guard-' + key), journal)
+            self.assertTrue(all(r['revoked'] for r in service.store.read(key)['records']))
+            self.assertEqual(lab.actions + lab.exchanges, [])
+
+    def test_066_held_transaction_preserves_client_veto_counters_and_repair_charge(self):
+        for retested in (False, True):
+            with self.subTest(retested=retested):
+                self.held_066(retested)
+                self.doCleanups()
+
+    def held_066(self, retested):
+        import test_reassign
+        import clientchecks
+        t = test_reassign.Reassignment()
+        self.addCleanup(t.doCleanups)
+        f = t.start()
+        saved = old_snapshot('held', '0.6.6')
+        key, active, state = saved['id'], saved['active'], saved['state']
+        f.lab.now, f.lab.rev, f.lab.values = saved['time'], saved['revision'], saved['values']
+        f.lab.rows = {key: dict(id=key, rev=saved['rev'], active=active, draft=copy.deepcopy(active),
+                             guard=saved['guard'], paused=False)}
+        for module in (base, pq):
+            for field in ('peer', 'server'):
+                self.enterContext(patch.object(module, field.upper(), active[field]))
+        t.relays = saved['relays']
+        f.lab.route = lambda *_: True
+        store = f.service.store
+        state['sample_v1'] = old_snapshot('cursors', '0.6.6')
+        journal = saved['journal-job']
+        store.write(key, state)
+        engine = f.service.engine(f.service.row(key))
+        # Construct independent migration fixtures before loading the journal.
+        observed = dict(state['records'][0], scenario='silent', device='A', result='leak')
+        # A fault on a different effective path also demands a retest
+        # on this one, but must survive its successful recovery.
+        observed['client_path'] = 'a' * 64
+        clientchecks.observe(engine.state, key, observed)
+        if retested:
+            passed = dict(observed, result='passed')
+            del passed['client_path']
+            clientchecks.observe(engine.state, key, passed)
+        engine.persist()
+        store.write('journal-' + key, journal)
+        f.gate.arm(journal['payload'], None)
+        for _ in range(2):
+            f.service.tick(boot=True)
+            self.assertEqual(f.gate.status(None), 'loaded')
+            self.assertEqual(store.read(key)['critical_tx'], journal['payload']['next_rev'])
+            self.assertTrue(store.read(key)['client_checks']['open'])
+        if not retested:
+            with self.assertRaisesRegex(ValueError, 'routing_conflict'):
+                f.service.resume_journal(key, saved['rev'])
+            self.assertEqual(f.gate.status(None), 'loaded')
+            self.assertFalse(self.read_only(f.service)['state']['active_review']['verified'])
+            self.assertTrue(store.read('journal-' + key))
+            self.assertFalse(f.lab.actions)
+            return
+        f.service.resume_journal(key, saved['rev'])
+        after = store.read(key)
+        self.assertEqual(after['good'], f.lab.values)
+        self.assertFalse(store.read('journal-' + key))
+        self.assertFalse(after.get('critical'))
+        self.assertEqual(after['closed']['tx'], journal['payload']['next_rev'])
+        for field in ('sample_v1', 'repair_cycle', 'backoff'):
+            self.assertEqual(after[field], state[field])
+        self.assertTrue(after['client_checks']['open'])
+        self.assertTrue(self.read_only(f.service)['state']['active_review']['verified'])
+        self.assertTrue(clientchecks.status(after, observed)['retests'])
+        self.assertEqual(f.lab.actions, [])
 
     def test_expired_leak_before_first_trim_paused_with_draft(self):
         service, lab, key = self.replay('negative')

@@ -10,7 +10,7 @@ Never attach firewall backups, `config.xml`, WireGuard dumps, private or preshar
 
 ## Deployment status
 
-Mullvad Rotator source version 0.6.6 targets OPNsense CE 26.7 amd64. Confirm availability in the verified channel before planning an upgrade. For the [stable channel](distribution/README.md#stable-channel-installation), independently authenticate the SHA-256 fingerprint of the public PEM before registration. A key and fingerprint obtained from the same download source cannot establish trust. Stop if the fingerprint, release commit, signature or expected package version differs. Report suspected key compromise privately.
+Mullvad Rotator source version 0.6.7 targets OPNsense CE 26.7 amd64. Confirm availability in the verified channel before planning an upgrade. For the [stable channel](distribution/README.md#stable-channel-installation), independently authenticate the SHA-256 fingerprint of the public PEM before registration. A key and fingerprint obtained from the same download source cannot establish trust. Stop if the fingerprint, release commit, signature or expected package version differs. Report suspected key compromise privately.
 
 Open client failures survive history cleanup from 0.6.6. An upgrade cannot recover evidence discarded by earlier versions. Repeat uncertain tests on an isolated client. Keep safety records and journals intact. Earlier code cannot interpret new client blocks or recovery phases. Avoid downgrading with pending work.
 
@@ -19,3 +19,5 @@ If protection is unconfirmed, keep affected clients offline. Check pending firew
 The stable channel identifies the package stream. The [0.6.0 live test](security/mullvad-rotator/docs/Tests.md) covered a signed upgrade on OPNsense and hybrid ML-KEM-1024 and HQC-256 sessions with one and two relays. The interface outage test covered one IPv4 client using multihop. IPv6, silent tunnel failures and long-term operation remain unverified. Keep encrypted backups outside the repository and test on an isolated firewall with independent management access. Verify the control tunnel and client routing during failures before relying on automation. Quantum resistance remains experimental, disabled by default and intended only for isolated lab tests.
 
 See [data storage and recovery](security/mullvad-rotator/docs/Operations.md) and the [lab acceptance procedure](security/mullvad-rotator/docs/Lab.md). A successful router probe alone cannot establish that a client is protected.
+
+For 0.6.7 isolate affected clients before any ambiguous removal or interrupted recovery. A stopped worker gives no assurance about loaded filter rules. Use the independent console and the [maintenance procedure](security/mullvad-rotator/docs/Operations.md#package-maintenance). Never post raw client evidence or package recovery state in a public report.

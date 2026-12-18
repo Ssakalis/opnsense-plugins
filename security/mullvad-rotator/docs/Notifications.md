@@ -23,6 +23,10 @@ Ab 0.6.6 kann eine fällige, wegen eines unbrauchbaren Katalogs ausgefallene Tag
 
 ## OPNsense-Statusglocke
 
+Ab 0.6.7 schließt der Dienst einen offenen Schutzvorfall zusammen mit dem zugehörigen bestätigten Filtervorgang ab. Nach einem Abbruch vor dem Abschluss prüft er beim Wiederanlauf erneut Zuordnung und geladene Regeln. Der nächste eigenständige Vorfall bekommt einen neuen Zeitpunkt und einen eigenen Zustellversuch. Eine gleichzeitig offene Watchdog- oder Katalogwarnung bleibt erhalten.
+
+Vor dem externen Versand speichert der Dienst den Versuch. Nach einem Abbruch zwischen diesem Eintrag und der Antwort kann eine Meldung fehlen oder schon beim Empfänger sein. Der Dienst wiederholt einen so erfassten Versuch nicht automatisch. Die wiederhergestellte lokale Warnung ist keine Empfangsbestätigung.
+
 Bei verlorenem Laufzeitspeicher rekonstruiert der Dienst eine noch offene Warnung zum Kill Switch oder zur gesperrten Wiederherstellung aus dem gespeicherten Befund. Er prüft dies bereits vor den normalen Profilaufgaben und behält Zeitpunkt und Ursache bei. Sind native Störungsmeldungen deaktiviert oder ist das Profil pausiert, erfolgt keine erneute Anzeige nach Neustart. Die Rekonstruktion verschickt keine externen Meldungen, ändert keine Regeln und bestätigt keinen Prüfpfad. Unter **VPN → Mullvad Rotator** den genauen Zustand des Profils prüfen. Ein abgeschlossener Schutzabgleich beziehungsweise ein erfolgreich abgeschlossener Konsolenvorgang räumt nur die zugehörige Warnung auf.
 
 Die Klasse `OPNsense\System\Status\MullvadRotatorStatus` verwendet die native [Statussammlung](https://github.com/opnsense/core/blob/532c909592b6baa3dc690ca6c2f8fcdbdf91862b/src/opnsense/mvc/app/library/OPNsense/System/SystemStatus.php). Die [Core-API](https://github.com/opnsense/core/blob/532c909592b6baa3dc690ca6c2f8fcdbdf91862b/src/opnsense/mvc/app/controllers/OPNsense/Core/Api/SystemController.php) prüft den Zugriff auf `/ui/mullvadrotator/index`. Der Hinweis führt zur Plugin-Seite. Die Glocke fasst mehrere Profile zu einem Hinweis zusammen. Offene Probleme haben Vorrang. Sonstige Hinweise verfallen nach 24 Stunden. Die Anzeige enthält keine frei konfigurierbaren Namen oder Inhalte externer Antworten. Die Details pro Profil stehen in der Plugin-Ansicht.
@@ -95,6 +99,8 @@ Die Ereignisse heißen `problem`, `recovery`, `rotation`, `summary` und `test`. 
 - `/conf/mullvadrotator/notified-<Profil-UUID>.json` enthält nur Zustandsmarker, Zeitgrenzen und den letzten Zustellbefund. Die Glocke nutzt `/var/run/mullvadrotator/bell-<Profil-UUID>.json` und für Katalogstörungen separat `bell-catalog-<Profil-UUID>.json`. Löschen des Verlaufs, Rückgabe und Entfernen des Profils löschen dessen Meldedaten. Beim Abschalten aller Kanäle werden diese ebenfalls nach Aktivierung entfernt. Die getrennten offenen Client-Befunde und Sicherheitsjournale bleiben davon unabhängig.
 
 ## English quick start
+
+From 0.6.7 the confirmed filter transaction closes its own incident before retiring its journal. Interrupted completion requires another ownership and loaded-rule check. A new incident can trigger a new attempt. The service records an external attempt before sending. A crash can leave receipt unknown even if the request never left the firewall. The service does not retry such attempts automatically. A restored local bell cannot confirm external delivery.
 
 Version 0.6.6 restores unresolved local protection and journal warnings after reboot without sending another external notification. With problem alerts enabled, a scheduled rotation blocked by an unusable catalogue with no more automatic attempts today can generate one alert per profile and date. A usable catalogue clears only that warning. A confirmed filter recovery likewise does not prove a healthy connection.
 

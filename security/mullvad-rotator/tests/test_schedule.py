@@ -1,6 +1,7 @@
 """Calendar and catalogue race tests with independent workers and an injected clock."""
 import copy
 from datetime import datetime
+from email.utils import formatdate
 import os
 import unittest
 from unittest.mock import patch
@@ -892,3 +893,348 @@ class Schedule(unittest.TestCase):
         self.assertEqual(service.cache.load(self.lab.now)['version'], service.job(job)['result']['version'])
         self.assertEqual(service.refresh_state(TZ)['failures'], [])
         self.assertEqual(len(self.jobs('scheduled')), 1)
+
+    def test_r05_recent_manual_success_cannot_consume_last_minute(self):
+        for seconds_before in range(6):
+            with self.subTest(seconds_before=seconds_before):
+                if seconds_before:
+                    self.setUp()
+                for section in ('active', 'draft'):
+                    self.lab.rows[self.f.key][section].update(at='23:59', refresh_at='23:59')
+                self.lab.now = epoch('2026-07-07T23:59') - seconds_before
+                self.service.request('refresh', {})
+                self.worker('refresh')
+                if seconds_before:
+                    self.assertFalse(self.jobs('scheduled'), 'Wechsel vor dem Termin')
+                self.lab.now += seconds_before
+                self.service.tick()
+                self.service.tick()
+                for action in ('refresh', 'scheduled'):
+                    for job in self.jobs(action):
+                        self.service.worker(job)
+                        self.assertEqual(self.service.job(job)['status'], 'done')
+                self.assertEqual(len(self.fetches), 2 if seconds_before else 1)
+                self.lab.now += 60
+                self.service.tick()
+                self.assertEqual((len(self.lab.attempts), self.f.eng().state['day']), (1, '2026-07-07'))
+                self.assertFalse(self.jobs('scheduled'), 'Vortag darf nicht nachgeholt werden')
+
+    def test_r06_rate_limit_covers_an_entire_following_day(self):
+        for section in ('active', 'draft'):
+            self.lab.rows[self.f.key][section].update(at='04:00', refresh_at='03:45', notify_channels=['native'])
+        self.lab.now = epoch('2026-07-07T04:00')
+        transport = Transport()
+        transport.response = Reply(status=429)
+        transport.response.headers['Retry-After'] = '172800'
+        cache = catalog.Catalog(self.f.store.durable, transport)
+        self.service.cache = cache
+        self.service.tick()
+        self.worker('refresh', 'catalog_rate_limit')
+        self.assertEqual(self.status()['schedule_status'], 'catalog_exhausted')
+        self.worker('catalog_warning')
+        self.lab.now += 86400
+        self.restart()
+        self.service.cache = cache
+        self.service.tick(boot=True)
+        self.service.tick()
+        self.assertFalse(self.jobs('refresh'))
+        with self.assertRaisesRegex(ValueError, 'catalog_rate_limit'):
+            self.service.request('refresh', {})
+        self.assertEqual(self.service.index()['catalog']['manual_after'], self.lab.now + 86400)
+        self.assertEqual((self.status()['schedule_status'], len(self.jobs('catalog_warning'))),
+                         ('catalog_exhausted', 1), 'Auch am 8. Juli ist kein Abruf möglich')
+        self.worker('catalog_warning')
+        self.service.tick()
+        self.assertFalse(self.jobs('catalog_warning'))
+        self.lab.now += 86400
+        self.service.tick()
+        self.assertEqual(len(self.jobs('refresh')), 1)
+        transport.response = Reply()
+        self.worker('refresh')
+        self.assertEqual(transport.calls, 2)
+        self.assertFalse(self.f.store.read('bell-catalog-' + self.f.key, True))
+        self.assertFalse(self.f.store.read('notified-' + self.f.key).get('catalog'))
+        self.assertEqual(len(self.jobs('scheduled')), 1)
+
+    def test_r06_unreadable_retry_timestamp_must_not_disable_unrelated_watchdogs(self):
+        first = self.lab.rows[self.f.key]
+        for section in ('active', 'draft'):
+            first[section].update(at='04:00', refresh_at='03:45', watchdog=True)
+        other = copy.deepcopy(first)
+        key = str(uuid.uuid4())
+        other.update(id=key)
+        for policy in (other['active'], other['draft']):
+            policy.update(id=key, server=str(uuid.uuid4()), peer=str(uuid.uuid4()), instance=9,
+                          schedule=False, watchdog=True)
+        self.lab.rows[key] = other
+        self.lab.now = epoch('2026-07-07T04:00')
+        cache = catalog.Catalog(self.f.store.durable, Transport())
+        self.service.cache = cache
+        cache.backoff.write_text('broken')
+        errors = []
+        for read in (self.service.tick, self.service.index):
+            try:
+                read()
+            except ValueError as exc:
+                errors.append((read.__name__, str(exc)))
+        self.assertEqual(len(self.service.index()['profiles']), 2)
+        self.assertEqual(self.service.index()['catalog']['refresh_error'], 'catalog_retry_invalid')
+        self.assertFalse(self.jobs('refresh'))
+        self.assertEqual((errors, len(self.jobs('watchdog'))), ([], 2),
+                         'Der Katalog darf die Statusabfrage und die Watchdogs beider Profile nicht blockieren')
+
+    def test_E_bad_retry_keeps_status_readable_and_read_only(self):
+        cache = catalog.Catalog(self.f.store.durable, Transport())
+        self.service.cache = cache
+        for raw in (b'', b' ', b'not-a-time', bytes([255, 254]), b'-1', b'0' * 8192, b'9999999999'):
+            with self.subTest(size=len(raw), data=raw[:12]):
+                cache.backoff.write_bytes(raw)
+                before = self.f.store.read(self.f.key)
+                try:
+                    result = self.service.index()
+                except (ValueError, OSError, OverflowError) as err:
+                    self.fail('Statusabfrage abgebrochen mit ' + type(err).__name__)
+                self.assertEqual(result['catalog']['refresh_error'], 'catalog_retry_invalid')
+                self.assertEqual(len(result['profiles']), 1)
+                self.assertEqual(self.f.store.read(self.f.key), before)
+                self.assertEqual(cache.backoff.read_bytes(), raw)
+        valid = self.lab.now + 1800
+        cache.backoff.write_text(str(valid))
+        self.assertEqual(self.service.index()['catalog']['manual_after'], valid)
+        self.assertEqual(cache.backoff.read_text(), str(valid))
+        self.assertFalse(self.f.store.read('refresh'))
+
+    def test_retry_repair_waits_across_reboot_and_uses_one_real_worker(self):
+        transport = Transport()
+        transport.response = Reply()
+        cache = catalog.Catalog(self.f.store.durable, transport, publish=self.service.publish_refresh)
+        self.service.cache = cache
+        cache.backoff.write_text('broken')
+        self.service.tick()
+        deadline = self.lab.now + 900
+        self.assertEqual(self.service.index()['catalog']['manual_after'], deadline)
+        self.assertEqual(cache.backoff.read_text(), 'broken')
+        self.restart()
+        self.service.cache = cache
+        cache.publish = self.service.publish_refresh
+        self.lab.now = deadline - 1
+        self.service.tick()
+        with self.assertRaisesRegex(ValueError, 'catalog_retry_invalid'):
+            self.service.request('refresh', {})
+        self.assertFalse(self.f.jobs)
+        self.lab.now += 1
+        self.service.tick()
+        self.service.tick()
+        self.assertEqual(self.service.request('refresh', {})['job'], self.jobs('refresh')[0])
+        self.assertEqual(transport.calls, 0)
+        self.worker('refresh')
+        self.assertEqual(transport.calls, 1)
+        self.assertEqual(cache.retry_after(), 0)
+        self.assertNotIn('repair_at', self.f.store.read('refresh'))
+        self.assertEqual(self.service.index()['catalog']['refresh_error'], '')
+        self.assertEqual(len(self.jobs('scheduled')), 1)
+
+    def test_unwritable_repair_marker_still_permits_local_watchdog(self):
+        self.lab.rows[self.f.key]['active'].update(watchdog=True)
+        cache = catalog.Catalog(self.f.store.durable, Transport())
+        self.service.cache = cache
+        cache.backoff.write_text('broken')
+        write = self.f.store.write
+
+        def pressure(key, data, *args):
+            if key == 'refresh':
+                raise OSError
+            write(key, data, *args)
+
+        with patch.object(self.f.store, 'write', pressure):
+            self.service.tick()
+            self.lab.now += 901
+            self.service.tick()
+        self.assertEqual(len(self.jobs('watchdog')), 1)
+        self.assertFalse(self.jobs('refresh'))
+        self.assertFalse(self.f.store.read('refresh'))
+        self.assertEqual(cache.backoff.read_text(), 'broken')
+
+    def test_retry_replaced_during_read_is_never_an_expired_approval(self):
+        cache = catalog.Catalog(self.f.store.durable, Transport())
+        self.service.cache = cache
+        cache.backoff.write_text(str(self.lab.now - 1))
+        later = self.lab.now + 1800
+        lstat = type(cache.backoff).lstat
+
+        def replaced(path):
+            if path == cache.backoff:
+                catalog._atomic(path, str(later).encode())
+            return lstat(path)
+
+        with patch.object(type(cache.backoff), 'lstat', replaced):
+            self.assertIsNone(cache.retry_after(self.lab.now))
+        self.assertEqual(self.service.index()['catalog']['manual_after'], later)
+        self.assertFalse(self.f.store.read('refresh'))
+
+    def test_retry_repair_honors_persisted_limit_and_concurrent_replacement(self):
+        transport = Transport()
+        cache = catalog.Catalog(self.f.store.durable, transport, publish=self.service.publish_refresh)
+        self.service.cache = cache
+        deadline = self.lab.now + 3600
+        cache.backoff.write_text(str(deadline))
+        self.service.tick()
+        cache.backoff.write_text('broken')
+        self.service.tick()
+        self.lab.now += 901
+        self.service.tick()
+        self.assertEqual(self.service.index()['catalog']['manual_after'], deadline)
+        self.assertFalse(self.f.jobs)
+        self.lab.now = deadline
+        self.service.tick()
+        new = deadline + 1200
+        read = cache._read_retry
+
+        def replaced(now):
+            value = read(now)
+            if value is None:
+                catalog._atomic(cache.backoff, str(new).encode())
+            return value
+
+        with patch.object(cache, '_read_retry', replaced):
+            self.worker('refresh', 'catalog_rate_limit')
+        self.assertEqual(transport.calls, 0)
+        self.assertEqual(cache.backoff.read_text(), str(new))
+        self.assertEqual(self.service.index()['catalog']['manual_after'], new)
+        self.assertFalse(self.jobs('scheduled'))
+
+    def test_retry_repair_cannot_replace_unreadable_data_or_spin_after_error(self):
+        transport = Transport()
+        cache = catalog.Catalog(self.f.store.durable, transport)
+        self.service.cache = cache
+        cache.backoff.write_text('unreadable')
+        with patch.object(cache, '_read_retry', side_effect=PermissionError):
+            self.service.tick()
+            self.lab.now += 900
+            self.service.tick()
+            self.worker('refresh', 'catalog_retry_invalid')
+            self.service.tick()
+            self.lab.now += 301
+            self.service.tick()
+            self.assertFalse(self.jobs('refresh'))
+            with self.assertRaisesRegex(ValueError, 'catalog_retry_invalid'):
+                self.service.request('refresh', {})
+            self.assertEqual(transport.calls, 0)
+        self.assertEqual(cache.backoff.read_text(), 'unreadable')
+        earlier = self.lab.now + 61
+        cache.backoff.write_text(str(earlier))
+        self.assertEqual(self.service.index()['catalog']['manual_after'], earlier)
+        self.lab.now = earlier
+        transport.response = Reply(status=500)
+        self.service.tick()
+        self.worker('refresh', 'catalog_http')
+        self.assertEqual(transport.calls, 1)
+
+    def test_corrupt_retry_leaves_validated_cache_and_todays_rotation_available(self):
+        transport = Transport()
+        transport.response = Reply()
+        cache = catalog.Catalog(self.f.store.durable, transport)
+        self.service.cache = cache
+        cache.refresh(self.lab.now - 60)
+        cache.backoff.write_bytes(b'\xff')
+        self.service.tick()
+        self.assertFalse(self.jobs('refresh'))
+        self.worker('scheduled')
+        self.assertEqual(len(self.lab.attempts), 1)
+        self.assertEqual(transport.calls, 1)
+        self.assertEqual(cache.backoff.read_bytes(), b'\xff')
+
+    def test_local_day_exhaustion_at_exact_midnight_for_23_and_25_hours(self):
+        for day, after, duration in (('2027-03-28', '2027-03-29', 23), ('2026-10-25', '2026-10-26', 25)):
+            with self.subTest(day=day):
+                if duration == 25:
+                    self.setUp()
+                self.lab.now = epoch(day + 'T00:00')
+                self.lab.rows[self.f.key]['active'].update(at='00:00', refresh_at='00:00',
+                                                          notify_channels=['native'])
+                transport = Transport()
+                transport.response = Reply(status=429)
+                end = epoch(after + 'T00:00')
+                self.assertEqual(end - self.lab.now, duration * 3600)
+                transport.response.headers['Retry-After'] = formatdate(end, usegmt=True)
+                self.service.cache = catalog.Catalog(self.f.store.durable, transport)
+                self.service.tick()
+                self.worker('refresh', 'catalog_rate_limit')
+                self.assertEqual(self.status()['schedule_status'], 'catalog_exhausted')
+                self.worker('catalog_warning')
+                self.lab.now = end - 1
+                self.service.tick()
+                self.assertFalse(self.jobs('refresh') or self.jobs('catalog_warning'))
+                self.lab.now = end
+                self.service.tick()
+                self.assertEqual(len(self.jobs('refresh')), 1)
+                self.assertEqual(transport.calls, 1)
+
+    def test_completed_failure_at_last_minute_uses_good_cache_only(self):
+        for usable in (False, True):
+            with self.subTest(usable=usable):
+                if usable:
+                    self.setUp()
+                self.lab.rows[self.f.key]['active'].update(at='23:59', refresh_at='23:59',
+                                                          notify_channels=['native'])
+                self.lab.now = epoch('2026-07-07T23:59') - 1
+                if usable:
+                    self.fetched = self.lab.now - 3600
+                self.failure = 'catalog_http'
+                job = self.service.request('refresh', {})['job']
+                self.worker('refresh', self.failure)
+                self.assertEqual(self.service.request('refresh', {})['job'], job)
+                self.lab.now += 1
+                self.service.tick()
+                self.service.tick()
+                self.assertFalse(self.jobs('refresh'))
+                self.worker('scheduled' if usable else 'catalog_warning')
+                self.assertEqual(len(self.lab.attempts), int(usable))
+                self.assertEqual(len(self.fetches), 1)
+                self.assertEqual(self.f.eng().state['day'], '2026-07-07' if usable else self.old)
+
+    def test_concurrent_manual_completion_is_rechecked_before_midnight(self):
+        self.lab.rows[self.f.key]['active'].update(at='23:59', refresh_at='23:59')
+        self.lab.now = epoch('2026-07-07T23:59')
+        enqueue = self.service.enqueue
+
+        def competing(action, args, **kwargs):
+            if action == 'refresh' and 'expected_refresh' in kwargs:
+                # Lose the manual worker's post-commit callback. The tick
+                # must recognize a finished lease and use the fresh data.
+                enqueue('refresh', {})
+                with patch.object(self.service, 'after_refresh'):
+                    self.worker('refresh')
+            return enqueue(action, args, **kwargs)
+
+        with patch.object(self.service, 'enqueue', competing):
+            self.service.tick()
+        self.worker('scheduled')
+        self.assertEqual(len(self.fetches), 1)
+        self.assertEqual(len(self.lab.attempts), 1)
+        self.assertEqual(self.f.eng().state['day'], '2026-07-07')
+
+    def test_G1_completed_refresh_four_seconds_earlier_one_run_after_restart(self):
+        for part in ('active', 'draft'):
+            self.lab.rows[self.f.key][part].update(at='23:59', refresh_at='23:59')
+        self.lab.now = epoch('2026-07-07T23:59') - 4
+        self.service.request('refresh', {})
+        self.worker('refresh')
+        self.assertFalse(self.jobs('scheduled'))
+        self.lab.now += 4
+        self.service.tick()
+        self.service.tick()
+        for kind in ('refresh', 'scheduled'):
+            for job in self.jobs(kind):
+                self.service.worker(job)
+                self.assertEqual(self.service.job(job)['status'], 'done')
+        self.assertEqual(len(self.lab.attempts), 1)
+        self.assertEqual(self.f.eng().state['day'], '2026-07-07')
+        self.restart()
+        self.service.tick(boot=True)
+        self.service.tick()
+        self.assertFalse(self.jobs('scheduled'))
+        self.lab.now += 60
+        self.service.tick()
+        self.assertFalse(self.jobs('scheduled'))
+        self.assertEqual(len(self.lab.attempts), 1)

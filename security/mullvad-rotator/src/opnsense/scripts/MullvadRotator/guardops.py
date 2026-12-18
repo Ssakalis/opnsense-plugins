@@ -7,6 +7,7 @@ import hashlib
 import json
 import secrets
 
+import notifications
 import profiles
 import routing
 from storage import require, REV
@@ -116,8 +117,14 @@ class GuardChange:
         self.eng.persist()
         self.job.update(final_rev=self.eng.row['rev'], final_plan=self.eng.row.get('guard'))
         self.stage('confirmed')
-        self.eng.store.write(self.key, None)
+        self.close()
         return {'enabled': bool(self.eng.row.get('guard')), 'restored': restored}
+
+    def close(self):
+        # Clear the matching incident while we still hold the verified receipt.
+        # A crash before unlink repeats this step only after fresh PF checks.
+        notifications.guard_confirmed(self.eng, self.job)
+        self.eng.store.write(self.key, None)
 
     def uncertain(self):
         try:
@@ -141,7 +148,7 @@ class GuardChange:
                 require(routing.guard_loaded(self.eng.key, j['final_plan'], inv), 'guard_reload')
             except Exception:
                 self.uncertain()
-            self.eng.store.write(self.key, None)
+            self.close()
             return dict(enabled=bool(j['final_plan']), restored=self.eng.state.get('guard_status') == 'restored')
         require(not automatic or (not j['new'] and j['phase'] != 'uncertain'), 'guard_unconfirmed')
         try:

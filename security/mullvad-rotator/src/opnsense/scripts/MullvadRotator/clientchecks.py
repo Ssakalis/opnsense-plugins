@@ -19,7 +19,7 @@ def _hash(value):
 
 
 def _seal(state, profile, faults, invalid):
-    payload = dict(version=1, open=faults, invalid=invalid)
+    payload = dict(version=2, open=faults, invalid=invalid)
     state['client_checks'] = dict(payload, digest=_hash([profile, payload]))
 
 
@@ -37,16 +37,38 @@ def _valid_saved(data, profile):
         return False
     payload = {k: v for k, v in data.items() if k != 'digest'}
     if (set(payload) != {'version', 'open', 'invalid'}
-            or type(payload['version']) is not int or payload['version'] != 1
+            or type(payload['version']) is not int or payload['version'] not in (1, 2)
             or type(payload['invalid']) is not bool or not isinstance(payload['open'], list)
             or len(payload['open']) > LIMIT or data.get('digest') != _hash([profile, payload])):
         return False
     return all(isinstance(row, dict) and _client(row)
                and set(row) == {*KEY, 'scope', 'path', 'retested'}
-               and all(isinstance(row[k], str) and HASH.fullmatch(row[k]) for k in ('scope', 'path'))
-               and (row['retested'] is None or
-                    (isinstance(row['retested'], str) and HASH.fullmatch(row['retested'])))
+               and (_digest(row['scope']) or (payload['version'] == 2 and row['scope'] is None))
+               and _digest(row['path']) and (row['retested'] is None or _digest(row['retested']))
                for row in payload['open'])
+
+
+def _digest(value):
+    return isinstance(value, str) and HASH.fullmatch(value) is not None
+
+
+def _native_identity(row):
+    """The native adapter has always emitted SHA-256, including before 0.6.3."""
+    if row.get('manual') is not True or not all(_digest(row.get(k)) for k in ('fingerprint', 'policy_id')):
+        return False
+    if 'review_parts' not in row:
+        # 0.6.2 and earlier, including a policy-only upgrade of a stale row.
+        return 'protection_id' not in row and 'client_path' not in row
+    parts = row['review_parts']
+    if (not isinstance(parts, dict)
+            or set(parts) != {'review_profile', 'review_interfaces', 'review_gateways',
+                              'review_aliases', 'review_config', 'review_rules', 'review_nat'}
+            or not all(_digest(value) for value in parts.values())
+            or (row.get('protection_id') is not None and not _digest(row['protection_id']))
+            or ('client_path' in row and not _digest(row['client_path']))):
+        return False
+    policy = {k: v for k, v in parts.items() if k not in ('review_rules', 'review_nat')}
+    return row['fingerprint'] == _hash(parts) and row['policy_id'] == _hash(policy)
 
 
 def _observation(row):
@@ -58,45 +80,22 @@ def _observation(row):
     elif not _client(row):
         return False
     if (row.get('result') not in ('passed', 'failed', 'leak', 'untested')
-            or row.get('manual', True) is not True or type(row.get('revoked', False)) is not bool):
+            or type(row.get('revoked', False)) is not bool):
         return False
 
-    fingerprint, policy = row.get('fingerprint'), row.get('policy_id')
-    parts = row.get('review_parts', {})
-    if not isinstance(parts, dict):
-        return False
-    # The native PF adapter provides SHA-256 identities. Once present the
-    # whole identity must be intact, including every supplied component.
-    # Older opaque identities can only match the same token.
-    if row.get('protection_id') is not None or any(
-            isinstance(v, str) and len(v) == 64 for v in (fingerprint, policy, parts.get('review_interfaces'))):
-        digests = [fingerprint, policy, *parts.values()]
-        if row.get('protection_id') is not None:
-            digests.append(row['protection_id'])
-        return (row.get('manual') is True
-                and all(isinstance(v, str) and HASH.fullmatch(v) for v in digests)
-                and (not parts or set(parts) == {'review_profile', 'review_interfaces', 'review_gateways',
-                                                 'review_aliases', 'review_config', 'review_rules', 'review_nat'}))
-    return all(isinstance(v, str) and 0 < len(v) <= 64
-               for v in (fingerprint, row.get('policy_id', fingerprint), *parts.values()))
+    return _native_identity(row)
 
 
 def _scope(row):
-    # A WAN lease change, a new label or a gateway-down PF reload does
-    # not release a fault. Only an equal *path* can retire it. Without
-    # the partitioned config hash, use the historical policy identity.
-    parts = row.get('review_parts', {})
-    names = ('review_profile', 'review_gateways', 'review_aliases', 'review_config')
-    if all(name in parts for name in names):
-        return _hash([parts[name] for name in names])
-    return _hash(row.get('policy_id', row['fingerprint']))
-
-
-def _policies(row, report):
-    return {_scope(row), _hash(row.get('policy_id')), _hash(report.get('legacy_policy_id'))}
+    # A matching profile binding needs a retest even if a changed lease,
+    # rule or alias prevents proving the exact old path. An undivided old
+    # policy digest cannot exclude a match, so require a test on each path.
+    return row.get('review_parts', {}).get('review_profile')
 
 
 def _path(row):
+    if row.get('client_path'):
+        return row['client_path']
     # Protection keys include effective PF and NAT, excluding only cosmetic
     # fields. Without a saved guard retain the exact ruleset fingerprint.
     if row.get('protection_id'):
@@ -108,6 +107,8 @@ def _paths(row, report):
     # Older checks may have only an exact fingerprint. Never treat a
     # different protection key as matching on fingerprint alone.
     paths = {_path(row), _hash(['fingerprint', row['fingerprint']])}
+    if row.get('protection_id'):
+        paths.add(_hash(['protection', row['protection_id']]))
     if report.get('legacy_fingerprint'):
         paths.add(_hash(['fingerprint', report['legacy_fingerprint']]))
     return paths
@@ -124,12 +125,11 @@ def observe(state, profile, row, report=None):
         if row.get('revoked'):
             return
         paths = _paths(row, report or {})
-        policies = _policies(row, report or {})
         faults = [f for f in faults if _test(f) != key or f['path'] not in paths]
         # Testing path B can make B usable without resolving an open A.
         # Store only one alternate context per fault, never a success log.
         for f in faults:
-            if _test(f) == key and f['scope'] in policies:
+            if _test(f) == key and f['scope'] in (None, scope):
                 f['retested'] = path
     else:
         for f in faults:
@@ -165,6 +165,11 @@ def restore(state, profile):
             observe(state, profile, row)
     elif not _valid_saved(state['client_checks'], profile):
         _seal(state, profile, [], True)
+    elif state['client_checks']['version'] == 1:
+        # The 0.6.6 ledger may have outlived all its raw records. Never
+        # infer which interface or rule description was included in a hash.
+        old = state['client_checks']
+        _seal(state, profile, [dict(f, scope=None) for f in old['open']], old['invalid'] or invalid)
     elif invalid:
         _seal(state, profile, state['client_checks']['open'], True)
 
@@ -172,8 +177,13 @@ def restore(state, profile):
 def status(state, report):
     data = state['client_checks']
     path = _path(report)
-    policies = _policies(report, report)
+    scope = _scope(report)
     paths = _paths(report, report)
-    needed = {_test(f) for f in data['open']
-              if f['path'] in paths or (f['scope'] in policies and f['retested'] != path)}
-    return dict(retests=[dict(zip(KEY, k)) for k in sorted(needed)], evidence_invalid=data['invalid'])
+    pending = [f for f in data['open']
+               if f['path'] in paths or (f['scope'] in (None, scope) and f['retested'] != path
+                                         and (f['family'] == 4 or report.get('ipv4_only') is not True))]
+    needed = sorted({_test(f) for f in pending})
+    result = dict(retests=[dict(zip(KEY, k)) for k in needed], evidence_invalid=data['invalid'])
+    if any(f['scope'] is None and f['path'] not in paths for f in pending):
+        result['evidence_uncertain'] = True
+    return result

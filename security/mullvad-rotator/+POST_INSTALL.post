@@ -1,2 +1,12 @@
-# Runs after the framework has restarted configd and migrated the model.
-rm -f /var/run/mullvadrotator/maintenance
+# Only a completed installation can reopen its own interlock.
+runtime=/var/run/mullvadrotator
+marker=/conf/mullvadrotator/package-maintenance
+[ ! -L "$marker" ] && [ ! -L "$runtime/maintenance" ] &&
+    cmp -s "$marker" "$runtime/maintenance" || exit 1
+case "$(cat "$marker")" in
+    install|upgrade)
+        rm -f "$runtime/maintenance"
+        rm -f "$marker"
+        ;;
+    *) echo 'Unresolved package maintenance. Keep clients isolated and inspect the package.' >&2; exit 1 ;;
+esac

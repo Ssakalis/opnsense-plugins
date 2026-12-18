@@ -11,7 +11,29 @@ if [ -e "$runtime" ]; then
     [ -d "$runtime" ] && [ "$(stat -f %u "$runtime")" = 0 ] || exit 1
 fi
 install -d -o root -g wheel -m 0700 "$runtime"
-touch "$runtime/maintenance"
+# pkg may proceed after a hook failure. Keep the durable interlock across
+# reboot and never adopt a marker belonging to an earlier operation.
+durable=/conf/mullvadrotator
+[ ! -L "$durable" ] || exit 1
+install -d -o root -g wheel -m 0700 "$durable"
+operation=install
+[ ! -L "$runtime/maintenance" ] && [ ! -L "$durable/package-maintenance" ] || exit 1
+# Publish complete marker contents without overwriting an existing file.
+if [ ! -e "$durable/package-maintenance" ]; then
+    # Another owner may already be draining workers. Remember this across
+    # loss of volatile state, without adopting or replacing that owner's marker.
+    [ ! -e "$runtime/maintenance" ] || operation=prior
+    tmp=$(mktemp "$durable/.package.XXXXXXXX")
+    printf '%s\n' "$operation" > "$tmp"
+    ln "$tmp" "$durable/package-maintenance"
+    rm -f "$tmp"
+fi
+if [ ! -e "$runtime/maintenance" ] && [ "$(cat "$durable/package-maintenance")" != prior ]; then
+    tmp=$(mktemp "$runtime/.package.XXXXXXXX")
+    cat "$durable/package-maintenance" > "$tmp"
+    ln "$tmp" "$runtime/maintenance"
+    rm -f "$tmp"
+fi
 /usr/local/bin/flock -x "$runtime/install.lock" /usr/bin/true
 # A child spawned just before maintenance may have been denied its lock.
 # Drop transient job references, preserving health records and journals.

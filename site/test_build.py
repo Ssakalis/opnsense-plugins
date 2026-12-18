@@ -132,6 +132,15 @@ class Documentation(unittest.TestCase):
             with self.assertRaises(ValueError):
                 build(self.root / 'bad', development_version=bad)
 
+    def test_no_retired_platform_in_install_links_or_active_status(self):
+        build(self.output, stable_version='', development_version='0.6.7.a1780000000')
+        for filename in ('en.html', 'index.html'):
+            page = Page(self.output / filename)
+            self.assertNotIn('feed-history/', ' '.join(page.links))
+            self.assertNotIn('27.1/amd64', ' '.join(page.links))
+            self.assertIn('0.6.7.a1780000000', ' '.join(page.content))
+        self.assertFalse((self.output / 'feed-history').exists())
+
     def test_untrusted_markup_is_text(self):
         paths = {'docs/a.md': 'a.html', 'README.md': 'collection.html'}
         for target in ('javascript:alert', '//other.example', 'http://example.test', 'file:///etc',

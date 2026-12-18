@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from test_engine import ALL, A, C, BASE, PROFILE, SERVER, PEER, Lab, Crash
+from test_engine import ALL, A, C, BASE, PROFILE, SERVER, PEER, Lab, Crash, lab_identities
 from main import Service
 from probes import Probes
 from quantum import connect
@@ -27,6 +27,9 @@ class QuantumLab(Lab):
 
     def native(self, op, **args):
         data = super().native(op, **args)
+        if op in ('repair', 'apply') and args['profile']['quantum']:
+            # Only connect() negotiates a live post-quantum session.
+            self.running = False
         if op == 'put':
             self.rows[args['id']]['guard'] = GUARD
         if op in ('inventory', 'check'):
@@ -48,11 +51,14 @@ class QuantumLab(Lab):
         self.running = True
 
     def snapshot(self, p, inv, target):
+        if not self.running and not p['quantum'] and target == self.values:
+            return dict(matches=True, quantum=False, interface_up=True, tx=0, handshake=0)
         return dict(matches=self.running or not p['quantum'], quantum=p['quantum'] and self.running)
 
 
 class ProtectedRotation(unittest.TestCase):
     def setUp(self):
+        self.enterContext(lab_identities())
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.store = Store(tmp.name + '/conf', tmp.name + '/run')

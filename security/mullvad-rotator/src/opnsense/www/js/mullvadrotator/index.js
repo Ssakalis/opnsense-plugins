@@ -34,7 +34,7 @@ window.mvStart = async function () {
     const quantumSession = s => s.managed && !s.critical && !s.quantum_pending && !s.released &&
         !s.issues?.includes('external_change') && s.runtime?.quantum === true &&
         s.runtime.matches === true && s.runtime.loaded_endpoint && s.runtime.quantum_suite === quantumSuite;
-    let expiry;
+    let expiry, helperRequest = 0;
     function tunnelState() {
         clearTimeout(expiry);
         const label = el('span');
@@ -490,6 +490,8 @@ window.mvStart = async function () {
             get('toolbar').append(el('span',t('Read-only access','Nur Leserechte')));
         }
         sync();
+    }
+    function renderNavigation() {
         get('nav').replaceChildren(...Object.entries(sections).map(([id,title]) => {
             const li = el('li');
             const a = el('a',title);
@@ -628,7 +630,8 @@ window.mvStart = async function () {
                 failed:explain('quantum_verify')
             };
             if (labels[helper]) hint.append(' ',el('strong',labels[helper]));
-            if (helperReady() || helper === 'incomplete') return;
+            if (helper === 'incomplete' || helper === 'manual' ||
+                (helperReady() && (helper !== 'verified' || data.quantum_verifiable !== true || block('installhelper')))) return;
             if (block('installhelper')) {
                 hint.append(' ',t('Configuration and firmware permissions required.',
                     'Konfigurations- und Firmware-Rechte erforderlich.'));
@@ -639,7 +642,7 @@ window.mvStart = async function () {
                     'Vor einem neuen Versuch unter Firmware das passende signierte Paketpaar prüfen.'));
                 return;
             }
-            const verify = ['checking','unverified','incompatible','failed'].includes(helper);
+            const verify = ['checking','unverified','incompatible','failed','verified'].includes(helper);
             if (verify && data.quantum_verifiable !== true) {
                 hint.append(' ',t('Ask an administrator with configuration and firmware permissions to recheck the package.',
                     'Eine Person mit Konfigurations- und Firmware-Rechten muss das Paket erneut prüfen.'));
@@ -657,28 +660,61 @@ window.mvStart = async function () {
                     'Installiertes Paket mullvad-rotator-pq erneut prüfen? Kein Download und keine Installation.') : t(
                     'Install mullvad-rotator-pq for this plugin version and commit from the signed SsakalisPlugins repository? This does not save or apply your draft.',
                     'mullvad-rotator-pq für diese Plugin-Version und diesen Commit aus dem signierten SsakalisPlugins-Repository installieren? Der Entwurf wird weder gespeichert noch angewendet.');
-                if (busy || !await confirm(question,token) || !install.isConnected) return;
+                if (busy || !await confirm(question,token) || busy || !install.isConnected) return;
+                const focused = document.activeElement;
+                const request = ++helperRequest;
                 let next, failure;
                 try {
                     next = await job('installhelper',verify ? {verify_only:true} : {},token);
                 } catch (error) {
                     // pkg may have changed files before verification failed.
+                    if (!matches(token)) return;
                     failure = error;
-                    next = await api('status/index').catch(() => ({quantum_helper:'checking'}));
+                    next = await exclusive(() => api('status/index'),token).catch(() => ({}));
                 }
-                if (!matches(token)) return;
-                // Refresh only the helper state. A full reload would discard unsaved fields.
-                for (const key of ['quantum_available','quantum_installable','quantum_verifiable','quantum_helper']) {
-                    data[key] = next[key];
+                if (request !== helperRequest || !matches(token)) return;
+                // Preserve the profile form, wizard and routing evidence. A helper flag
+                // alone cannot authorize an action on the previously displayed peer.
+                try {
+                    const row = rowFor(next,token.id);
+                    if (identity(row) !== token.identity || !next.permissions || !next.catalog ||
+                        next.catalog.version !== catalog.version || !Number.isFinite(next.now) ||
+                        (row && !row.state) || (row?.active && typeof row.state.actions?.rotate !== 'string') ||
+                        ((verify || row?.active?.quantum) && !Object.hasOwn(labels,next.quantum_helper)) ||
+                        typeof next.quantum_available !== 'boolean') throw new Error(explain('revision_changed'));
+                    if (row) status.state = row.state;
+                    for (const key of ['quantum_available','quantum_installable','quantum_verifiable',
+                        'quantum_helper','permissions','can_operate','catalog','now']) data[key] = next[key];
+                    opened = performance.now();
+                } catch {
+                    if (status) status.state.actions = {};
+                    data.permissions = {};
+                    data.quantum_available = false;
+                    data.quantum_helper = 'checking';
+                    failure ||= new Error(explain('revision_changed'));
                 }
                 quantumHint();
-                if (status?.active?.quantum) renderOverview();
-                if (status?.draft.quantum && !dirty) renderRotation();
+                renderToolbar();
+                const wizard = get('tunnel_setup');
+                if (wizard) wizard.inert = !!block('tunnel');
+                if (status) {
+                    const targets = ['manual_entry','manual_exit'].map(id => [id,get(id)?.value]);
+                    renderAdmin();
+                    renderOverview();
+                    // Retain native inputs, including partial numbers and browser validation.
+                    renderRotation(get('rotation_fields'));
+                    renderWatchdog(get('watchdog_fields'));
+                    for (const [id,value] of targets) if (value && get(id)) get(id).value = value;
+                }
+                sync();
+                if (focused === install || focused === document.body) {
+                    (hint.querySelector('button') || quantum).focus({preventScroll:true});
+                } else if (focused?.isConnected) focused.focus({preventScroll:true});
                 if (failure) throw failure;
                 if (!helperReady()) throw new Error(t(
                     'Could not confirm helper availability. Check the installation.',
                     'Verfügbarkeit des Hilfsprogramms unbestätigt. Installation prüfen.'));
-                notify(verify ? labels.verified : t('Helper installed. Profile unchanged.', 'Hilfsprogramm installiert. Profil unverändert.'));
+                notify(verify ? labels[data.quantum_helper] : t('Helper installed. Profile unchanged.', 'Hilfsprogramm installiert. Profil unverändert.'));
             });
             hint.append(' ', install);
         }
@@ -770,8 +806,13 @@ window.mvStart = async function () {
             // separate so that neither form can silently discard the other.
             get('profile_intro').after(setup);
         }
+        renderAdmin();
+    }
+    function renderAdmin() {
         if (!status) return;
+        get('profile_admin')?.remove();
         const admin = tools();
+        admin.id = 'mv_profile_admin';
         if (status.active && !state().released && !state().quantum_pending && !(status.paused && state().reassignment)) {
             admin.append(status.paused ? actionButton('resume',t('Resume','Wiederaufnehmen'), () => run('resume')) :
                 actionButton('pause',t('Pause','Pausieren'), () => run('pause')));
@@ -790,7 +831,7 @@ window.mvStart = async function () {
             admin.append(actionButton('remove',t('Remove profile','Profil entfernen'), () =>
                 run('remove',{},t('Remove this profile and its local records?', 'Dieses Profil und seine lokalen Einträge entfernen?')), 'danger'));
         }
-        actions.append(admin);
+        get('profile_actions').append(admin);
     }
     function renderOverview() {
         const panel = get('overview'), p = active(), s = state();
@@ -943,11 +984,9 @@ window.mvStart = async function () {
         ]));
         panel.append(columns);
     }
-    function renderRotation() {
-        const panel = get('rotation'), s = state(), preview = s.preview || {};
-        const two = multi(draft);
-        const modeChanged = status && !sameMode(draft,status.draft);
+    function rotationFields(two) {
         const settings = el('div',null,'mv-columns');
+        settings.id = 'mv_rotation_fields';
         const days = (de ? ['Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag','Sonntag'] :
             ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday']).map((day,i) => [i+1, day]);
         settings.append(
@@ -966,8 +1005,14 @@ window.mvStart = async function () {
             field('different_providers', t('Require different providers','Unterschiedliche Betreiber erzwingen'), 'checkbox'),
             field('no_swap', t('Do not swap roles','Rollentausch verhindern'), 'checkbox')
         );
+        return settings;
+    }
+    function renderRotation(settings) {
+        const panel = get('rotation'), s = state(), preview = s.preview || {};
+        const two = multi(draft);
+        const modeChanged = status && !sameMode(draft,status.draft);
         const schedule = el('div');
-        schedule.append(el('h3',t('Schedule and preferences','Zeitplan und Präferenzen') + ' · ' + mode(draft)), settings,
+        schedule.append(el('h3',t('Schedule and preferences','Zeitplan und Präferenzen') + ' · ' + mode(draft)), settings || rotationFields(two),
             el('p',two ? t('Both relays change on scheduled runs. Prefer different providers and avoid relays used during the last seven days. The exit may be inferred from its multihop port.',
                 'Bei geplanten Läufen wechseln beide Relays. Verschiedene Betreiber bevorzugen und Relays der letzten sieben Tage möglichst meiden. Der Multihop-Port kann den Exit verraten.') :
                 t('A scheduled rotation changes the single server on UDP 51820. Prefer servers unused during the last seven days.',
@@ -1154,6 +1199,8 @@ window.mvStart = async function () {
             .map(r => [r.hostname, r.hostname + ' · ' + (r.provider || unknown)])];
         const entry = selector(two ? 'Entry' : relay,choices('entry'),'',()=>{});
         const exit = two ? selector('Exit',choices('exit'),'',()=>{}) : null;
+        entry.id = 'mv_manual_entry';
+        if (exit) exit.id = 'mv_manual_exit';
         const label = replacement ? t('Confirm replacement','Ersatz verbindlich zuordnen') :
             two ? t('Switch to this pair','Auf dieses Paar wechseln') : t('Switch to this server','Auf diesen Server wechseln');
         controls.append(tools(entry,...(two ? [exit] : []),switchAction(replacement ? 'reassign' : 'manual',label, () => {
@@ -1166,10 +1213,9 @@ window.mvStart = async function () {
             return run('manual',selection, destination + '\n' + switchPrompt);
         })));
     }
-    function renderWatchdog() {
-        const panel = get('watchdog'), wd = state().watchdog || {};
-        const probeColumns = row => draft.ipv6 === 'ipv4_only' ? row.slice(0, 2) : row;
+    function watchdogFields() {
         const settings = el('div',null,'mv-columns');
+        settings.id = 'mv_watchdog_fields';
         settings.append(field('watchdog', t('Enable watchdog independently','Watchdog unabhängig aktivieren'), 'checkbox'),
             field('targets',t('Probe targets (select at least two)','Prüfziele (mindestens zwei wählen)'),
                 [['cloudflare','Cloudflare'], ['quad9','Quad9'], ['google','Google']],true),
@@ -1179,6 +1225,11 @@ window.mvStart = async function () {
             field('grace', t('Grace period · 30–3600 s','Schonfrist · 30–3600 s'),'number'),
             field('cooldown',t('Minimum cooldown · 1–120 min','Mindestabstand · 1–120 min'),'number'),
             field('limit', t('Repairs per hour · 1–6','Reparaturen pro Stunde · 1–6'),'number'));
+        return settings;
+    }
+    function renderWatchdog(settings = watchdogFields()) {
+        const panel = get('watchdog'), wd = state().watchdog || {};
+        const probeColumns = row => draft.ipv6 === 'ipv4_only' ? row.slice(0, 2) : row;
         const retained = state().guard_loaded && retainedReview(activeReview());
         panel.replaceChildren(el('h3', 'Watchdog'), settings, footer(),
             retained ? el('p',retained) : '',
@@ -1359,6 +1410,7 @@ window.mvStart = async function () {
         dirty = false;
         validation({});
         renderToolbar();
+        renderNavigation();
         renderProfile();
         renderOverview();
         renderCatalog();

@@ -18,6 +18,25 @@ class UnsignedPair(unittest.TestCase):
         with patch.object(r, 'run', side_effect=[framework, source, 'PLUGIN_VERSION=\t1.2.3']):
             return unsigned.expected(channel, sha)
 
+    def test_lab_upload_uses_both_verified_filenames_on_the_allowed_push_only(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / '.github/workflows/quantum.yml').read_text()
+        branch = "if: github.event_name == 'push' && github.ref == 'refs/heads/test/mullvad-rotator-0.6.7'"
+        self.assertEqual(workflow.count(branch), 3)
+        for upload in workflow.split(branch)[1:3]:
+            self.assertEqual(upload.count('retention-days: 7'), 1)
+        self.assertEqual(workflow.count('steps.verify.outputs.version'), 3)
+        makefile = (root / r.SOURCE / 'Makefile').read_text()
+        source = f'{self.commit} {self.tree} 1800000001'
+        with patch.object(r, 'run', side_effect=[source, makefile]):
+            target = unsigned.source('stable', self.commit)
+        out, digest = self.pair(target)
+        unsigned.verify(out, target, digest)
+        for package in r.packages(target):
+            filename = r.filename(target, package)
+            self.assertIn('path: out/' + filename, workflow.replace('${{ steps.verify.outputs.version }}', target['version']))
+            self.assertIn('describe_package "' + filename + '"', workflow.replace('$LAB_VERSION', target['version']))
+
     def test_signing_source_does_not_require_plugins_checkout(self):
         source = f'{self.commit} {self.tree} 1800000001'
         with patch.object(r, 'run', side_effect=[source, 'PLUGIN_VERSION=\t1.2.3']):

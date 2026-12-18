@@ -95,7 +95,7 @@ file_put_contents($dir . '/config.xml', $fixture);
 $config = Config::getInstance();
 $config->lock()->lock(false);
 $read = static function () use ($config, $profile) {
-    $live = ['wg7' => ['flags' => ['up'], 'mtu' => '1420']];
+    $live = ['wg7' => ['flags' => ['up'], 'mtu' => '1420'], 'igb0' => [], 'igb1' => []];
     $data = inventory($config->object(), $live, [], 'test', true, $profile['peer']);
     // This test uses no kernel interface or status file.
     $data['servers'][0]['current'] = true;
@@ -177,6 +177,17 @@ check($read()['revision'] === $before['revision'], 'MTU leaves model unchanged')
 $hash = protectedHash($config->object(), $profile['peer']);
 $rev = prepare($config, $req);
 check($rev !== $before['revision'], 'revision');
+$prior = fn($root) => MullvadRotator\priorRevision(
+    $root, MullvadRotator\routingHash($root), $profile['peer'], $req['expected']
+);
+check($prior($config->object()) === $before['revision'], 'reconstruct the exact pre-write revision');
+check($read()['revision'] === $rev, 'revision reconstruction is read only');
+$altered = clone $config->object();
+$altered->OPNsense->wireguard->client->clients->client[0]->keepalive = '19';
+check($prior($altered) !== $before['revision'], 'other peer fields still matter');
+$altered = clone $config->object();
+$altered->interfaces->lan->descr = 'New';
+check($prior($altered) !== $before['revision'], 'complete routing revision still matters');
 check($hash === protectedHash($config->object(), $profile['peer']), 'three fields only');
 check($before['routing_hash'] === $read()['routing_hash'], 'stable routing hash');
 denied(fn() => authorize($read(), $req), 'revision_conflict');
@@ -249,6 +260,31 @@ foreach (['marker' => [], 'guard' => null, 'routing_hash' => 'stale'] as $name =
 }
 denied(fn() => reloadGate(['revision' => 'stale'] + $reload, $gateRead, $gateBackend), 'revision_conflict');
 denied(fn() => reloadGate(['expected' => $req['next']] + $reload, $gateRead, $gateBackend), 'peer_changed');
+foreach (['192.0.2.10', '::ffff:192.0.2.10', 'corrupt'] as $conflict) {
+    $badAddress = fn() => ['local_addresses' => [$conflict]] + $gateRead();
+    denied(fn() => reloadGate($reload, $badAddress, $gateBackend), 'gate_scope');
+}
+$scope = simplexml_load_string(<<<XML
+<opnsense><interfaces>
+  <wan2><if>ipsec42</if><enable>1</enable><ipaddr>192.0.2.1</ipaddr></wan2>
+</interfaces>
+<virtualip><vip><mode>ipalias</mode><subnet>2001:db8:2::10</subnet></vip></virtualip>
+<OPNsense><Swanctl><VTIs><VTI><reqid>42</reqid><skip_fw>1</skip_fw></VTI></VTIs></Swanctl></OPNsense>
+</opnsense>
+XML);
+$live = ['ipsec42' => [], 'igb9' => ['ipv4' => [['ipaddr' => '192.0.2.10', 'deprecated' => true]]]];
+$vti = MullvadRotator\interfaces($scope, $live)[0];
+check($vti['present'] && $vti['skip_pf'] && $vti['filter_layers'] === ['enc0'], 'pending VTI skip');
+$scope->OPNsense->Swanctl->VTIs->VTI->skip_fw = '0';
+check(!MullvadRotator\interfaces($scope, $live)[0]['skip_pf'], 'VTI with skip disabled');
+check(!MullvadRotator\interfaces($scope, [])[0]['present'], 'unassigned device');
+$addresses = MullvadRotator\localAddresses($scope, $live, $before['servers']);
+check(!array_diff(['192.0.2.10', '192.0.2.1', '2001:db8:2::10', '10.64.1.2'], $addresses), 'local addresses');
+foreach (['skip_pf' => true, 'present' => false] as $field => $value) {
+    $bad = $gateRead();
+    $bad['interfaces'][2][$field] = $value;
+    denied(fn() => reloadGate($reload, fn() => $bad, $gateBackend), 'gate_scope');
+}
 check(!$gateBackend->calls, 'reject before reload');
 check(reloadGate($reload, $gateRead, $gateBackend)['ok'], 'allowed gate reload');
 check($gateBackend->calls === [['filter reload skip_alias', false]], 'one synchronous reload');

@@ -115,9 +115,14 @@ async function inspectLayout(width) {
     return {errors:[...new Set(errors)],tables:tables.length};
 }
 
-async function run(browser, lang, theme, verified) {
-    const page = await browser.newPage({isMobile:true,hasTouch:true,viewport:{width:320,height:667}});
-    const issues = [], api = responses(verified);
+async function run(browser, lang, theme, verified, desktop) {
+    const sizes = desktop ? [[1440,900]] : [[320,568],[375,667],[390,844],[430,932],[667,375],[812,375]];
+    const [width,height] = sizes[0];
+    const page = await browser.newPage({isMobile:!desktop,hasTouch:!desktop,viewport:{width,height}});
+    const press = locator => desktop ? locator.click({timeout:2000}) : locator.tap({timeout:2000});
+    const issues = [], api = responses(verified), posts = [];
+    const rotate = page.getByRole('button',{name:lang === 'de' ? 'Jetzt rotieren' : 'Rotate now',exact:true});
+    const state = api.index.profiles[0].state;
     page.on('pageerror', e => issues.push(e.message));
     await page.route('**/*', route => {
         const url = new URL(route.request().url()), p = url.pathname;
@@ -125,6 +130,15 @@ async function run(browser, lang, theme, verified) {
         if (p === '/') return route.fulfill({contentType:'text/html',body:documentHtml(lang,theme)});
         if (p.startsWith('/plugin/')) return route.fulfill({path:path.join(plugin,path.basename(p))});
         if (p.startsWith('/ui/')) return route.fulfill({path:path.join(core,p.slice(4))});
+        if (route.request().method() === 'POST') posts.push({path:p,body:route.request().postDataJSON()});
+        if (p === '/api/mullvadrotator/settings/installhelper') {
+            const failed = api.index.quantum_available;
+            api.index.quantum_available = !failed;
+            api.index.quantum_helper = failed ? 'failed' : 'verified';
+            state.actions = failed ? {...activeActions,rotate:'quantum_unavailable'} : activeActions;
+            if (failed) api.job = {status:'error',error:'quantum_verify'};
+            return route.fulfill({json:{ok:true,job:uuid(failed ? 27 : 26)}});
+        }
         const key = p.split('/')[4];
         if (p.startsWith('/api/mullvadrotator/status/') && Object.hasOwn(api,key))
             return route.fulfill({json:{ok:true,...api[key]}});
@@ -137,21 +151,20 @@ async function run(browser, lang, theme, verified) {
         assert(await page.evaluate(() => typeof $.fn.selectpicker === 'function'));
         const tabs = await page.locator('#mv_nav a').evaluateAll(nodes => nodes.map(n => n.id.slice(8)));
         assert.equal(tabs.length,8);
-        for (const [width,height] of [[320,568],[375,667],[390,844],[430,932],[667,375],[812,375]]) {
+        for (const [width,height] of sizes) {
             await page.setViewportSize({width,height});
             let tables = 0;
             for (const tab of tabs) {
-                await page.locator('#mv_link_' + tab).tap({timeout:2000});
+                await press(page.locator('#mv_link_' + tab));
                 assert(await page.locator('#mv_'+tab).isVisible(),tab);
                 if (tab === 'rotation') {
                     const days = page.locator('#mv_days');
                     assert(await days.isVisible());
                     assert.equal(await days.evaluate(e => e.selectedOptions.length),7);
-                    const rotate = page.getByRole('button',{name:lang === 'de' ? 'Jetzt rotieren' : 'Rotate now',exact:true});
                     assert.equal(await rotate.isEnabled(),verified);
                 }
-                if (tab === 'routing' && width === 320) {
-                    await page.locator('#mv_read_rules').tap({timeout:2000});
+                if (tab === 'routing' && (width === 320 || desktop)) {
+                    await press(page.locator('#mv_read_rules'));
                     await page.locator('#mv_routing').getByText('WAN2 · IPv4',{exact:true}).waitFor({timeout:3000});
                 }
                 await page.locator('#mv_'+tab+' details').evaluateAll(nodes => nodes.forEach(n => n.open = true));
@@ -162,11 +175,47 @@ async function run(browser, lang, theme, verified) {
             assert(tables >= 11,'Missing rendered tables');
             console.log(lang,theme,verified ? 'verified' : 'blocked',width,height,tabs.length,'tabs',tables,'tables');
         }
-        await page.setViewportSize({width:320,height:568});
-        await page.getByRole('button',{name:lang === 'de' ? 'Tunnel anlegen' : 'Create tunnel',exact:true}).tap();
+        await page.setViewportSize({width,height});
+        await press(page.getByRole('button',{name:lang === 'de' ? 'Tunnel anlegen' : 'Create tunnel',exact:true}));
         await page.locator('#mv_tunnel_setup[open] input').first().waitFor({timeout:3000});
         await page.locator('#mv_profiles details').evaluateAll(nodes => nodes.forEach(n => n.open = true));
-        issues.push(...(await page.evaluate(inspectLayout,320)).errors.map(e => '320 setup '+e));
+        issues.push(...(await page.evaluate(inspectLayout,width)).errors.map(e => width+' setup '+e));
+
+        // Start a separate keyboard-only flow. The audit POST above is unrelated.
+        posts.length = 0;
+        Object.assign(api.index,{quantum_available:false,quantum_helper:'unverified',quantum_verifiable:true});
+        state.actions = {...activeActions,rotate:'quantum_unavailable'};
+        await page.reload();
+        await page.locator('#mv_link_rotation').press('Enter');
+        assert(await rotate.isDisabled());
+        await page.locator('#mv_link_profiles').press('Enter');
+        const check = page.getByRole('button',{name:lang === 'de' ? 'Paket erneut prüfen' : 'Recheck package'});
+        const name = page.locator('#mv_name');
+        await name.fill('Keep draft');
+        issues.push(...(await page.evaluate(inspectLayout,width)).errors.map(e => width+' before PQ '+e));
+        page.once('dialog',dialog => dialog.accept());
+        await check.press('Enter');
+        await page.getByText(lang === 'de' ? 'Paket verifiziert' : 'Package verified',{exact:true})
+            .first().waitFor({timeout:4000});
+        assert(await check.evaluate(e => e === document.activeElement),'Recheck keyboard focus lost');
+        assert.equal(await name.inputValue(),'Keep draft');
+        issues.push(...(await page.evaluate(inspectLayout,width)).errors.map(e => width+' after PQ '+e));
+        await page.locator('#mv_link_rotation').press('Enter');
+        assert.equal(await rotate.isEnabled(),verified);
+        const request = {path:'/api/mullvadrotator/settings/installhelper',body:{confirm:true,verify_only:true}};
+        assert.deepEqual(posts,[request]);
+        await page.locator('#mv_link_profiles').press('Enter');
+        page.once('dialog',dialog => dialog.accept());
+        await check.press('Space');
+        await page.locator('#mv_msg.alert-danger').waitFor({timeout:4000});
+        assert(await check.evaluate(e => e === document.activeElement),'Failed recheck keyboard focus lost');
+        assert.equal(await name.inputValue(),'Keep draft');
+        issues.push(...(await page.evaluate(inspectLayout,width)).errors.map(e => width+' failed PQ '+e));
+        await page.locator('#mv_link_rotation').press('Enter');
+        assert(await rotate.isDisabled());
+        issues.push(...(await page.evaluate(inspectLayout,width)).errors.map(e => width+' blocked rotation '+e));
+        assert.deepEqual(posts,[request,request]);
+        console.log(lang,theme,verified ? 'verified' : 'blocked',width,height,'PQ keyboard');
     } finally {
         await page.close();
     }
@@ -180,8 +229,10 @@ async function run(browser, lang, theme, verified) {
         for (const [lang,theme] of [['de','opnsense'],['de','opnsense-dark'],
                                     ['en','opnsense'],['en','opnsense-dark']]) {
             for (const verified of [false,true]) {
-                const results = await run(browser,lang,theme,verified);
-                issues.push(...results.map(err => lang + ' ' + err));
+                for (const desktop of [false,true]) {
+                    const results = await run(browser,lang,theme,verified,desktop);
+                    issues.push(...results.map(err => lang + ' ' + err));
+                }
             }
         }
         assert.deepEqual([...new Set(issues)],[]);
