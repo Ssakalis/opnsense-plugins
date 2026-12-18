@@ -19,9 +19,21 @@ import release
 
 
 def install_pair(base, stage, target):
-    """Install both signed-feed archives in an empty root, without appliance hooks."""
+    """Install both signed-feed archives in a minimal root, without appliance hooks."""
     root = base / 'pair-root'
     root.mkdir()
+    # pkg -r resolves shared libraries inside its target, not in the guest.
+    # Supply only the base libraries allowed by the independent archive check.
+    archive = stage / release.filename(target, release.PQ)
+    libraries = release.run(release.PKG, 'query', '-F', archive, '%B').splitlines()
+    release.require(set(libraries) <= {'libc.so.7', 'libthr.so.3'}, 'Unexpected pair library')
+    (root / 'lib').mkdir()
+    for name in libraries:
+        source = Path('/lib') / name
+        if not source.is_file():
+            source = Path('/usr/lib') / name
+        shutil.copyfile(source, root / 'lib' / name)
+        print('Provided FreeBSD base library for the package pair:', name)
     pkg = (release.PKG, '-r', root, '-o', 'PKG_ENABLE_PLUGINS=false', '-o', 'RUN_SCRIPTS=false')
     names = release.packages(target)
     release.run(*pkg, 'add', '-I', *(stage / release.filename(target, name) for name in names))
