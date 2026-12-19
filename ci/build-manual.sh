@@ -71,7 +71,7 @@ prefix=$stage/unpacked/usr/local
 manifest="$prefix/opnsense/version/mullvad-rotator"
 grep -F "\"product_version\": \"$version\"" "$manifest"
 grep -F "\"product_fingerprint\": \"$commit:$tree\"" "$manifest"
-test "$("$pkg" version -t "$version" 0.6.10)" = ">"
+test "$("$pkg" version -t "$version" 0.6.11)" = ">"
 test -x "$prefix/etc/rc.syshook.d/start/70-mullvadrotator"
 test -z "$(find "$prefix" \( ! -user root -o ! -group wheel -o -perm -0020 -o -perm -0002 \) -print)"
 (cd "$plugin/src" && find . -type f) > "$stage/sources"

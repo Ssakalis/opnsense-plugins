@@ -24,7 +24,8 @@ class UnsignedPair(unittest.TestCase):
     def test_lab_upload_uses_both_verified_filenames_on_the_allowed_push_only(self):
         root = Path(__file__).resolve().parents[1]
         workflow = (root / '.github/workflows/quantum.yml').read_text()
-        branch = "if: github.event_name == 'push' && github.ref == 'refs/heads/test/mullvad-rotator-0.6.11'"
+        allowed = 'refs/heads/test/mullvad-rotator-0.6.12'
+        branch = f"if: github.event_name == 'push' && github.ref == '{allowed}'"
         self.assertEqual(workflow.count(branch), 3)
         steps = workflow.split('      - name: ')[1:]
         lab = [step for step in steps if branch in step]
@@ -38,11 +39,11 @@ class UnsignedPair(unittest.TestCase):
         for step in lab:
             self.assertEqual([line.strip() for line in step.splitlines() if line.strip().startswith('if:')], [branch])
             _, event, _, ref, _ = step.splitlines()[1].split("'")
-            allowed = 'refs/heads/test/mullvad-rotator-0.6.11'
             for trigger in ('push', 'pull_request', 'workflow_dispatch', 'workflow_call'):
                 for source in (allowed, 'refs/heads/test/mullvad-rotator-0.6.8', 'refs/heads/test/mullvad-rotator-0.6.9',
-                               'refs/heads/test/mullvad-rotator-0.6.10', 'refs/heads/test/other', 'refs/heads/main',
-                               'refs/tags/0.6.9', 'refs/tags/0.6.10', 'refs/tags/0.6.11', 'refs/pull/42/merge'):
+                               'refs/heads/test/mullvad-rotator-0.6.10', 'refs/heads/test/mullvad-rotator-0.6.11',
+                               'refs/heads/test/other', 'refs/heads/main', 'refs/tags/0.6.9', 'refs/tags/0.6.10',
+                               'refs/tags/0.6.11', 'refs/tags/0.6.12', 'refs/pull/42/merge'):
                     with self.subTest(step=step.splitlines()[0], event=trigger, ref=source):
                         self.assertEqual((trigger, source) == (event, ref),
                                          trigger == 'push' and source == allowed)
@@ -61,6 +62,7 @@ class UnsignedPair(unittest.TestCase):
         source = f'{self.commit} {self.tree} 1800000001'
         with patch.object(r, 'run', side_effect=[source, makefile]):
             target = unsigned.source('stable', self.commit)
+        self.assertEqual(allowed, 'refs/heads/test/mullvad-rotator-' + target['version'])
         out, digest = self.pair(target)
         unsigned.verify(out, target, digest)
         for package in r.packages(target):

@@ -32,6 +32,8 @@ Bei älteren Profilen sind die neuen Optionen ausgeschaltet. Die [Statusglocke u
 
 ## Daten und Berechtigungen
 
+Ab 0.6.12 können Kataloghinweise und Zusammenfassungen bei einem Speicherfehler ausbleiben, während der fällige Watchdog weiter eingeplant wird. Zuerst den Zeitpunkt der letzten Gesundheitsprüfung und den Auftragsstatus prüfen. Bei einem Fehler am Zustellvermerk oder beim Leeren des Verlaufs den Speicher unter `/conf/mullvadrotator` und `/var/run/mullvadrotator` sowie das Systemprotokoll kontrollieren. Die Hinweise zur [Statusglocke](Notifications.md#opnsense-statusglocke) erklären die Wartezeit und die Übernahme älterer Journalmeldungen. Ohne belegten Abschluss keine Warnung durch manuelles Löschen von Zustandsdateien beseitigen.
+
 | Speicher | Inhalt und Lebensdauer |
 |---|---|
 | OPNsense-MVC-Modell `//OPNsense/MullvadRotator` | UUIDs, Name, Pause, Revision, Entwurf und aktive Richtlinie. Die letzten beiden sind jeweils typisierte JSON-Snapshots in Base64-Feldern. Base64 verschlüsselt nichts. Die API validiert die vollständige Feldmenge und Typen, das Modell zusätzlich Identität und Eindeutigkeit. |

@@ -452,3 +452,38 @@ Zusätzliche Störungen ausschließlich in getrennten Testkopien simulieren. Fü
 - Mit Daten aus 0.6.10 die Zuordnung vor und nach dem zweiten Abgleich vergleichen. Verwaiste Meldungen ohne eindeutigen Beleg erhalten.
 
 **English.** Run each numbered upgrade on a fresh, authorized lab clone. Odd numbers use the plugin alone and even numbers include its matching PQ helper. Log real hooks and two boots per upgrade. Record the 16 synthetic solver plans, two additional same-version provenance checks and the separate FreeBSD installation without hooks independently.
+
+## Abnahme 0.6.12
+
+**Die Abnahme auf OPNsense steht aus.** Die Tabelle beschreibt 18 geplante Upgrades. Jede Nummer steht für einen eigenen Lauf in einem ausdrücklich freigegebenen, isolierten Labor. Die [Offline-Ergebnisse](Tests.md) dokumentieren wir getrennt davon.
+
+| Ausgangsversion | Nur Plugin | Plugin mit PQ-Helfer |
+| --- | ---: | ---: |
+| 0.6.3 | 1 | 2 |
+| 0.6.4 | 3 | 4 |
+| 0.6.5 | 5 | 6 |
+| 0.6.6 | 7 | 8 |
+| 0.6.7 | 9 | 10 |
+| 0.6.8 | 11 | 12 |
+| 0.6.9 | 13 | 14 |
+| 0.6.10 | 15 | 16 |
+| 0.6.11 | 17 | 18 |
+
+### Paketprüfungen
+
+1. Im [Solver-Test](../../../distribution/README.md#test-the-trust-chain) mit synthetischen Metadaten für jede Nummer `pkg upgrade -n -U` prüfen. Nur die angefragten Pakete dürfen im Plan stehen. Die jeweilige Datenbank muss unverändert bleiben. Zusätzlich zwei Herkunftskontrollen für 0.6.12 mit abweichendem Commit und Quellbaum durchführen, einmal für das Plugin und einmal für das Paar. Auch wenn der Solver die Pakete für aktuell hält, muss die Identitätsprüfung die abweichenden Archive ablehnen.
+2. Die Probeinstallation unter FreeBSD mit `ci/companion-freebsd.py` separat protokollieren. Sie prüft die Paketdateien und Registrierung ohne OPNsense-Hooks.
+3. Für jede Nummer auf OPNsense von einem unveränderten Snapshot starten. Unabhängige Konsole, verschlüsselte Sicherung und Rückweg prüfen. Profile pausieren, offene Vorgänge abschließen und den Kill Switch eingeschaltet lassen. Keine Wartungssperre umgehen. Quelle, Prüfsummen, ABI, Version, Commit und Quellbaum vor und nach dem [Upgrade mit Hooks](Build.md#exercise-the-lifecycle-in-an-isolated-vm) vergleichen. Beim Paar müssen Plugin und Helfer aus demselben Quellstand stammen. Beim Plugin allein muss der Helfer fehlen.
+4. Die Registrierung, configd und den Starthook prüfen. Nach **zwei getrennten Starts je Upgrade** jeweils Profile, Zeitpläne, Peer, MTU, Sperren, Clientbefunde und Schutzregeln mit dem Ausgangszustand vergleichen. Den Verkehr des betroffenen Clients unabhängig von der PF-Anzeige auf allen Uplinks für IPv4, IPv6 und DNS messen. Kontrollclient, zweiten Tunnel und Verwaltung durchgehend beobachten. Beim Paar die Paketprüfung und eine tatsächlich wiederhergestellte PQ-Sitzung belegen. Bei unklarer Isolation oder unerwartetem Verkehr sofort abbrechen und betroffene Clients unabhängig isolieren.
+
+### Offline-Gegenproben für Meldungen
+
+Nur temporäre Daten, simulierte Empfänger und eine kontrollierte Uhr verwenden. Für jede Störung den fehlerfreien Ablauf vergleichen. Start und Ende der Aufträge, PHP-Anzeige, ursprüngliche Zeitpunkte, Versandversuche und Filteraktionen getrennt erfassen.
+
+- Bei unlesbarem oder nicht beschreibbarem Zustellvermerk muss ein fälliger Watchdog trotz Kataloghinweis oder Tageszusammenfassung zum Zug kommen. Den Worker ausführen und ein unabhängiges Profil sowie die Rückkehr des Speichers nach dem Tageswechsel prüfen.
+- Nach einem abgebrochenen Serverwechsel einen weiteren Versuch ausdrücklich bestätigen. Bei Erfolg mit Entwarnung `NOTICE`, ohne Entwarnung `OK` erwarten. Offene Schutzvorgänge bleiben vorrangig.
+- Beim Leeren des Verlaufs einen kurzen und einen dauerhaften Lesefehler je Datei simulieren. Kein unbemerkter Teilabschluss und kein Verlust eines neueren Vorfalls.
+- Nach mindestens zwei bestätigten Filteränderungen mit zeitweise unlesbarer Glocke und Quittung den ursprünglichen offenen Timeout prüfen. Ohne offenen Vorfall muss die alte Filterwarnung verschwinden. Der Abgleich darf keine weitere Filteraktion auslösen.
+- Das [übernommene Journal aus 0.6.10](Build.md#reproduce-the-0610-notification-fixture) vor und nach dem Wiederaufbau der Glocke fortsetzen oder ersetzen. Nach einem zweiten Start Zuordnung und ersten Zustellversuch prüfen. Fehlende Belege erlauben keine Entwarnung.
+
+**English.** The 18 appliance upgrades remain open. Record hooks, two boots per path, independent PF traffic checks and PQ session recovery separately from the solver plans, the two additional provenance checks and the FreeBSD installation without hooks.

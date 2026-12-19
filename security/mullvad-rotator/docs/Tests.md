@@ -1,5 +1,25 @@
 # Testbericht für Mullvad Rotator
 
+## 0.6.12 · Watchdog und Statusglocke
+
+Auf dem unveränderten Stand 0.6.11 (`795da9e`) bestanden auf CE 26.7.11 und stable/26.7 jeweils alle 125 bisherigen und 12 der 26 zusätzlichen externen Fälle. Der Vorherlauf zeigt 14 Fehlschläge in fünf Gruppen. Bei den Watchdog-Fällen fehlte der Auftrag in der Warteschlange. Der Test misst keinen Tunnelausfall. Im Nachherlauf bestanden auf beiden Cores alle 151 Fälle mit unveränderter Testauswahl.
+
+| Gruppe je Core | 0.6.11 gemessen | 0.6.12 gemessen |
+| --- | ---: | ---: |
+| Bisherige Tests | 125/125 | 125/125 |
+| R1 · Fälliger Watchdog | 2/6 | 6/6 |
+| R2 · Zweiter Serverwechsel | 2/6 | 6/6 |
+| R3 · Verlauf leeren | 3/6 | 6/6 |
+| R4 · Zwei bestätigte Filteränderungen | 2/4 | 4/4 |
+| R5 · Journal aus 0.6.10 | 3/4 | 4/4 |
+| Gesamt | 137/151 | 151/151 |
+
+Die regulären Gegenproben unter `tests/` zählen separat. `test_notice_scheduler.py` prüft neben der Warteschlange auch die Ausführung des Watchdogs. `test_notice_cleanup.py` behandelt das Leeren des Verlaufs und aufeinanderfolgende Filteränderungen. `test_notice_legacy.py` prüft den zweiten Serverwechsel und die Zuordnung zum [historischen Peer-Journal](Build.md#reproduce-the-0610-notification-fixture). Für die Offline-Prüfungen dienen temporäre Daten, simulierte Empfänger und der PHP-Statusanbieter des Plugins.
+
+Auf macOS bestätigte `pkg` mit synthetischen Paketdaten alle 18 Upgradepläne und die beiden zusätzlichen Herkunftskontrollen für 0.6.12. Der Solver änderte die registrierten Pakete nicht. Die [Abnahme auf OPNsense](Lab.md#abnahme-0612) mit Hooks, je zwei Starts, unabhängiger PF-Verkehrsprüfung und PQ-Wiederherstellung steht aus. Die Probeinstallation unter FreeBSD ohne Hooks braucht einen eigenen Nachweis.
+
+**English.** The 0.6.11 baseline passed 137 of 151 external checks on each core. Version 0.6.12 passed all 151 on both cores. All 18 synthetic upgrade plans and both same-version provenance checks passed. Appliance acceptance remains open.
+
 ## 0.6.11 · Statusglocke nach Speicherfehlern
 
 Auf dem unveränderten Stand 0.6.10 (`d1f4a55`) bestanden auf CE 26.7.11 und stable/26.7 jeweils 114 von 125 externen Fällen. Die elf neuen Fehler traten nur in den Läufen mit simulierten Speicherfehlern auf. Die Tests verwenden temporäre Daten, simulierte Empfänger und den PHP-Statusanbieter des Plugins.

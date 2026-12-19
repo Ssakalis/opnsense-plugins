@@ -748,7 +748,7 @@ class Service:
             # finish in either order. The last finisher offers the due slot
             # after dropping all locks, without waiting for the next minute.
             try:
-                self.after_refresh(args.get('id'))
+                self.after_refresh(args.get('id'), action, info.get('result'))
             except Exception:
                 # The completed worker result stands. Cron will reconcile.
                 notify(args.get('id', 'catalog'), 'schedule_recheck_failed')
@@ -928,14 +928,31 @@ class Service:
         except (ValueError, OSError):
             return False
 
-    def after_refresh(self, key=None):
+    def after_refresh(self, key=None, completed='refresh', result=None):
         """One pass over current policies. Never start a refresh recursively."""
+        # A digest can finish during the last refresh of the day and must
+        # still allow its warning. In the other direction require a recorded
+        # warning result so two unrecordable notices cannot start each other.
+        digest = completed == 'watchdog' or (completed == 'catalog_warning' and bool(result))
         zone = self.native('inventory')['timezone']
-        marker = self.refresh_state(zone)
-        if marker.get('status') not in ('success', 'failed'):
+        try:
+            marker = self.refresh_state(zone)
+        except (OSError, ValueError):
+            if not digest:
+                raise
+            # A digest needs no catalogue. An unknown lease cannot permit a rotation.
+            notify(key, 'schedule_recheck_failed')
+            marker = {}
+        if marker.get('status') in ('success', 'failed'):
+            ready = marker, self.usable_catalog(self.now())
+        elif digest:
+            ready = None
+            # A deadline-only record can exclude the entire local day.
+            if not marker.get('status') and marker.get('exhausted') and not self.usable_catalog(self.now()):
+                ready = marker, False
+        else:
             return
         rows = self.rows()
-        usable = self.usable_catalog(self.now())
         for row in rows.values():
             if (key and row['id'] != key) or not row['active'] or row['paused']:
                 continue
@@ -949,24 +966,38 @@ class Service:
                 if (eng.guard_pending() or eng.state.get('critical') or eng.state.get('quantum_pending')
                         or self.store.path(eng.journal, False).exists()):
                     continue
-                self.offer_slot(eng, zone, marker, usable)
+                self.offer_slot(eng, zone, ready, completed=completed, digest=digest)
             except ValueError as exc:
                 if str(exc) != 'busy':
                     notify(row['id'], error_code(exc))
 
-    def offer_slot(self, eng, zone, marker, usable):
+    def offer_slot(self, eng, zone, ready, *, completed=None, digest=True):
+        """Only cron starts health checks. Completions can offer lower-priority notices once."""
         now = self.now()
-        today = health.day(now, zone)
-        if eng.schedule(now, zone).get('schedule_status') != 'ready':
-            return False
-        args = dict(pick(eng.row, 'id rev'), day=today, zone=zone)
-        if usable:
-            self.enqueue('scheduled', args)
-            return True
-        if marker.get('exhausted') and notifications.catalog_due(eng, today):
-            self.enqueue('catalog_warning', args)
-            return True
-        return False
+        args = pick(eng.row, 'id rev')
+        warning = None
+        if ready and eng.schedule(now, zone).get('schedule_status') == 'ready':
+            marker, usable = ready
+            slot = dict(args, day=health.day(now, zone), zone=zone)
+            if usable:
+                self.enqueue('scheduled', slot)
+                return
+            if marker.get('exhausted'):
+                warning = slot
+
+        # A failed attempt must not enqueue itself, even if the worker took
+        # longer than the duplicate-click window. Never give a notice the
+        # next free slot of a due watchdog.
+        if eng.p['watchdog']:
+            delay = eng.live.get('watchdog', {}).get('next_check', 0) - now
+            if delay <= 0 or delay > eng.p['interval'] * 60:
+                if completed is None:
+                    self.enqueue('watchdog', args)
+                return
+        if warning and completed != 'catalog_warning' and notifications.catalog_due(eng, warning['day']):
+            self.enqueue('catalog_warning', warning)
+        elif digest and notifications.due(eng, zone):
+            self.enqueue('summary', args)
 
     def dispatch_catalog(self, active, zone, calendar):
         # Decide the common refresh before offering *any* scheduled worker.
@@ -1019,16 +1050,8 @@ class Service:
             notify('catalog', 'schedule_recheck_failed')
             ready = None
         for eng in active:
-            p, args = eng.p, pick(eng.row, 'id rev')
             try:
-                if ready and self.offer_slot(eng, zone, *ready):
-                    continue
-                if notifications.due(eng, zone):
-                    self.enqueue('summary', args)
-                elif p['watchdog']:
-                    delay = eng.live.get('watchdog', {}).get('next_check', 0) - self.now()
-                    if delay <= 0 or delay > p['interval'] * 60:
-                        self.enqueue('watchdog', args)
+                self.offer_slot(eng, zone, ready)
             except OSError:
                 notify(eng.key, 'schedule_recheck_failed')
             except ValueError as exc:

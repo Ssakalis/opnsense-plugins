@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.12 · watchdog scheduling and local warnings
+
+- Keep a due watchdog check from waiting behind repeated failures to record a catalogue warning or daily summary.
+- Retire the warning from an aborted relay replacement after a verified retry succeeds. Keep unresolved client protection warnings visible.
+- Verify which records belong to the old history before clearing it. Preserve alerts created after the reset.
+- Track the original warning through successive confirmed filter changes. Restore any outstanding watchdog warning with its original time.
+- Match legacy alerts to a verified open peer journal from 0.6.10 before restoring the status bell. Local reconciliation preserves the first delivery result.
+
 ## 0.6.11 · local alerts after storage failures
 
 - Retry local cleanup after opting out or completing a profile action. Handle profile and catalogue alerts independently.

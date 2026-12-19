@@ -23,6 +23,14 @@ Ab 0.6.6 kann eine fällige, wegen eines unbrauchbaren Katalogs ausgefallene Tag
 
 ## OPNsense-Statusglocke
 
+Beim Wiederaufbau einer offenen Filterwarnung erhält die Glocke eine neue Dateiversion. Ab 0.6.12 speichert der Dienst dazu unter `/var/run/mullvadrotator/rebuilt-guard-<Profil-UUID>.json` eine flüchtige Prüfsumme über Profil, Filtervorgang, Zeitpunkt und Dateiversion. Sie ermöglicht die spätere Zuordnung bei einem vorübergehend unlesbaren Abschlussbeleg. Der ursprüngliche Zustellvermerk und der Meldungstext bleiben unverändert. Der Dienst entfernt die Prüfsumme beim Abschluss der Bereinigung oder beim Leeren des Verlaufs.
+
+Ab 0.6.12 behält ein ausführbarer, fälliger Zeitwechsel Vorrang. Sonst erhält der fällige Watchdog vor Kataloghinweisen und Zusammenfassungen den ersten freien Profiltakt. Bei minütlicher Ausführung von Cron sind das höchstens 60 Sekunden ab Fälligkeit oder Freigabe. Die Grenze gilt für das Einreihen bei gültiger Profilrevision und freien Sperren. Laufende Aufträge, offene Schutzvorgänge und die Dauer der Prüfung kommen gegebenenfalls hinzu. Nach der Prüfung kann der Dienst eine noch fällige Meldung separat einreihen. So erhalten auch Profile mit einminütigem Prüfintervall ihre Zusammenfassungen.
+
+Ist ein Zustellvermerk unlesbar oder lässt er sich nicht speichern, unterbleibt der externe Aufruf. Der nächste Abgleich berücksichtigt nur noch gültige, bisher unbehandelte Meldungen. Bei wiederholten Fehlern Speicherplatz, Zugriffsrechte und Systemprotokoll prüfen. Ein erneuter Versuch, den Verlauf zu leeren, ist erst sinnvoll, wenn alle betroffenen Dateien identifizierbar sind. Bleibt die Identität nach einer Wiederholung unter der Profilsperre unklar, bricht der Dienst vor dem Speichern der Verlaufsänderung ab.
+
+Nach einem fehlgeschlagenen Serverwechsel prüft der Dienst, ob der betreffende Versuch vor dem Schreiben des Peers nachweislich beendet und die temporäre Clientsperre aufgehoben wurde. Erst ein späterer bestätigter Erfolg kann die zugehörige Störungsmeldung ablösen. Ein offener Schutzvorgang bleibt vorrangig. Bei aufeinanderfolgenden Filteränderungen merkt sich der Dienst die noch sichtbare frühere Warnung. Vor dem Wiederaufbau einer übernommenen Journalwarnung aus 0.6.10 sichert er die Kennung des geprüften ursprünglichen Vorgangs. Weder der Wiederaufbau noch die spätere Bereinigung verschickt eine weitere Nachricht.
+
 Ab 0.6.11 prüft der Dienst unter der Profilsperre auch dann auf ausstehende Bereinigungen, wenn das Profil pausiert, freigegeben oder die lokale Anzeige abgewählt ist. Er behandelt die Profilglocke und die Katalogglocke getrennt. Wer nur den lokalen Kanal abschaltet, behält die laufenden Vorfälle für die anderen Kanäle. Das Abschalten beweist keine Erholung. Eine während der Abwahl erfolgte externe Entwarnung wird beim Wiedereinschalten nicht nachträglich als lokaler Hinweis zugestellt.
 
 Beim Leeren des Verlaufs speichert der Dienst mit der Änderung, welche Dateien zu diesem Zeitpunkt vorhanden waren. Neu geschriebene Dateien bleiben erhalten. Nach dem Entfernen eines Profils prüft der Dienst einen ausstehenden Löschauftrag erneut gegen das aktuelle Modell. Ein gescheiterter Modellabruf belegt keine Entfernung.
@@ -117,6 +125,12 @@ Die Ereignisse heißen `problem`, `recovery`, `rotation`, `summary` und `test`. 
 - `/conf/mullvadrotator/notified-<Profil-UUID>.json` enthält nur Zustandsmarker, Zeitgrenzen und den letzten Zustellbefund. Die Glocke nutzt `/var/run/mullvadrotator/bell-<Profil-UUID>.json` und für Katalogstörungen separat `bell-catalog-<Profil-UUID>.json`. Löschen des Verlaufs, Rückgabe und Entfernen des Profils löschen dessen Meldedaten. Beim Abschalten aller Kanäle werden diese ebenfalls nach Aktivierung entfernt. Die getrennten offenen Client-Befunde und Sicherheitsjournale bleiben davon unabhängig.
 
 ## English quick start
+
+A rebuilt filter warning has a new file identity. A temporary checksum binds the rebuilt file to the original profile, transaction and time without changing the saved delivery result or the public message.
+
+From 0.6.12 a due watchdog gets the first available profile slot ahead of optional notices unless a scheduled rotation is ready to run. With a one-minute cron interval, allow up to 60 seconds for queueing once eligible and unlocked. A worker can offer a pending summary afterwards. An unreadable delivery record blocks the send. A persistent failure to identify an alert file stops a history reset before the change is saved.
+
+The service distinguishes a verified cancellation before a peer change from an open client block. It retains the identity of a previous filter warning and binds a rebuilt 0.6.10 alert to its validated journal before display. Local retries do not repeat external delivery or filter changes.
 
 From 0.6.11 the service retries local cleanup after an opt-out, history reset or profile removal. It checks the current model before completing a removal. Profile and catalogue alerts are independent. If external channels stay enabled, their open incidents and delivery results remain intact. Re-enabling the bell does not replay a recovery sent while the bell was disabled.
 

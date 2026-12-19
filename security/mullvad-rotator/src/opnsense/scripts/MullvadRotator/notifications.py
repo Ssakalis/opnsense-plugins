@@ -22,7 +22,8 @@ from storage import identifier, require, REV
 DEFAULTS = {'notify_channels': [], 'notify_events': ['problem', 'recovery'], 'notify_summary': 'off'}
 CHANNELS = ('native', 'ntfy', 'gotify', 'webhook')
 EVENTS = ('problem', 'recovery', 'rotation')
-JOURNAL_ALERTS = {'gate_unconfirmed', 'gate_states', 'gate_scope', 'reassign_failed'}
+GATE_ALERTS = {'gate_unconfirmed', 'gate_states', 'gate_scope'}
+JOURNAL_ALERTS = GATE_ALERTS | {'reassign_failed'}
 CONFIG = Path('/conf/mullvadrotator/notifications.json')
 TITLES = {
     'problem': 'Attention required', 'recovery': 'Connection verified again',
@@ -198,7 +199,7 @@ def _closed_guard(eng):
 
 def _files(key):
     key = identifier(key)
-    return (('bell-' + key, True), ('bell-catalog-' + key, True),
+    return (('bell-' + key, True), ('bell-catalog-' + key, True), ('rebuilt-guard-' + key, True),
             ('notified-' + key, False), ('closed-guard-' + key, False))
 
 
@@ -213,7 +214,10 @@ def _version(store, name, volatile):
     except OSError:
         # A transient lookup failure is not proof of absence. Bind the
         # same identity through an open descriptor before leaving the lock.
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            return None
         try:
             info = os.fstat(fd)
         finally:
@@ -227,26 +231,27 @@ def prepare_clear(eng):
     for name, volatile in _files(eng.key):
         try:
             version = _version(eng.store, name, volatile)
-            if version:
-                versions[name] = version
         except OSError:
-            syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator notice identity unavailable')
-    if versions:
-        eng.state['notice_reset'] = versions
+            # Retry once under the profile lock. A second inconclusive lookup
+            # aborts before changing history or an earlier cleanup request.
+            version = _version(eng.store, name, volatile)
+        if version is not None:
+            versions[name] = version
+    eng.state['notice_reset'] = versions
 
 
 def _drop(store, key, *, versions=None, local_only=False, problems_only=False):
     """Retire each file independently. Missing or superseded files are done."""
     complete = True
     for name, volatile in _files(key):
-        if local_only and not volatile:
+        if (local_only and not volatile) or (versions is not None and name not in versions):
             continue
         try:
             current = _version(store, name, volatile)
             if not current or (versions is not None and current != versions.get(name)):
                 continue
             replacement = None
-            if problems_only:
+            if problems_only and name != 'rebuilt-guard-' + key:
                 old = store.read(name, volatile)
                 if old.get('event') != 'problem':
                     continue
@@ -278,11 +283,8 @@ def _finish_clear(eng):
 
 def _reset_pending(eng, name, volatile=False):
     versions = getattr(eng, 'state', {}).get('notice_reset')
-    try:
-        return (isinstance(versions, dict) and name in versions
-                and _version(eng.store, name, volatile) == versions[name])
-    except OSError:
-        return False
+    return (isinstance(versions, dict) and name in versions
+            and _version(eng.store, name, volatile) == versions[name])
 
 
 def _notification_state(eng):
@@ -292,8 +294,8 @@ def _notification_state(eng):
 def before_reenable(eng):
     """Keep the cleanup decision when activation replaces a disabled policy."""
     if not _drop(eng.store, eng.key):
-        prepare_clear(eng)
         try:
+            prepare_clear(eng)
             eng.persist()
         except OSError:
             syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator prior notice cleanup unavailable')
@@ -346,8 +348,16 @@ def _opt_out(eng, p):
 
 def catalog_due(eng, day):
     p = eng.row.get('active') or {}
-    return bool(p.get('notify_channels') and 'problem' in p.get('notify_events', ())
-                and _notification_state(eng).get('catalog', {}).get('day') != day)
+    if not p.get('notify_channels') or 'problem' not in p.get('notify_events', ()):
+        return False
+    try:
+        state = _notification_state(eng)
+        if 'catalog' not in state:
+            return True
+        return datetime.date.fromisoformat(state['catalog']['day']).isoformat() != day
+    except (OSError, KeyError, TypeError, ValueError):
+        # An unreadable attempt is not evidence that the first send is still due.
+        return False
 
 
 def _stamp(eng, lineage, generation, reason, when):
@@ -363,11 +373,13 @@ def _local_alert(eng, data, state, tx=None):
         return dict(data, time=state['guard']['time'])
     if tx:
         alert = dict(data, tx=tx)
-        journal = (state.get('journal') or state.get('local_journal')) if state else None
+        journal = state.get('journal') if state else None
+        if state and not isinstance(journal, dict):
+            journal = state.get('local_journal')
         if isinstance(journal, dict) and journal.get('lineage'):
             alert['stamp'] = _stamp(eng, journal['lineage'], tx, data['reason'], data['time'])
         return alert
-    if state and 'lineage' in state and _ordinary_problem(data['reason']):
+    if state and 'lineage' in state and _ordinary_problem(data['reason'], state):
         generation = state['generation']
         stamp = _stamp(eng, state['lineage'], generation, data['reason'], data['time'])
         return dict(data, generation=generation, stamp=stamp)
@@ -390,6 +402,8 @@ def _rebuild(eng, key, reason, when, *, state=None, tx=None):
         alert['notice'] = secondary
     if old != alert:
         eng.store.write(key, alert, True)
+        if reason == 'guard_unconfirmed' and state and state.get('guard'):
+            _remember_guard(eng, state['guard'], rebuilt=True)
     return True
 
 
@@ -418,8 +432,6 @@ def _restore_problem(eng, state, alarm, *, persist=True):
     if reason == 'guard_unconfirmed' or type(when) is not int:
         return
     if alarm.get('event') == 'problem':
-        if 'tx' in alarm or alarm.get('reason') in JOURNAL_ALERTS or alarm.get('reason') == 'guard_unconfirmed':
-            return
         if not _owns_warning(eng, state, alarm, reason, when):
             return
     if (_rebuild(eng, _bell(eng), reason, when, state=state)
@@ -427,17 +439,51 @@ def _restore_problem(eng, state, alarm, *, persist=True):
         eng.store.write(_key(eng), state)
 
 
-def _prior_guard_visible(eng, guard, alarm):
-    prior = guard.get('prior')
-    return (prior and alarm.get('reason') == 'guard_unconfirmed' and 'tx' not in alarm
-            and alarm.get('profile') == eng.key[:8] and prior['time'] == alarm.get('time')
-            and prior['version'] == _version(eng.store, _bell(eng), True))
+def _guard_snapshot(guard, version):
+    """Keep only the identity still on disk, even after several failed replacements."""
+    if not version:
+        return {}
+    prior = guard.get('prior', {})
+    return prior if prior.get('version') == version else dict(time=guard['time'], version=version)
 
 
-def _guard_warning(eng, guard, alarm, when):
-    return (type(when) is int and alarm.get('event') == 'problem' and alarm.get('profile') == eng.key[:8]
-            and alarm.get('reason') == 'guard_unconfirmed' and 'tx' not in alarm
-            and (alarm.get('time') == when or _prior_guard_visible(eng, guard, alarm)))
+def _remember_guard(eng, guard, *, rebuilt=False):
+    """Keep the published identity even if the later confirmation cannot update it."""
+    from guardops import checksum
+    try:
+        version = _version(eng.store, _bell(eng), True)
+        if version and rebuilt:
+            # A boot changes only volatile files. Keep the delivery result
+            # and the public message byte-for-byte unchanged.
+            stamp = checksum([eng.key, guard['tx'], guard['time'], version])
+            eng.store.write('rebuilt-guard-' + eng.key, dict(stamp=stamp), True)
+        elif version:
+            guard['prior'] = dict(time=guard['time'], version=version)
+    except (OSError, ValueError):
+        syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator guard notice identity unavailable')
+
+
+def _guard_warning(eng, guard, alarm, job):
+    when = guard.get('time', job.get('time'))
+    if (type(when) is not int or alarm.get('event') != 'problem' or alarm.get('profile') != eng.key[:8]
+            or alarm.get('reason') != 'guard_unconfirmed' or 'tx' in alarm):
+        return False
+    version = job.get('version')
+    if 'deferred' in guard or alarm.get('time') != when:
+        prior = guard.get('deferred', guard.get('prior'))
+        if not prior or alarm.get('time') != prior['time'] or ('version' in job and version != prior['version']):
+            return False
+        version = prior['version']
+    if version is None:
+        # A live transaction or an older receipt has no version field.
+        return 'version' not in job
+    return version == _version(eng.store, _bell(eng), True)
+
+
+def _forget_rebuilt_guard(eng):
+    key = 'rebuilt-guard-' + eng.key
+    if eng.store.path(key, True).exists():
+        eng.store.write(key, None, True)
 
 
 def _close_guard(eng, job):
@@ -447,15 +493,15 @@ def _close_guard(eng, job):
         return
     # After a crash before dispatch, reconcile can have reconstructed just
     # the local bell at the journal's original time.
-    when = guard.get('time', job.get('time'))
     alarm = eng.store.read(_bell(eng), True)
-    if _guard_warning(eng, guard, alarm, when):
+    if _guard_warning(eng, guard, alarm, job):
         if (state.get('local_recovery', {}).get('guard_tx') == job['restore']
                 and not state.get('journal') and not eng.state.get('critical')):
             # A later healthy observation supersedes this confirmed guard.
             # Replace the warning in one write, without an intervening unlink.
             state.pop('guard', None)
             _finish_recovery(eng, state, alarm, confirmed_guard=True)
+            _forget_rebuilt_guard(eng)
             return
         alarm = _secondary(alarm)
         eng.store.write(_bell(eng), alarm, True)
@@ -467,36 +513,67 @@ def _close_guard(eng, job):
     if not state.get('journal') and not eng.state.get('critical'):
         if not state.get('problem') and 'local_recovery' in state:
             _finish_recovery(eng, state, alarm)
+            _forget_rebuilt_guard(eng)
             return
         if _local_problem(eng):
             _restore_problem(eng, state, alarm, persist=not guard)
     if guard:
         eng.store.write(_key(eng), state)
+    _forget_rebuilt_guard(eng)
 
 
 def guard_confirmed(eng, job):
     """Only invoked after verified PF and the durable confirmed journal phase."""
     try:
         _close_guard(eng, job)
+        return
     except (OSError, ValueError, TypeError, AttributeError, KeyError):
-        # The confirmed operational journal still exists until we return.
-        # Persist only the identity needed to finish local notification work.
-        from guardops import checksum
-        receipt = dict(id=eng.key, restore=job['restore'], time=job.get('time'), closed=eng.now())
-        try:
-            eng.store.write(_closed_guard(eng), dict(payload=receipt, digest=checksum(receipt)))
-        except (OSError, ValueError):
-            syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator guard notice receipt unavailable')
-        else:
-            syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator guard notice cleanup deferred')
-
-
-def _guard_receipt(eng):
+        syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator guard notice cleanup deferred')
+    # The confirmed operational journal still exists until we return.
     from guardops import checksum
-    record = eng.store.read(_closed_guard(eng))
+    receipt = dict(id=eng.key, restore=job['restore'], time=job.get('time'), closed=eng.now())
+    try:
+        receipt['version'] = _version(eng.store, _bell(eng), True)
+    except OSError:
+        syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator guard notice identity unavailable')
+    backup = None
+    try:
+        eng.store.write(_closed_guard(eng), dict(payload=receipt, digest=checksum(receipt)))
+    except (OSError, ValueError):
+        syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator guard notice receipt unavailable')
+        # A failed replacement can leave an older receipt in place. Authorize
+        # the fallback only for this exact file or its confirmed absence.
+        try:
+            receipt['replaced'] = _version(eng.store, _closed_guard(eng), False)
+        except OSError:
+            pass
+        backup = dict(payload=receipt, digest=checksum(receipt))
+    try:
+        # A later confirmation can replace an unreadable receipt. Keep the
+        # visible file's identity on this transaction until it is superseded.
+        state = eng.store.read(_key(eng))
+        guard = _guard_incident(state, job, receipt['closed'])
+        if guard.get('tx') == job['restore']:
+            if 'version' in receipt:
+                guard['deferred'] = _guard_snapshot(guard, receipt['version'])
+                guard.pop('prior', None)
+            if backup:
+                guard['receipt'] = backup
+            eng.store.write(_key(eng), state)
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator guard notice binding unavailable')
+
+
+def _guard_receipt(eng, guard):
+    from guardops import checksum
+    key = _closed_guard(eng)
+    record = guard.get('receipt')
+    if not record or _version(eng.store, key, False) not in (None, record['payload'].get('replaced')):
+        record = eng.store.read(key)
     job = record.get('payload')
     require(isinstance(job, dict) and record.get('digest') == checksum(job)
             and job.get('id') == eng.key and REV.fullmatch(job.get('restore', ''))
+            and (not guard or guard.get('tx') == job['restore'])
             and type(job.get('time')) is int and type(job.get('closed')) is int
             and 0 < job['time'] <= job['closed'] <= eng.now(), 'corrupt_record')
     return job
@@ -507,28 +584,49 @@ def _next_guard(eng, old, tx, now):
     guard = dict(tx=tx, time=now)
     if not old:
         return guard
+    if 'deferred' in old:
+        if old['deferred']:
+            guard['prior'] = old['deferred']
+        return guard
     try:
-        receipt = _guard_receipt(eng)
-        if receipt['restore'] == old.get('tx'):
-            version = _version(eng.store, _bell(eng), True)
-            prior = old.get('prior', {})
-            if version:
-                guard['prior'] = (prior if prior.get('version') == version else
-                                  dict(time=old['time'], version=version))
+        # Older records and failed writes may leave only the validated receipt.
+        receipt = _guard_receipt(eng, old)
+        version = receipt['version'] if 'version' in receipt else _version(eng.store, _bell(eng), True)
+        if version:
+            guard['prior'] = _guard_snapshot(old, version)
     except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        if old.get('prior'):
+            guard['prior'] = old['prior']
+        # A rebuilt warning has a new file identity. Only accept that
+        # exact file, bound to the predecessor under the profile lock.
+        from guardops import checksum
+        try:
+            proof = eng.store.read('rebuilt-guard-' + eng.key, True)
+            version = _version(eng.store, _bell(eng), True)
+            if version and proof.get('stamp') == checksum([eng.key, old['tx'], old['time'], version]):
+                guard['prior'] = dict(time=old['time'], version=version)
+        except (OSError, ValueError, TypeError, KeyError):
+            pass
         syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator prior guard notice unavailable')
     return guard
 
 
-def _finish_guard_notice(eng):
+def _finish_guard_notice(eng, state):
     key = _closed_guard(eng)
-    if not eng.store.path(key, False).exists() or eng.guard_pending():
-        return
-    _close_guard(eng, _guard_receipt(eng))
-    eng.store.write(key, None)
+    guard = state.get('guard', {})
+    present = eng.store.path(key, False).exists()
+    if not present and not guard.get('receipt'):
+        return state
+    _close_guard(eng, _guard_receipt(eng, guard))
+    if present:
+        eng.store.write(key, None)
+    return eng.store.read(_key(eng))
 
 
-def _ordinary_problem(reason):
+def _ordinary_problem(reason, state=None):
+    if reason in GATE_ALERTS and state:
+        tx = state.get('abandoned_gate')
+        return isinstance(tx, str) and REV.fullmatch(tx) is not None
     return reason in REASONS and reason not in JOURNAL_ALERTS and reason != 'guard_unconfirmed'
 
 
@@ -556,7 +654,7 @@ def _begin_warning(eng, state):
 def _owns_warning(eng, state, alarm, reason, when):
     cause, at = alarm.get('reason'), alarm.get('time')
     if (alarm.get('event') != 'problem' or alarm.get('profile') != eng.key[:8] or 'tx' in alarm
-            or not _ordinary_problem(cause) or type(at) is not int):
+            or not _ordinary_problem(cause, state) or type(at) is not int):
         return False
     if 'stamp' in alarm or 'generation' in alarm:
         lineage, current = state.get('lineage'), state.get('generation')
@@ -565,12 +663,13 @@ def _owns_warning(eng, state, alarm, reason, when):
                 and type(current) is int and type(number) is int and 0 < number <= current
                 and alarm.get('stamp') == _stamp(eng, lineage, number, cause, at))
     # Legacy records cannot prove anything beyond their recorded cause and time.
-    return (('lineage' not in state and (cause, at) == (reason, when))
-            or dict(id=eng.key, reason=cause, time=at) in state.get('prior_warnings', []))
+    return cause not in GATE_ALERTS and (
+        ('lineage' not in state and (cause, at) == (reason, when))
+        or dict(id=eng.key, reason=cause, time=at) in state.get('prior_warnings', []))
 
 
 def _forget_recovery(state):
-    for field in ('lineage', 'generation', 'local_recovery', 'prior_warnings'):
+    for field in ('lineage', 'generation', 'local_recovery', 'prior_warnings', 'abandoned_gate'):
         state.pop(field, None)
 
 
@@ -579,8 +678,8 @@ def _recovery_bell(eng, state, alarm):
     previous = state.get('local_journal')
     guard = state.get('guard', {})
     if (pending.get('guard_tx') and pending['guard_tx'] == guard.get('tx')
-            and _guard_warning(eng, guard, alarm, guard['time'])):
-        return not eng.guard_pending() and _guard_receipt(eng)['restore'] == guard['tx']
+            and alarm.get('reason') == 'guard_unconfirmed' and not eng.guard_pending()):
+        return _guard_warning(eng, guard, alarm, _guard_receipt(eng, guard))
     return (_owns_warning(eng, state, alarm, pending.get('reason'), pending.get('problem_at'))
             or (pending and previous and pending.get('journal_tx') == previous.get('tx')
                 and _journal_warning(eng, alarm, previous)))
@@ -591,7 +690,7 @@ def _finish_recovery(eng, state, alarm, *, confirmed_guard=False):
     pending = state['local_recovery']
     reason, when = pending['reason'], pending['problem_at']
     closed, since = pending['closed'], pending['since']
-    require(pending['id'] == eng.key and _ordinary_problem(reason) and type(pending['announce']) is bool
+    require(pending['id'] == eng.key and _ordinary_problem(reason, state) and type(pending['announce']) is bool
             and all(type(t) is int and t > 0 for t in (when, closed, since)), 'corrupt_record')
     if confirmed_guard or _recovery_bell(eng, state, alarm):
         p = eng.row['active']
@@ -611,7 +710,8 @@ def _finish_recovery(eng, state, alarm, *, confirmed_guard=False):
     eng.store.write(_key(eng), state)
 
 
-_WATCH_FIELDS = ('problem', 'problem_at', 'since', 'local_recovery', 'lineage', 'generation', 'prior_warnings')
+_WATCH_FIELDS = ('problem', 'problem_at', 'since', 'local_recovery', 'lineage', 'generation', 'prior_warnings',
+                 'abandoned_gate')
 
 
 def _journal_transition(eng, state, reason, now):
@@ -619,6 +719,12 @@ def _journal_transition(eng, state, reason, now):
     code = reason if reason in REASONS else 'operation_failed'
     tx = eng.state.get('critical_tx')
     marker = state.get('journal')
+    if marker is True and tx and tx == getattr(eng, 'started_reassign', None):
+        # A new root transaction proves that the previous one closed,
+        # even if persisting its local cleanup failed. A console child or
+        # a queued recovery of the original journal has no such proof.
+        state['local_journal'] = _resume_watch(eng, state)
+        marker = None
     journal = marker if isinstance(marker, dict) else {}
     if marker:
         # Older records marked a journal with a boolean.
@@ -636,18 +742,41 @@ def _journal_transition(eng, state, reason, now):
     return dict(event='problem', reason=code)
 
 
+def _retire_gate(eng, state):
+    """A verified retry may have closed without a notification worker."""
+    reason = state.get('problem')
+    if reason not in GATE_ALERTS or not _ordinary_problem(reason, state):
+        return
+    closed = eng.state.get('closed', {}).get('tx')
+    # A subsequent stopped operation can already have appended its own
+    # outcome. Only a confirmed operation could have advanced the commit.
+    last = next((row for row in reversed(eng.state.get('history', [])) if row.get('decision') == 'confirmed'), {})
+    if (closed and closed == eng.state.get('commit') and state.get('commit') and state['commit'] != closed
+            and last.get('trigger') == 'reassign'):
+        # A console recovery or missing attempt marker cannot authorize a
+        # delivery. Only retire our own stamped local warning.
+        state['commit'] = closed
+        state['local_recovery'] = dict(id=eng.key, reason=state.pop('problem'), problem_at=state.pop('problem_at'),
+                                       since=state.pop('since'), closed=last['time'], announce=False)
+
+
 def _resume_watch(eng, state):
     """Return the closed alert's identity without requiring a working bell."""
     marker = state.pop('journal', None)
     if not marker and state.get('problem') != 'reassign_failed':
+        _retire_gate(eng, state)
         return None
     journal = marker if isinstance(marker, dict) else {}
     tx = journal.get('tx')
-    alert = dict(tx=tx, lineage=journal.get('lineage'), reason=state.pop('problem', None),
+    lineage = journal.get('lineage') or state.get('local_journal', {}).get('lineage')
+    alert = dict(tx=tx, lineage=lineage, reason=state.pop('problem', None),
                  time=state.pop('problem_at', state.get('since')))
+    if journal.get('legacy'):
+        alert['legacy'] = True
     state.pop('since', None)
     watch = journal.get('watch', {})
     state.update({k: watch[k] for k in _WATCH_FIELDS if k in watch})
+    _retire_gate(eng, state)
     # A queued worker can find the journal already gone. Neither the old
     # commit nor a confirmed console replacement is a new recovery event.
     closed = eng.state.get('closed', {}).get('tx')
@@ -672,7 +801,7 @@ def _journal_warning(eng, alarm, alert):
                 (isinstance(lineage, str) and REV.fullmatch(lineage)
                  and alarm.get('stamp') == _stamp(eng, lineage, owner, alarm.get('reason'), alarm.get('time'))))
     # Legacy alerts and explicitly reviewed orphans have no transaction.
-    return (not alert.get('tx') and alarm.get('reason') == alert.get('reason')
+    return ((not alert.get('tx') or alert.get('legacy')) and alarm.get('reason') == alert.get('reason')
             and type(alarm.get('time')) is int and alarm['time'] == alert.get('time'))
 
 
@@ -680,34 +809,60 @@ def _journal_pending(eng):
     return eng.store.path(eng.journal, False).exists() or eng.store.path('gate-' + eng.key, False).exists()
 
 
-def _journal_notice(eng, state, local):
+def _rebuild_journal(eng, state, reason):
+    job = eng.read_journal()
+    tx = job['next_rev']
     marker = state.get('journal')
     journal = marker if isinstance(marker, dict) else {}
+    previous = state.get('local_journal', {})
+    legacy = marker is True or journal.get('legacy')
+    if eng.state.get('critical_tx', None if legacy else tx) != tx:
+        return
+    reason = reason if reason in REASONS else 'manual_required'
+    when = state.get('problem_at', state.get('since'))
+    same = marker and journal.get('tx', tx) == tx and state.get('problem') == reason
+    if legacy:
+        # A failed console replacement may have a new ID and a new start
+        # time. Its validated journal is independent evidence of a warning.
+        alarm = eng.store.read(_bell(eng), True)
+        if ('tx' in alarm and alarm['tx'] != tx and not _journal_warning(eng, alarm, journal)
+                and not _journal_warning(eng, alarm, previous)):
+            return
+        same = same and type(when) is int and job['time'] <= when <= eng.now()
+        if same and marker is True:
+            # Bind the original transaction before publishing. Retain the
+            # old format's exact cause/time if this local write fails.
+            state['journal'] = dict(tx=tx, legacy=True, lineage=secrets.token_hex(16))
+            eng.store.write(_key(eng), state)
+    if not same:
+        when = job.get('time')
+        # A crash before dispatch or a failed console operation can leave
+        # only a local warning. Never claim an external attempt for it.
+        if previous.get('tx') != tx:
+            lineage = journal.get('lineage') or previous.get('lineage') or secrets.token_hex(16)
+            state['local_journal'] = dict(tx=tx, lineage=lineage, reason=reason, time=when)
+            eng.store.write(_key(eng), state)
+    _rebuild(eng, _bell(eng), reason, when, state=state, tx=tx)
+
+
+def _journal_notice(eng, state, local):
     reason = eng.state.get('critical')
     if reason:
         if local and eng.store.path(eng.journal, False).exists():
-            job = eng.read_journal()
-            tx = job['next_rev']
-            if eng.state.get('critical_tx', tx) == tx:
-                reason = reason if reason in REASONS else 'manual_required'
-                same = marker and journal.get('tx', tx) == tx and state.get('problem') == reason
-                when = state.get('problem_at', state.get('since')) if same else job.get('time')
-                # The worker may have died before dispatch. A subsequent
-                # console replacement closes under a different transaction.
-                # Retain this local identity without claiming an attempt.
-                previous = state.get('local_journal', {})
-                if not same and previous.get('tx') != tx:
-                    lineage = journal.get('lineage') or previous.get('lineage') or secrets.token_hex(16)
-                    state['local_journal'] = dict(tx=tx, lineage=lineage, reason=reason, time=when)
-                    eng.store.write(_key(eng), state)
-                _rebuild(eng, _bell(eng), reason, when, state=state, tx=tx)
+            _rebuild_journal(eng, state, reason)
         return
     if _journal_pending(eng):
         return
     # A successful console recovery need not be a new verified connection.
     # Clear only the journal incident, without an external recovery message.
-    alarm = eng.store.read(_bell(eng), True)
+    legacy = state.get('journal') is True
     current = _resume_watch(eng, state)
+    if legacy:
+        # A boolean cannot distinguish a subsequent independent transaction
+        # while the old bell is inaccessible. Retire that marker first.
+        state['local_journal'] = current
+        eng.store.write(_key(eng), state)
+    alarm = eng.store.read(_bell(eng), True)
     previous = state.get('local_journal')
     if (previous and 'local_recovery' in state and not state.get('problem') and not current
             and state['local_recovery'].get('journal_tx') == previous.get('tx')):
@@ -748,6 +903,11 @@ def _catalog_notice(eng, state, local):
 
 def _profile_notice(eng, state, local):
     if not eng.guard_pending():
+        try:
+            state = _finish_guard_notice(eng, state)
+        except (OSError, ValueError, TypeError, AttributeError, KeyError):
+            syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator guard notice cleanup unavailable')
+            state = eng.store.read(_key(eng))
         _journal_notice(eng, state, local)
     elif local:
         # Even the legacy shared problem slot needs a matching journal.
@@ -756,13 +916,13 @@ def _profile_notice(eng, state, local):
         job = GuardChange(eng).read()
         guard = _guard_incident(state, job, eng.now())
         if guard.get('tx') == job['restore']:
-            _rebuild(eng, _bell(eng), 'guard_unconfirmed', guard.get('time'))
+            _rebuild(eng, _bell(eng), 'guard_unconfirmed', guard.get('time'), state=state)
         elif job['phase'] == 'uncertain':
             # Bind the replacement before changing the bell, even if an old
             # guard receipt is still pending. No delivery has been attempted.
             state['guard'] = dict(_next_guard(eng, guard, job['restore'], job['time']), local_only=True)
             eng.store.write(_key(eng), state)
-            _rebuild(eng, _bell(eng), 'guard_unconfirmed', job.get('time'))
+            _rebuild(eng, _bell(eng), 'guard_unconfirmed', job.get('time'), state=state)
 
 
 def reconcile(eng):
@@ -774,13 +934,13 @@ def reconcile(eng):
     if not p or not p.get('notify_channels'):
         clear(eng)
         return
-    if _reset_pending(eng, _key(eng)):
+    try:
+        if _reset_pending(eng, _key(eng)):
+            return
+    except OSError:
+        # An unknown version could still be the retired incident.
         return
     _opt_out(eng, p)
-    try:
-        _finish_guard_notice(eng)
-    except (OSError, ValueError, TypeError, AttributeError, KeyError):
-        syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator guard notice cleanup unavailable')
     local = _local_problem(eng)
     # Each handler may close its own incident. Reread committed state so a
     # failed write in one handler cannot be committed by the other.
@@ -816,11 +976,15 @@ def _period(now, zone, cadence):
 def due(eng, zone):
     """At most one digest per local date. No queue of missed digests."""
     p = eng.row.get('active')
-    if not p or not p.get('notify_channels') or eng.row['paused'] or eng.state.get('critical'):
+    if (not p or not p.get('notify_channels') or eng.row['paused'] or eng.state.get('critical')
+            or eng.state.get('quantum_pending')):
         return False
     try:
         window = _period(eng.now(), zone, p.get('notify_summary'))
-        return bool(window and window[1] > _notification_state(eng).get('summary', 0))
+        if not window:
+            return False
+        last = _notification_state(eng).get('summary', 0)
+        return type(last) is int and 0 <= last < window[1]
     except (OSError, KeyError, TypeError, ValueError):
         return False
 
@@ -876,6 +1040,9 @@ def _transition(eng, action, error, state, now):
         return dict(event='problem', reason=reason)
     if eng.state.get('critical'):
         return _journal_transition(eng, state, reason, now)
+    if (state.get('abandoned_gate') and getattr(eng, 'started_reassign', None) != eng.state.get('commit')
+            and not eng.guard_pending() and not _journal_pending(eng)):
+        _retire_gate(eng, state)
     if not reason and watch:
         if watch.get('reason') == 'grace':
             return None
@@ -889,7 +1056,15 @@ def _transition(eng, action, error, state, now):
             if 'native' in p['notify_channels'] and 'problem' in p['notify_events']:
                 _restore_problem(eng, state, eng.store.read(_bell(eng), True), persist=False)
             return None
-        if _ordinary_problem(code):
+        if code in GATE_ALERTS:
+            tx = getattr(eng, 'abandoned_gate', None)
+            if tx and tx == eng.state.get('closed', {}).get('tx'):
+                state['abandoned_gate'] = tx
+                if eng.state.get('commit'):
+                    state['commit'] = eng.state['commit']
+            else:
+                state.pop('abandoned_gate', None)
+        if _ordinary_problem(code, state):
             _begin_warning(eng, state)
         state.setdefault('since', now)
         state['problem_at'] = now
@@ -933,7 +1108,9 @@ def _notice(eng, data, selected, state):
             return False
         if selected and data['event'] in ('test', 'summary'):
             # Do not copy a proven, closed predecessor to a new file.
-            retired = _prior_guard_visible(eng, state.get('guard', {}), old) and not eng.guard_pending()
+            guard = state.get('guard', {})
+            retired = (guard and old.get('reason') == 'guard_unconfirmed' and not eng.guard_pending()
+                       and _guard_warning(eng, guard, old, _guard_receipt(eng, guard)))
             eng.store.write(key, data if retired else dict(old, notice=data), True)
             return True
         if not selected:
@@ -999,7 +1176,7 @@ def _dispatch(eng, action, error, zone):
         data = _transition(eng, action, error, state, now)
     selected = bool(data and (data['event'] in ('test', 'summary') or data['event'] in p['notify_events']))
     reason = before.get('problem')
-    if data and data['event'] == 'recovery' and not before.get('journal') and _ordinary_problem(reason):
+    if data and data['event'] == 'recovery' and not before.get('journal') and _ordinary_problem(reason, before):
         # Commit the cleanup together with removal of the incident, even
         # when recovery messages are disabled and the bell must be deleted.
         when = before.get('problem_at', before.get('since'))
@@ -1029,7 +1206,7 @@ def _dispatch(eng, action, error, zone):
                 eng.store.write(_catalog_bell(eng), data, True)
             else:
                 written = _notice(eng, data, selected, state)
-                if event == 'problem' and _ordinary_problem(data['reason']):
+                if event == 'problem' and _ordinary_problem(data['reason'], state):
                     state.pop('prior_warnings', None)
             if event == 'recovery' and 'local_recovery' in state:
                 _forget_recovery(state)
@@ -1037,6 +1214,8 @@ def _dispatch(eng, action, error, zone):
                     eng.store.write(_key(eng), state)
             if selected and written:
                 delivered.append('native')
+                if data.get('reason') == 'guard_unconfirmed' and state.get('guard') and action != 'catalog_warning':
+                    _remember_guard(eng, state['guard'])
         except (OSError, ValueError, TypeError):
             if not selected:
                 syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator local notice cleanup unavailable')

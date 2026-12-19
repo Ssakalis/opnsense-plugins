@@ -25,7 +25,7 @@ DEST = dict(host='events.example.org', address='93.184.216.34', path='/message',
 ZONE = 'Europe/Berlin'
 
 
-def native_collector(case, eng):
+def native_collector(case, eng, clock=None):
     if not (os.environ.get('OPNSENSE_CORE') and shutil.which('php')):
         case.skipTest('requires core checkout and PHP')
     source = Path(os.environ['OPNSENSE_CORE']) / 'src/opnsense/mvc/app/library/OPNsense/System'
@@ -45,8 +45,15 @@ def native_collector(case, eng):
     require 'Status/MullvadRotatorStatus.php';
     echo json_encode((new \OPNsense\System\SystemStatus())->collectStatus());
     """
+    if clock:
+        script = r"""
+        namespace OPNsense\System\Status;
+        function time() { return (int)$GLOBALS['argv'][1]; }
+        """ + script
+
     def collect():
-        result = subprocess.run(['php', '-r', script], capture_output=True, check=True, cwd=target)
+        args = [str(clock())] if clock else []
+        result = subprocess.run(['php', '-r', script, *args], capture_output=True, check=True, cwd=target)
         return json.loads(result.stdout)
     return collect
 

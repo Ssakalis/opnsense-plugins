@@ -1,0 +1,84 @@
+{
+  "bell": {
+    "event": "problem",
+    "message": "Attention required (reassign_failed)",
+    "profile": "00000000",
+    "reason": "reassign_failed",
+    "time": 1782583800
+  },
+  "commit": "d1f4a558f04b28012a53b22a0825f54cf10e961e",
+  "id": "00000000-0000-4000-8000-000000000005",
+  "journal": {
+    "digest": "c4463fd6330ad90093c8398ebcf05f97ac2d097a1a1528c611cd9854dbdacaa1",
+    "payload": {
+      "catalog": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "charged_budget": "75402d77ebf79d92fd263187ac1806a178ccfdd37e3c67b79180f19238313e73",
+      "current": [
+        "de-xxx-wg-002",
+        "ch-xxx-wg-003"
+      ],
+      "day": "2026-06-27",
+      "disable": false,
+      "fingerprint": "lab",
+      "gate": "0000000000000000000000000000002f",
+      "id": "00000000-0000-4000-8000-000000000005",
+      "native_rev": 3,
+      "new": [
+        "de-xxx-wg-001",
+        "at-xxx-wg-004"
+      ],
+      "next_rev": "0000000000000000000000000000002e",
+      "old": {
+        "pubkey": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
+        "serveraddress": "8.8.8.2",
+        "serverport": 3003
+      },
+      "owner": "fc7ca107680e5c72ba5db802136d3b9ce4b4a73cb05e78a2397f2e0aadbca5e3",
+      "park_marker": false,
+      "phase": "applied",
+      "prior_budget": "6d9695b0f6f0de8c737c15a199b1658001af6e4ef0d756109efffbd0c69ad4c9",
+      "protect": false,
+      "relay_binding": {
+        "keys": [
+          "25d115d194636ecde138cf13b7d9372e7d6b624acbd362038cac5452e21e3388",
+          "748eb1319c3b07f33d6a9aa616e46af79eef689f5e3d070595638ee83e305470"
+        ],
+        "names": [
+          "de-xxx-wg-001",
+          "at-xxx-wg-004"
+        ],
+        "scope": "c9c4d4913c35c39c9deaa00c60c91c89d1eea7d1927b042d78cd02e80e66b29d"
+      },
+      "repair_cycle": "0000000000000000000000000000002d",
+      "rev": "0000000000000000000000000000002b",
+      "rollback_policy": "hold",
+      "target": {
+        "pubkey": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ=",
+        "serveraddress": "8.8.8.1",
+        "serverport": 3004
+      },
+      "time": 1782583800,
+      "trigger": "reassign"
+    }
+  },
+  "notified": {
+    "journal": true,
+    "last": {
+      "delivered": [
+        "native",
+        "ntfy"
+      ],
+      "event": "problem",
+      "failed": [],
+      "time": 1782583800
+    },
+    "problem": "reassign_failed",
+    "problem_at": 1782583800,
+    "since": 1782583800
+  },
+  "profile": {
+    "gateway4": "00000000-0000-4000-8000-000000000003",
+    "peer": "00000000-0000-4000-8000-000000000002",
+    "server": "00000000-0000-4000-8000-000000000001"
+  }
+}

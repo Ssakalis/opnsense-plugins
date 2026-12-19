@@ -11,6 +11,12 @@ quantum resistance is off by default and intended for lab use only.
 Plugin Changelog
 ================
 
+0.6.12
+
+* Keep due watchdog checks running when notification storage fails.
+* Clear only verified alerts after a relay change, filter update or history reset.
+* Match restored alerts to open peer journals from 0.6.10.
+
 0.6.11
 
 * Retry local alert cleanup after opt-out and repeated storage failures.

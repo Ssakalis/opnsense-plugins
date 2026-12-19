@@ -1054,6 +1054,10 @@ class Engine:
         if job.get('gate'):
             self.release_gate(job, actual)
         self.finish_transaction(job, actual)
+        if job.get('gate'):
+            # Only this worker saw both the verified release and durable
+            # abandonment. An older terminal receipt alone cannot prove it.
+            self.abandoned_gate = job['next_rev']
 
     def restore_parent(self, job, inv):
         """Cancel an unwritten replacement without releasing the original hold."""
@@ -1579,6 +1583,8 @@ class Engine:
                    disable=bool(trigger == 'activate' and not self.p['quantum'] and (origin['quantum'] or pending)),
                    fingerprint=fingerprint, time=self.now(), day=health.day(self.now(), inv['timezone']))
         job['relay_binding'] = ownership.binding(self.row, self.p, job, cat['relays'])
+        if trigger == 'reassign' and not parent:
+            self.started_reassign = job['next_rev']
         binding, current_mtu = quantum.mtu_binding(self.p, fresh, self.state.get('mtu'))
         if trigger in ('repair', 'replace', 'rescue', 'reassign'):
             require(self.repair_cycle, 'invalid_journal')
@@ -2154,6 +2160,8 @@ class Engine:
             return change.reconcile(args.get('plan'))
 
     def run(self, action, args):
+        self.abandoned_gate = None
+        self.started_reassign = None
         require(not self.store.path(self.journal, False).exists(), 'recovery_required')
         require(not self.store.path('gate-' + self.key, False).exists() or action == 'audit', 'gate_unconfirmed')
         require(self.row['rev'] == args.get('rev'), 'revision_changed')
@@ -2211,10 +2219,10 @@ class Engine:
             return self.measure(inv, cat, selection.identify(cat['relays'], fields(inv, self.p)),
                                 self.preview_rotation())
         if action == 'clear':
+            notifications.prepare_clear(self)
             self.revoke_protection()
             for key in ('success', 'records', 'history'):
                 self.state[key] = []
-            notifications.prepare_clear(self)
             self.persist()
             self.live = {'watchdog': self.live.get('watchdog', {})}
             self.runtime()
