@@ -2,7 +2,7 @@
 
 [Deutsch](README.md) · [Signed installation](../../distribution/README.md#stable-channel-installation) · [Build and install](docs/Build.md) · [Test report](docs/Tests.md)
 
-Independent BSD-2-Clause community plugin for OPNsense CE 26.7 amd64. No official affiliation with Mullvad or OPNsense. This guide covers **test version 0.6.16**. Check the verified package channel for the installable version. See the [test report](docs/Tests.md) for live results and limitations.
+Independent BSD-2-Clause community plugin for OPNsense CE 26.7 amd64. No official affiliation with Mullvad or OPNsense. This guide covers **test version 0.6.17**. Check the verified package channel for the installable version. See the [test report](docs/Tests.md) for live results and limitations.
 
 Select an existing tunnel or choose **Create tunnel** in the toolbar to add a disabled WireGuard peer and instance. Load a Mullvad `.conf` or enter the device private key and the Mullvad server public key manually. The wizard requires HTTPS and Web Crypto with X25519. It derives the instance public key locally before sending the private key directly to OPNsense. If derivation fails, the wizard stops before the first POST. Protect the native configuration and its backups. Verify both entries in **VPN → WireGuard** before enabling them. Rotation requires a dedicated instance with one enabled, exclusive peer and an assigned interface.
 
@@ -37,7 +37,9 @@ With a healthy tunnel, these controls perform a normal rotation. If the tunnel f
 
 The optional watchdog tries to restore the current connection first if the current target remains eligible. If that fails, it can select an eligible alternative. Manual and watchdog recovery share the cooldown and hourly limit. Scheduled rotations still require a working tunnel.
 
-**Test version 0.6.16.** When the Rotator first adopts a working connection without changing the peer, it waits for the next scheduled time. An interval edit moves the next watchdog check relative to the last cycle, while an existing repair wait stays in effect.
+**Test version 0.6.17.** The API accepts ISO weekdays in any order. Both `[6, 7]` and `[7, 6]` mean Saturday and Sunday. Reordering the same days preserves due rotations, retry deadlines and attempt counts. Skipped rotations stay skipped.
+
+**Since 0.6.16.** When the Rotator first adopts a working connection without changing the peer, it waits for the next scheduled time. An interval edit moves the next watchdog check relative to the last cycle, while an existing repair wait stays in effect.
 
 If applying a draft detects a missing or changed active relay, the status bell can clear the matching warning after a verified reassignment, even while paused. [Fresh installation and operating checks](docs/Lab.md#abnahme-0616)
 
@@ -65,9 +67,9 @@ A scheduled switch waits for a pending catalogue update. **Overview** shows the 
 
 **Since 0.6.4.** You can rotate manually, select a specific server or use the watchdog without repeating the manual configuration review when the Rotator can verify unchanged protection and the active kill switch. Before changing the peer, the service checks the loaded rules again. A missing block, a changed protected source, an unresolved leak or a critical recovery state prevents a switch. If **Switch blocked** appears, read the reason under **Rotation → Active rules**. Use **Check routing** for a rule conflict or **Overview** for an interrupted operation. The prompt about a possible public IP change still applies to manual switches.
 
-Lab package names are `os-mullvad-rotator-0.6.16.pkg` and optionally `mullvad-rotator-pq-0.6.16.pkg`. Check the signed channel separately. After an interrupted removal isolate affected clients independently and [confirm the package state at the console](docs/Operations.md#package-maintenance). Do not remove lock files.
+Lab package names are `os-mullvad-rotator-0.6.17.pkg` and optionally `mullvad-rotator-pq-0.6.17.pkg`. Check the signed channel separately. After an interrupted removal isolate affected clients independently and [confirm the package state at the console](docs/Operations.md#package-maintenance). Do not remove lock files.
 
-For 0.6.16, start with a clean installation in the [isolated lab](docs/Lab.md#abnahme-0616). Keep independent console access and a recoverable snapshot. Earlier unpublished builds are outside this test scope.
+For 0.6.17, start with a clean installation in the [isolated lab](docs/Lab.md#abnahme-0617). Keep independent console access and a recoverable snapshot. Earlier unpublished builds are outside this test scope.
 
 After a paired upgrade compare the version, commit and source tree of both packages. If verification is pending, use **VPN → Mullvad Rotator → Profiles → Quantum resistance → Recheck package** with configuration and firmware privileges. Wait for **Package verified** before resuming PQ. [Troubleshooting a partial installation](docs/Helper.en.md). Standard WireGuard works independently.
 
@@ -102,7 +104,7 @@ For a lab installation of both packages check version, commit and tree against t
 
 ## Safe lab setup
 
-1. Use independent management access, a snapshot, two WireGuard instances and a control client. Follow the signed installation above. For separate build tests of `os-mullvad-rotator-0.6.16.pkg` only, [download and verify the unsigned lab package](../../ci/README.md#manual-download) within seven days of a successful run. Follow the [installation and registration steps](docs/Build.md#exercise-the-lifecycle-in-an-isolated-vm) on the isolated test firewall.
+1. Use independent management access, a snapshot, two WireGuard instances and a control client. Follow the signed installation above. For separate build tests of `os-mullvad-rotator-0.6.17.pkg` only, [download and verify the unsigned lab package](../../ci/README.md#manual-download) within seven days of a successful run. Follow the [installation and registration steps](docs/Build.md#exercise-the-lifecycle-in-an-isolated-vm) on the isolated test firewall.
 2. Open **VPN → Mullvad Rotator → Profiles**. Use a detected tunnel or select the instance, peer and assigned interface manually. Leave **Multihop** off for one server or select it for two hops. Check Disable Routes, inner Allowed IPs, dedicated gateways per family, entry uplink, all possible WANs, source interfaces, protected alias, applicable IPv6 settings and local destinations. Keep schedule and watchdog disabled during commissioning. Save the draft.
 3. In **Servers and countries**, fetch the catalog. Review the countries for a single server or separate entry and exit lists. Expand **Advanced server filters** to scroll, search or clear long lists. Global exclusions apply in both modes. Empty include lists allow nothing. Scheduled rotation changes the single server or both multihop relays. Germany has no special treatment.
 4. For the manual multi-client lab, set up static leases for A and B in MULLVAD_CLIENTS. Keep C outside. For the optional single-client switch, use a separate host alias with just the intended IP. Preserve local restrictions. On each source network, place specific VPN DNS handling and narrow local exceptions before the tagged nonlocal WG gateway pass, followed immediately by the corresponding unconditional nonlocal block. Use quick inbound rules before broad passes. Block that tag outbound on every direct uplink, source and destination any. Check WG source NAT and test both gateway failure modes. For clients with IPv6, either tunnel it fully or block it externally. An IPv4 list cannot cover temporary IPv6 addresses. Consider a separate VLAN.

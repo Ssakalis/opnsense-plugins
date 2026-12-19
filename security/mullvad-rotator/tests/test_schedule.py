@@ -236,6 +236,99 @@ class Schedule(unittest.TestCase):
         self.worker('scheduled')
         self.assertEqual(len(self.lab.attempts), 1)
 
+    def weekend_failure(self, days):
+        self.lab.now = epoch('2026-07-04T20:00')
+        self.assertTrue(self.f.save_settings(at='21:00', days=days)['settings_applied'])
+        self.service.tick()
+        self.worker('refresh')
+        self.lab.now += 3600
+        self.lab.routed = False
+        self.service.tick()
+        self.worker('scheduled', 'entry_route')
+        self.assertEqual(self.f.eng().state['day'], self.old)
+        self.assertFalse(self.lab.actions)
+        return self.lab.now
+
+    def assert_retry(self, count, due):
+        state = self.status()
+        self.assertEqual((state.get('retry_at'), state['next_run']), (due, due))
+        self.assertEqual((state['schedule_status'], state['schedule_error']), ('retry', 'entry_route'))
+        self.assertEqual(self.f.eng().state['schedule_retry']['count'], count)
+        self.lab.now = due - 1
+        self.service.tick()
+        self.assertFalse(self.jobs('scheduled'))
+        self.lab.now = due
+        self.service.tick()
+        self.service.tick()
+
+    def test_weekend_retry_survives_reordered_settings_and_restart(self):
+        start = self.weekend_failure([6, 7])
+        self.lab.now += 60
+        self.assertTrue(self.f.save_settings(days=[7, 6], target_ms=51)['settings_applied'])
+        self.assertEqual(self.f.eng().p['days'], [7, 6])
+        self.restart()
+        self.assert_retry(1, start + 300)
+        self.lab.routed = True
+        self.worker('scheduled')
+        self.service.tick()
+        self.assertFalse(self.jobs('scheduled'))
+        self.assertEqual(self.lab.actions, ['write', 'apply'])
+        state = self.f.eng().state
+        self.assertEqual((state['day'], state['last_success']), ('2026-07-04', start + 300))
+        self.assertNotIn('schedule_retry', state)
+
+    def test_reordering_during_second_wait_and_after_stop(self):
+        start = self.weekend_failure([7, 6])
+        self.assert_retry(1, start + 300)
+        self.worker('scheduled', 'entry_route')
+        self.lab.now += 60
+        self.assertTrue(self.f.save_settings(days=[6, 7])['settings_applied'])
+        self.assert_retry(2, start + 1200)
+        self.worker('scheduled', 'entry_route')
+        self.lab.now += 60
+        self.assertTrue(self.f.save_settings(days=[7, 6])['settings_applied'])
+        self.restart()
+        state = self.status()
+        self.assertEqual((state['schedule_status'], state['schedule_error']), ('stopped', 'entry_route'))
+        self.assertEqual(state['next_run'], epoch('2026-07-05T21:00'))
+        retry = self.f.eng().state['schedule_retry']
+        self.assertEqual((retry['count'], retry['retry_at']), (3, None))
+        self.lab.now += 3600
+        self.service.tick()
+        self.assertFalse(self.jobs('scheduled') or self.lab.actions)
+        self.assertEqual(self.f.eng().state['day'], self.old)
+
+    def test_incomplete_retry_cannot_claim_a_reordered_slot(self):
+        start = self.weekend_failure([7, 6])
+        self.lab.now += 60
+        self.assertTrue(self.f.save_settings(days=[6, 7])['settings_applied'])
+        engine = self.f.eng()
+        retry = engine.state['schedule_retry']
+        for field in ('retry_at', 'error', 'count'):
+            broken = retry.copy()
+            del broken[field]
+            engine.state['schedule_retry'] = broken
+            engine.persist()
+            state = self.status()
+            self.assertEqual((state['next_run'], state.get('schedule_status')), (self.lab.now, 'ready'))
+            self.assertEqual(self.f.store.read(self.f.key)['schedule_retry'], broken)
+        self.lab.now = start + 300
+        self.service.tick()
+        self.worker('scheduled', 'entry_route')
+        self.assertEqual(self.f.eng().state['schedule_retry']['count'], 1)
+        self.assertFalse(self.lab.actions)
+
+    def test_malformed_retry_cannot_postpone_or_stop_the_rotation(self):
+        self.weekend_failure([6, 7])
+        engine = self.f.eng()
+        retry = engine.state['schedule_retry']
+        for change in (dict(retry_at=False), dict(retry_at='tomorrow'), dict(count=True),
+                       dict(count=0), dict(count=4), dict(error=[])):
+            engine.state['schedule_retry'] = dict(retry, **change)
+            engine.persist()
+            self.assertEqual(self.status().get('schedule_status'), 'ready', change)
+        self.assertFalse(self.lab.actions)
+
     def test_preflight_has_a_daily_bound_and_does_not_suppress_watchdog(self):
         self.lab.rows[self.f.key]['active']['watchdog'] = True
         self.service.tick()

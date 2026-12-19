@@ -11,6 +11,11 @@ quantum resistance is off by default and intended for lab use only.
 Plugin Changelog
 ================
 
+0.6.17
+
+* Keep due and skipped rotations when an API client reorders weekdays.
+* Preserve retry deadlines and the attempt limit for the same schedule.
+
 0.6.16
 
 * Skip elapsed rotation times when first adopting an unchanged peer.

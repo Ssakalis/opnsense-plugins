@@ -95,6 +95,8 @@ Die erste mögliche Änderung bucht genau einen Reparaturvorgang im dauerhaften 
 
 Die lokale OPNsense-Zeitzone bestimmt Kalendertag und Wochentage. Eine durch Sommerzeit übersprungene Uhrzeit wird zur nächsten existierenden Minute desselben Tages fällig. In einer doppelten Stunde gilt die erste Gelegenheit. Ein gespeicherter bereits ausgeführter oder zukünftiger Kalendertag verhindert eine Wiederholung nach Neustart oder Uhrkorrektur. Ältere Tage werden ausgelassen. Bei spätem Start kann der heutige Termin noch fällig sein.
 
+Die Reihenfolge der ISO-Wochentage spielt für den Zeitplan keine Rolle. Wird am Samstag um 21:01 Uhr die Auswahl von `[6, 7]` auf `[7, 6]` umsortiert, bleibt eine offene Rotation von 21 Uhr fällig. Ist die Vorprüfung bereits um 21 Uhr gescheitert, bleibt der nächste Versuch für 21:05 Uhr geplant. Scheitert er ebenfalls, bleibt der letzte Versuch für 21:20 Uhr vorgesehen. Eine Umordnung hebt den anschließenden Stopp für diesen Termin nicht auf.
+
 Bei der Erstaktivierung mit unverändertem Peer merkt sich der Rotator einen bereits erreichten Termin für genau diesen Zeitplan. Dazu verwendet er die Vorgangszeit und die lokale Zeitzone. Ein späterer Wiederanlauf überspringt keinen neu fälligen Morgen. Die Übernahme belegt weder einen Wechseltag noch einen erfolgreichen Serverwechsel. Wurde der Peer tatsächlich gewechselt, gilt die normale Tagesbuchung.
 
 Beim [Ändern des Zeitplans](GUI.md#zeitplan-ohne-serverwechsel-ändern) über **Einstellungen speichern** überspringt der Rotator einen bereits verstrichenen Termin. Wer beispielsweise am Montag um 10:00 Uhr die tägliche Rotation für 04:00 Uhr einschaltet, sieht als nächsten Termin Dienstag um 04:00 Uhr. Der Katalogabruf läuft unabhängig vom Rotationsplan.
@@ -144,6 +146,8 @@ MULLVAD_ONLINE=1 python3 -m unittest discover -s tests -p test_probes_live.py -v
 Nur der letzte Befehl erzeugt genau eine öffentliche HTTPS-Anfrage aus dem Testsystem. Er verwendet dessen normale HTTPS-Umgebung, ohne einen Tunnel anzunehmen. Er meldet nur Status und Feldverfügbarkeit. Er ist keine Abnahme des produktiven, an eine Tunnelquelle gebundenen Clients.
 
 ## English operator summary
+
+Weekday order has no effect on a rotation slot. Reordering the same ISO weekdays preserves a pending rotation, a skipped slot and any retry deadline or stop for that date.
 
 When first adopting an unchanged peer, the Rotator skips elapsed slots for that plan. A late restart of an already active profile can still run today's outstanding rotation. The firewall time zone applies. A watchdog interval change uses the last watchdog cycle as its starting point. With no valid timestamp, or once the new deadline is due, the next eligible tick can check. Paused and disabled profiles remain idle. Repair delays are independent.
 

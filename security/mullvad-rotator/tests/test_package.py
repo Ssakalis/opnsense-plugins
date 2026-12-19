@@ -198,11 +198,11 @@ class PackageLifecycle(unittest.TestCase):
         import main
         store = main.Store(self.root / 'durable', self.runtime)
         self.assertEqual(self.marker.read_bytes(), b'')
-        command = ['resume-package', '0.6.16', '--confirm-aborted']
+        command = ['resume-package', '0.6.17', '--confirm-aborted']
         resolved = command + ['--confirm-prior-ended']
         with patch.object(main, 'Store', return_value=store), patch.object(main, 'Service') as service, \
                 patch.object(main.os, 'geteuid', return_value=0), patch.object(main.subprocess, 'run') as running, \
-                patch.object(main.companion, 'identity', return_value=('0.6.16', 'commit', 'tree')), \
+                patch.object(main.companion, 'identity', return_value=('0.6.17', 'commit', 'tree')), \
                 patch.object(main.companion, 'pkg'), patch.object(main.syslog, 'syslog') as audit:
             running.return_value.returncode = 1
             shutil.rmtree(self.runtime)
@@ -226,13 +226,13 @@ class PackageLifecycle(unittest.TestCase):
         durable = self.root / 'durable'
         store = main.Store(durable, self.runtime)
         marker = durable / 'package-maintenance'
-        command = ['resume-package', '0.6.16', '--confirm-aborted']
+        command = ['resume-package', '0.6.17', '--confirm-aborted']
         previous = os.umask(0o077)
         self.addCleanup(os.umask, previous)
         with patch.object(main, 'Store', return_value=store), patch.object(main, 'Service') as service, \
                 patch.object(main.os, 'geteuid', return_value=0) as uid, \
                 patch.object(main.subprocess, 'run') as running, patch.object(main.companion, 'pkg') as pkg, \
-                patch.object(main.companion, 'identity', return_value=('0.6.16', 'commit', 'tree')) as identity, \
+                patch.object(main.companion, 'identity', return_value=('0.6.17', 'commit', 'tree')) as identity, \
                 patch.object(main.syslog, 'syslog') as audit:
             uid.return_value = 1
             with self.assertRaisesRegex(ValueError, 'invalid_action'):

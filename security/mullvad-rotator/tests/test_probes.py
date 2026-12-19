@@ -58,6 +58,27 @@ class CalendarTests(unittest.TestCase):
         self.assertIsNone(health.next_run({"schedule": False}, "", now, self.zone))
         self.assertFalse(health.due({"schedule": False}, "", now, self.zone))
 
+    def test_retry_matches_only_the_same_valid_weekly_slot_and_date(self):
+        now = self.stamp("2026-06-29T21:01")
+        plan = dict(days=[1, 7], at="21:00")
+        retry = dict(day="2026-06-29", days=[7, 1], at="21:00", error="entry_route", retry_at=now + 240)
+        for days in ([7, 1], [1, 7], [1, 7, 7]):
+            self.assertEqual(health.schedule(plan, None, dict(retry, days=days), now, self.zone),
+                             dict(schedule_status="retry", retry_at=now + 240, schedule_error="entry_route"))
+        for change in (dict(day="2026-06-28"), dict(at="20:59"), dict(days=[1])):
+            self.assertEqual(health.schedule(plan, None, dict(retry, **change), now, self.zone),
+                             dict(schedule_status="ready"))
+
+    def test_malformed_retry_days_cannot_stop_a_valid_rotation(self):
+        now = self.stamp("2026-06-29T21:01")
+        plan = dict(days=[1, 7], at="21:00")
+        retry = dict(day="2026-06-29", at="21:00", error="entry_route", retry_at=None)
+        self.assertEqual(health.schedule(plan, None, retry, now, self.zone), dict(schedule_status="ready"))
+        for days in (None, [], "17", [True, 7], [1.0, 7], [1, "7"], [1, [7]], [0, 7], [1, 8], [1, 7] * 4):
+            with self.subTest(days=days):
+                self.assertEqual(health.schedule(plan, None, dict(retry, days=days), now, self.zone),
+                                 dict(schedule_status="ready"))
+
 
 class Decisions(unittest.TestCase):
     p = {"watchdog": True}

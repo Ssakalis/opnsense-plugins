@@ -6,7 +6,7 @@
 
 The community repository `SsakalisPlugins` targets **OPNsense CE 26.7 amd64**. Start in an isolated lab with independent console access and an encrypted backup. Check the [test report](../security/mullvad-rotator/docs/Tests.md) for the versions and scenarios exercised on OPNsense.
 
-1. Check the [public stable manifest](https://ssakalis.github.io/opnsense-plugins/26.7/amd64/stable/release.json) for the actual deployed version and commit. In [Ssakalis/opnsense-plugins Releases](https://github.com/Ssakalis/opnsense-plugins/releases), locate the stable release tagged `opnsense-stable-<40-character-commit>` matching that commit. For a deployed 0.6.16 build, the archive would be `os-mullvad-rotator-0.6.16.pkg`. Download `public.pem` and the tagged source archive. Review `distribution/release.py` from that exact revision. Transfer the reviewed script and the public key to the appliance as `/root/release.py` and `/root/public.pem`.
+1. Check the [public stable manifest](https://ssakalis.github.io/opnsense-plugins/26.7/amd64/stable/release.json) for the actual deployed version and commit. In [Ssakalis/opnsense-plugins Releases](https://github.com/Ssakalis/opnsense-plugins/releases), locate the stable release tagged `opnsense-stable-<40-character-commit>` matching that commit. For a deployed 0.6.17 build, the archive would be `os-mullvad-rotator-0.6.17.pkg`. Download `public.pem` and the tagged source archive. Review `distribution/release.py` from that exact revision. Transfer the reviewed script and the public key to the appliance as `/root/release.py` and `/root/public.pem`.
 2. Obtain the SHA-256 fingerprint of the exact public PEM through an independent trusted contact with the maintainer. Never use a private signing key on a client. Stop if the release, trusted fingerprint or signed feed is unavailable.
 3. In a root `sh` shell replace the placeholder below with the independently confirmed 64 lowercase hexadecimal characters. The tool appends the channel path to the project URL. The complete stable feed URL is `https://ssakalis.github.io/opnsense-plugins/26.7/amd64/stable/`.
 
@@ -63,19 +63,19 @@ sha256 -q public.pem
 
 The fingerprint is the lowercase 64-digit SHA-256 of the exact public PEM file including its final newline. The public key must use the canonical OpenSSL RSA public PEM format and at least 3072 bits. For stable releases repeat the process in a separate account and directory. Install an audited read-only copy of `release.py` at `/opt/opnsense-plugins/distribution/release.py` on both signer and origin. Prevent the automation account from replacing this script or its parent directories.
 
-Version 0.6.16 is a test build. These examples describe the ordering before any release decision.
+Version 0.6.17 is a test build. These examples describe the ordering before any release decision.
 
 | Channel | Package version example | Intended use |
 | --- | --- | --- |
-| development | `0.6.16.a1780000000` | Lab builds. The suffix uses the source commit's Unix timestamp. |
-| stable | `0.6.16` | Reviewed, separately built and signed release from an approved commit. Test on the target appliance before relying on automation. |
+| development | `0.6.17.a1780000000` | Lab builds. The suffix uses the source commit's Unix timestamp. |
+| stable | `0.6.17` | Reviewed, separately built and signed release from an approved commit. Test on the target appliance before relying on automation. |
 
 Both channels use the same package name. The hosted version check supports three decimal components and an optional `.a` followed by a 9 or 10 digit positive Unix timestamp. It compares all components numerically, with alpha builds before the stable version of the same base. Verify the following examples using FreeBSD pkg. Expect `<`, `<` and `=` in that order.
 
 ```sh
-pkg version -t 0.6.16.a1779999999 0.6.16.a1780000000
-pkg version -t 0.6.16.a1780000000 0.6.16
-pkg version -t 0.06.16 0.6.16
+pkg version -t 0.6.17.a1779999999 0.6.17.a1780000000
+pkg version -t 0.6.17.a1780000000 0.6.17
+pkg version -t 0.06.17 0.6.17
 ```
 
 [GitHub Releases and Pages](../ci/README.md#signed-downloads-on-github-releases) enforce independent advancement checks with the same version ordering. A development build of the next release needs a higher base version than the last stable package. Bump the plugin version for every stable release. The self-hosted origin rejects older or changed equal-version snapshots. Repeat promotion of the identical signed snapshot is idempotent.
@@ -186,9 +186,9 @@ From the repository root, run `python3 -B -m unittest discover -s distribution/t
 
 For the version in the Makefile, the native test builds a temporary signed catalogue for `FreeBSD:15:amd64`. It checks two fresh installation plans on empty databases, one for the plugin and one for the plugin plus the companion. Both databases must remain empty after the preview. Two more checks use the same version with different commit and tree metadata. The solver reports these packages as current. The identity check must reject the mismatched archives.
 
-The synthetic fixtures omit executable payloads and hooks. The FreeBSD guest separately installs the current pair without hooks. Use a fresh [CE lab installation](../security/mullvad-rotator/docs/Lab.md#abnahme-0616) to test appliance hooks, restart, traffic and PQ session recovery.
+The synthetic fixtures omit executable payloads and hooks. The FreeBSD guest separately installs the current pair without hooks. Use a fresh [CE lab installation](../security/mullvad-rotator/docs/Lab.md#abnahme-0617) to test appliance hooks, restart, traffic and PQ session recovery.
 
-Historical solver comparisons remain pinned to the synthetic 0.6.15 target. They use generated metadata and require no older checkout or package. Earlier unpublished test builds are outside the installation scope for 0.6.16.
+Historical solver comparisons remain pinned to the synthetic 0.6.15 target. They use generated metadata and require no older checkout or package. Earlier unpublished test builds are outside the installation scope for 0.6.17.
 
 Before publishing, repeat the full workflow on an isolated native builder, signer, HTTPS origin and CE VM. Confirm the unsigned artifact is rejected, a wrong pin leaves the old client configuration unchanged, damaged catalogues fail native verification, a stale promotion leaves the previous pointer intact, and a higher version appears in firmware. Exercise one manual upgrade and one scheduled firmware cycle, reboot, a controlled key change, channel switching, disable and removal. Record exact versions and logs. A completed native appliance run is still pending.
 

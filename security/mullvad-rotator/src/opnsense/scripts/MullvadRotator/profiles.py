@@ -62,9 +62,8 @@ def validate(p):
         elif k in ('source_interfaces', 'uplinks'):
             if not 1 <= len(v) <= 64 or not all(isinstance(s, str) and re.fullmatch('[a-zA-Z0-9_]{1,32}', s) for s in v):
                 errors[k] = 'invalid_interface'
-        elif k == 'days':
-            if not v or len(v) > 7 or not all(type(d) is int and 1 <= d <= 7 for d in v):
-                errors[k] = 'invalid_days'
+        elif k == 'days' and not health.valid_days(v):
+            errors[k] = 'invalid_days'
         elif k == 'ipv6' and v not in ('block', 'tunnel', 'ipv4_only'):
             errors[k] = 'invalid_family'
         elif k == 'name' and (not v.strip() or not re.fullmatch(r'[\w. -]{1,64}', v)):

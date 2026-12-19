@@ -1,5 +1,5 @@
 """Pure local calendar and watchdog decisions. All times are Unix seconds."""
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 
@@ -36,6 +36,27 @@ def validate(profile):
 
 def day(now, tzname):
     return datetime.fromtimestamp(now, ZoneInfo(tzname)).date().isoformat()
+
+
+def valid_days(days):
+    return (type(days) is list and 1 <= len(days) <= 7
+            and all(type(d) is int and 1 <= d <= 7 for d in days))
+
+
+def same_weekly_slot(profile, other):
+    """Compare local time and weekday membership without changing either snapshot."""
+    if not isinstance(other, dict) or not profile.get("at") or profile["at"] != other.get("at"):
+        return False
+    days, saved = profile.get("days"), other.get("days")
+    return valid_days(days) and valid_days(saved) and set(days) == set(saved)
+
+
+def valid_slot_date(value):
+    """Only stored YYYY-MM-DD values can be compared in calendar order."""
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except (TypeError, ValueError):
+        return False
 
 
 def _slot(profile, date, zone):
@@ -88,8 +109,7 @@ def schedule(profile, last_day, retry, now, zone):
     """One local slot per profile. A failed preflight is not a reservation."""
     if not due(profile, last_day, now, zone):
         return {}
-    if (retry.get('day'), retry.get('at'), retry.get('days')) == (
-            day(now, zone), profile['at'], profile['days']):
+    if retry.get('day') == day(now, zone) and same_weekly_slot(profile, retry):
         when = retry.get('retry_at')
         if not when or when > now:
             return dict(schedule_status='retry' if when else 'stopped',

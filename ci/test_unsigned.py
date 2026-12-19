@@ -24,7 +24,7 @@ class UnsignedPair(unittest.TestCase):
     def test_lab_upload_uses_both_verified_filenames_on_the_allowed_push_only(self):
         root = Path(__file__).resolve().parents[1]
         workflow = (root / '.github/workflows/quantum.yml').read_text()
-        allowed = 'refs/heads/test/mullvad-rotator-0.6.16'
+        allowed = 'refs/heads/test/mullvad-rotator-0.6.17'
         branch = f"if: github.event_name == 'push' && github.ref == '{allowed}'"
         self.assertEqual(workflow.count(branch), 3)
         steps = workflow.split('      - name: ')[1:]
@@ -44,10 +44,10 @@ class UnsignedPair(unittest.TestCase):
                                'refs/heads/test/mullvad-rotator-0.6.10', 'refs/heads/test/mullvad-rotator-0.6.11',
                                'refs/heads/test/mullvad-rotator-0.6.12', 'refs/heads/test/mullvad-rotator-0.6.13',
                                'refs/heads/test/mullvad-rotator-0.6.14', 'refs/heads/test/mullvad-rotator-0.6.15',
-                               'refs/heads/test/other', 'refs/heads/main',
+                               'refs/heads/test/mullvad-rotator-0.6.16', 'refs/heads/test/other', 'refs/heads/main',
                                'refs/tags/0.6.9', 'refs/tags/0.6.10', 'refs/tags/0.6.11', 'refs/tags/0.6.12',
                                'refs/tags/0.6.13', 'refs/tags/0.6.14', 'refs/tags/0.6.15', 'refs/tags/0.6.16',
-                               'refs/pull/42/merge'):
+                               'refs/tags/0.6.17', 'refs/pull/42/merge'):
                     with self.subTest(step=step.splitlines()[0], event=trigger, ref=source):
                         self.assertEqual((trigger, source) == (event, ref),
                                          trigger == 'push' and source == allowed)

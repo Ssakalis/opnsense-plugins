@@ -610,3 +610,13 @@ Für beide Cores mit temporären Daten, Modellzeit und simulierten Empfängern a
 5. Bei selektivem Routing die ausgewählten Clients, einen unabhängigen Kontrollclient und alle Uplinks beobachten. IPv4, IPv6 und DNS unabhängig von der PF-Anzeige prüfen. Bei aktivierter Quantenresistenz eine echte PQ-Sitzung wiederherstellen und die Zuordnung zum richtigen Tunnel bestätigen. Bei unerwartetem Verkehr die Clients unabhängig isolieren und den Versuch abbrechen.
 
 **English.** Use a clean installation with active hooks. Verify reboot, first adoption, the overnight schedule, country filters, confirmed reassignment, watchdog timing and independent client traffic. Test a real PQ recovery when enabled.
+
+## Abnahme 0.6.17
+
+**Offen auf einer frisch installierten OPNsense CE 26.7 amd64.** Nur ein freigegebenes, isoliertes Labor mit unabhängiger Konsole und geprüftem Snapshot verwenden.
+
+1. Das aktuelle Plugin und gegebenenfalls den passenden PQ-Helfer prüfen und installieren. Version, ABI, Commit, Quellbaum und Prüfsummen abgleichen. Aktive Paket-Hooks, Registrierung, configd und Neustart kontrollieren.
+2. Für Samstag und Sonntag einen Wechsel um 21 Uhr in Europe/Berlin planen. Nach einer kurzen Dienstunterbrechung am Samstag um 21:01 Uhr die noch offene Rotation prüfen. Über die API im vollständigen Profil mit aktueller Revision `days` von `[6, 7]` auf `[7, 6]` ändern, `target_ms=51` setzen und mit `apply_settings=true` speichern. Die Übersicht und `status/index` müssen denselben Termin zeigen. Genau ein Wechsel muss erfolgen. Den Versuch mit umgekehrter Reihenfolge und einem überprüften Entwurf mit unverändertem Peer wiederholen.
+3. In einem separaten Lauf die erste Vorprüfung um 21 Uhr und die folgenden Versuche um 21:05 und 21:20 Uhr jeweils mit `entry_route` scheitern lassen. Während der Wartezeiten die Tage umsortieren. Fristen, Fehlergrund, Zähler und Stopp nach dem dritten Fehlschlag kontrollieren. Für einen bereits übersprungenen Termin darf nach Neustart kein zusätzlicher Auftrag entstehen.
+
+**English.** Test a clean installation with active hooks and a reboot. Compare the dashboard, API and actual rotations after a client reorders the same ISO weekdays. Check that retries keep their deadlines and stop after the third failed attempt.

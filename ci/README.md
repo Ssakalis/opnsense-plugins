@@ -34,23 +34,23 @@ Open [Download Mullvad Rotator](https://github.com/Ssakalis/opnsense-plugins/act
 
 The workflow uses a disposable FreeBSD 15.1 amd64 guest with native `make`, `pkg` and the pinned OPNsense 26.7 plugins framework. It compares all packaged source files, checks metadata and hook syntax, and compares SHA-256 across the guest, runner and upload. It has read-only repository access, uses no signing keys or deployment hosts, and leaves package feeds and Pages untouched. A successful build establishes package integrity. Installation, routing and failover still require [appliance tests](../security/mullvad-rotator/docs/Lab.md).
 
-The FreeBSD guest installs both packages from its temporary test feed into a minimal root with `pkg -r`. It copies only the base libraries declared by the helper and allowed by the archive check (`libc.so.7` and `libthr.so.3`) from the guest. Dependency checks remain active. The test checks both registrations, the installed plugin entry point and the helper digest. Package scripts and plugins stay disabled in this root. Separately, the guest exercises the helper installer, its interrupted state and verification against the plugin archive. Appliance hooks and reboots require a fresh installation in the [OPNsense lab](../security/mullvad-rotator/docs/Lab.md#abnahme-0616).
+The FreeBSD guest installs both packages from its temporary test feed into a minimal root with `pkg -r`. It copies only the base libraries declared by the helper and allowed by the archive check (`libc.so.7` and `libthr.so.3`) from the guest. Dependency checks remain active. The test checks both registrations, the installed plugin entry point and the helper digest. Package scripts and plugins stay disabled in this root. Separately, the guest exercises the helper installer, its interrupted state and verification against the plugin archive. Appliance hooks and reboots require a fresh installation in the [OPNsense lab](../security/mullvad-rotator/docs/Lab.md#abnahme-0617).
 
-The 0.6.16 source is a test build. The two seven-day lab artifacts in `quantum.yml` use the version of the verified package pair. The three upload and summary conditions remain restricted to pushes to `test/mullvad-rotator-0.6.16`. A source version change alone does not authorize an upload from another branch. Moving this permission requires a separate review of all three conditions.
+The 0.6.17 source is a test build. The two seven-day lab artifacts in `quantum.yml` use the version of the verified package pair. The three upload and summary conditions remain restricted to pushes to `test/mullvad-rotator-0.6.17`. A source version change alone does not authorize an upload from another branch. Moving this permission requires a separate review of all three conditions.
 
-Take a snapshot and an encrypted backup of an isolated CE test machine with independent console access. Transfer the downloaded file to `/tmp` using SCP or SFTP. In the OPNsense root shell, check the following for a 0.6.16 test build.
+Take a snapshot and an encrypted backup of an isolated CE test machine with independent console access. Transfer the downloaded file to `/tmp` using SCP or SFTP. In the OPNsense root shell, check the following for a 0.6.17 test build.
 
 ```sh
 opnsense-version -a
 uname -m
-sha256 -q /tmp/os-mullvad-rotator-0.6.16.pkg
-pkg info -l -F /tmp/os-mullvad-rotator-0.6.16.pkg
+sha256 -q /tmp/os-mullvad-rotator-0.6.17.pkg
+pkg info -l -F /tmp/os-mullvad-rotator-0.6.17.pkg
 ```
 
 Proceed only for CE `26.7`, `amd64`, the exact digest in the successful run summary and a trusted source. A checksum cannot authenticate an unsigned package. Use a clean test installation. For startup and removal checks follow the [lifecycle procedure](../security/mullvad-rotator/docs/Build.md).
 
 ```sh
-pkg add /tmp/os-mullvad-rotator-0.6.16.pkg &&
+pkg add /tmp/os-mullvad-rotator-0.6.17.pkg &&
     /usr/local/opnsense/scripts/firmware/register.php install os-mullvad-rotator
 pkg info os-mullvad-rotator
 ```

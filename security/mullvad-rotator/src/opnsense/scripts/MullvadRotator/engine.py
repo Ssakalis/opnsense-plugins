@@ -131,12 +131,23 @@ class Engine:
         """A past slot skipped on edit is not an actual run at a different time."""
         day = self.state.get('day', '')
         for slot in self.state.get('skip_slots', []):
-            if slot['at'] == self.p['at'] and slot['days'] == self.p['days']:
+            if health.same_weekly_slot(self.p, slot) and health.valid_slot_date(slot.get('day')):
                 day = max(day, slot['day'])
         return day
 
+    def schedule_retry(self):
+        """Only a complete preflight record can defer a slot or carry its count."""
+        retry = self.state.get('schedule_retry')
+        if not isinstance(retry, dict) or 'retry_at' not in retry:
+            return {}
+        count, when, error = retry.get('count'), retry['retry_at'], retry.get('error')
+        if (type(count) is int and 1 <= count <= 3 and isinstance(error, str) and error
+                and (when is None or (type(when) is int and when > 0))):
+            return retry
+        return {}
+
     def schedule(self, now, zone):
-        retry = self.state.get('schedule_retry', {})
+        retry = self.schedule_retry()
         if retry.get('worker') and self.job_status:
             try:
                 if self.job_status(retry['worker'])['status'] == 'running':
@@ -156,9 +167,10 @@ class Engine:
         self.schedule_slot, self.day_reserved = (today, zone), False
         # A lost worker should not start unlimited preflights. Keep the retry
         # marker separate from the reservation made at the first possible write.
-        self.prior_retry = old = self.state.get('schedule_retry', {})
+        self.prior_retry = old = self.schedule_retry()
         slot = dict(day=today, at=self.p['at'], days=self.p['days'])
-        count = 1 + (old['count'] if all(old.get(k) == v for k, v in slot.items()) else 0)
+        same = old.get('day') == today and health.same_weekly_slot(self.p, old)
+        count = 1 + (old['count'] if same else 0)
         self.state['schedule_retry'] = dict(slot, count=count, error='timeout',
                                             retry_at=health.retry_time(count, now, zone),
                                             worker=args.get('worker'), deadline=args.get('deadline'))
@@ -203,7 +215,7 @@ class Engine:
     def past_slot(self, now=None, zone=None):
         """Only a newly enabled or changed plan starts with future slots."""
         active, draft = self.row['active'], self.row['draft']
-        if not draft['schedule'] or (active and all(active[k] == draft[k] for k in ('schedule', 'at', 'days'))):
+        if not draft['schedule'] or (active and active['schedule'] and health.same_weekly_slot(active, draft)):
             return None
         zone = zone or self.native('inventory')['timezone']
         if now is None:

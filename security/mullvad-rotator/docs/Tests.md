@@ -1,5 +1,20 @@
 # Testbericht für Mullvad Rotator
 
+## 0.6.17 · Reihenfolge der ISO-Wochentage
+
+Auf CE 26.7.11 und stable/26.7 bestanden je Core die 53 bisherigen externen Fälle. Auf dem Ausgangsstand `7e6bb5d` schlugen vier der 20 Zusatzfälle fehl.
+
+| Zusatzgruppe je Core | Ausgangsstand | 0.6.17 |
+| --- | ---: | ---: |
+| Erstübernahme, Nachholen und erster Wiederholungsversuch | 6/8 | 8/8 |
+| Vollständiger Entwurf, zweite Wartefrist und Stopp | 2/4 | 4/4 |
+| Relay-Diagnose und bestätigte Neuzuweisung | 4/4 | 4/4 |
+| Watchdog-Intervalle und wartende Aufträge | 4/4 | 4/4 |
+
+`test_activation_schedule.py` prüft offene und übersprungene Termine, Zeitumstellungen und echte Planänderungen. `test_schedule.py` verfolgt fehlgeschlagene Vorprüfungen bis zum erfolgreichen Wechsel oder bis zum Stopp. `test_probes.py` prüft die gespeicherten Wochentage und die Bindung an Uhrzeit und Datum. Der [Laborplan für 0.6.17](Lab.md#abnahme-0617) beschreibt die Prüfung einer Neuinstallation.
+
+**English.** Each core passed all 53 existing cases. The additional suite went from 16/20 to 20/20. Reordering ISO weekdays preserves the open rotation and both retry deadlines.
+
 ## 0.6.16 · Neuinstallation und laufender Betrieb
 
 Die Ausgangsprüfung auf `9a4f579` mit frisch eingerichteten Profilen ergab auf CE 26.7.11 und stable/26.7 je 48 von 53 externen Fällen. Die fünf Fehlschläge betreffen drei Ursachen.

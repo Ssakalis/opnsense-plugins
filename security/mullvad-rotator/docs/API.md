@@ -1,4 +1,4 @@
-# HTTP API 0.6.16
+# HTTP API 0.6.17
 
 Alle Pfade beginnen mit `/api/mullvadrotator/`. Der native OPNsense-Controller authentifiziert die Websitzung. POST erfordert im Browser das gültige Sitzungstoken im Header `X-CSRFToken`. Die native Oberfläche setzt es über den OPNsense-AJAX-Hook. Ein bereits eingerichteter externer OPNsense-API-Client kann die native Authentifizierung nutzen. Das Plugin benötigt keinen eigenen API-Schlüssel. Kein Schlüssel gehört in Anfragekörper, Browsercode, Screenshots oder URLs. TLS-Zertifikate prüfen.
 
@@ -152,6 +152,10 @@ Beim Anlegen `status/index.defaults` kopieren. Bei einer Bearbeitung das **volls
 - `verified` beim Audit bezeichnet die **manuelle Konfigurationsprüfung**. Bei `ipv4_only=true` akzeptiert das Audit nur Nachweise mit `family=4`. Dann genügt für die manuelle Prüfung ein bestandener IPv4-Nachweis mit `scenario=review` und `device=admin`. Praktische Nachweise stehen einzeln in `records`. `verified` beim Tunnelcheck bezeichnet den geprüften Routerpfad.
 
 ### Nächste Termine
+
+Für `days` sind ein bis sieben ganze Zahlen von 1 (Montag) bis 7 (Sonntag) zulässig. Die Reihenfolge der ISO-Wochentage ist frei. Bei gleicher lokaler Uhrzeit und unverändert aktivierter Rotation bezeichnen `[6, 7]` und `[7, 6]` denselben Wochenplan. Die API behält die übermittelte Reihenfolge im Profil.
+
+Ab 0.6.17 bleibt bei einer reinen Umordnung ein offener Termin nachholbar und ein übersprungener Termin übersprungen. Das gilt beim direkten Speichern und bei der Übernahme eines Entwurfs mit unverändertem Peer. Für denselben Kalendertag bleiben auch `retry_at`, der Fehlergrund, die Anzahl der Versuche und ein bereits erreichter Stopp erhalten.
 
 Bei `status/index` gibt `profiles[].state.next_run` die nächste Rotation als Unix-Zeit an. Bei der erstmaligen Übernahme ohne Serverwechsel zählt der nächste zukünftige Termin. `state.watchdog.checked_at` bezeichnet den letzten Watchdog-Zyklus. Bei einer reinen Intervalländerung ist `next_check` dieser Zeitpunkt plus das neue Intervall in Sekunden. Ein erreichter Termin wird beim nächsten zulässigen Tick verarbeitet. Ohne gültigen Prüfzeitpunkt kann `next_check` fehlen. Bei Pause oder deaktiviertem Watchdog liefert `state.watchdog` den Status `paused` ohne Termin. `retry_after` gilt separat für den nächsten Reparaturversuch.
 

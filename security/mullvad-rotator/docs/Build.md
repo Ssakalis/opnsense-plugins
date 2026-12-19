@@ -1,6 +1,6 @@
 # Build and test os-mullvad-rotator
 
-Test version 0.6.16 targets **OPNsense Community 26.7 amd64**. For a signed installation follow the [stable channel instructions](../../../distribution/README.md#stable-channel-installation). The procedures below cover isolated lab builds and acceptance tests.
+Test version 0.6.17 targets **OPNsense Community 26.7 amd64**. For a signed installation follow the [stable channel instructions](../../../distribution/README.md#stable-channel-installation). The procedures below cover isolated lab builds and acceptance tests.
 The [release notes](https://github.com/opnsense/changelog/blob/master/community/26.7/26.7)
 and [build settings](https://github.com/opnsense/tools/blob/master/config/26.7/build.conf)
 specify FreeBSD 15.1, PHP 8.5 and Python 3.13. Check the actual patch levels
@@ -32,7 +32,7 @@ The experimental **Quantum resistance** option requires a separate executable. W
 
 ### Manual alternative
 
-Build the 0.6.16 helper on a trusted FreeBSD 15.1 amd64 builder with Go 1.27.5 and the system C compiler. Use the same reviewed commit as the plugin. Go provides `crypto/mlkem` and cgo builds the bundled PQClean HQC-256 code. Start in `security/mullvad-rotator`. The first run downloads Go modules.
+Build the 0.6.17 helper on a trusted FreeBSD 15.1 amd64 builder with Go 1.27.5 and the system C compiler. Use the same reviewed commit as the plugin. Go provides `crypto/mlkem` and cgo builds the bundled PQClean HQC-256 code. Start in `security/mullvad-rotator`. The first run downloads Go modules.
 
 ```sh
 set -eu
@@ -82,7 +82,7 @@ git clone --branch stable/26.7 --single-branch https://github.com/opnsense/plugi
 git -C /usr/plugins-rotator checkout --detach 79dbe8caaa0445850861a360923566638a10ec7f
 python3 -B tests/test_package.py -v
 sh tools/build.sh /usr/plugins-rotator
-pkg info -l -F work/pkg/os-mullvad-rotator-0.6.16.pkg
+pkg info -l -F work/pkg/os-mullvad-rotator-0.6.17.pkg
 ```
 
 The helper stages a copy under the framework's `security` directory,
@@ -192,9 +192,9 @@ to the VM, compare its digest with the builder output and inspect its contents.
 Local packages are unsigned. Confirm their provenance before installing.
 
 ```sh
-sha256 ./os-mullvad-rotator-0.6.16.pkg
-pkg info -l -F ./os-mullvad-rotator-0.6.16.pkg
-pkg add ./os-mullvad-rotator-0.6.16.pkg &&
+sha256 ./os-mullvad-rotator-0.6.17.pkg
+pkg info -l -F ./os-mullvad-rotator-0.6.17.pkg
+pkg add ./os-mullvad-rotator-0.6.17.pkg &&
     /usr/local/opnsense/scripts/firmware/register.php install os-mullvad-rotator
 pkg info -l os-mullvad-rotator
 configctl configd actions | grep mullvadrotator
@@ -203,7 +203,7 @@ configctl configd actions | grep mullvadrotator
 The `register.php` command registers the installed plugin with OPNsense.
 Confirm that **System → Firmware → Plugins** lists it without a misconfiguration warning.
 
-For the optional pair, inspect `mullvad-rotator-pq-0.6.16.pkg` from the same
+For the optional pair, inspect `mullvad-rotator-pq-0.6.17.pkg` from the same
 verified build. Check its digest and package metadata before installing the
 [matching helper](#optional-freebsd-helper). A different commit or source tree
 means the packages do not belong together, even if both show the same version.
@@ -220,7 +220,7 @@ means the packages do not belong together, even if both show the same version.
    twice and verify no rotation or WireGuard reload. On a configured system
    this command can perform real work. The startup hook invokes
    `configctl mullvadrotator recover` before the core starts cron.
-4. Follow the [0.6.16 lab procedure](Lab.md#abnahme-0616) on a fresh installation.
+4. Follow the [0.6.17 lab procedure](Lab.md#abnahme-0617) on a fresh installation.
    Test the plugin alone and the matching package pair separately. Compare the
    package versions, ABI, commit and tree with the approved build. An identical
    version number alone cannot verify the origin of a package. A blank draft
