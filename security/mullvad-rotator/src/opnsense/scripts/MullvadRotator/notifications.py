@@ -16,7 +16,7 @@ import syslog
 from zoneinfo import ZoneInfo
 
 import health
-from storage import identifier, require
+from storage import identifier, require, REV
 
 DEFAULTS = {'notify_channels': [], 'notify_events': ['problem', 'recovery'], 'notify_summary': 'off'}
 CHANNELS = ('native', 'ntfy', 'gotify', 'webhook')
@@ -191,8 +191,13 @@ def _catalog_bell(eng):
     return 'bell-catalog-' + identifier(eng.key)
 
 
+def _closed_guard(eng):
+    return 'closed-guard-' + identifier(eng.key)
+
+
 def clear(eng):
-    for name, volatile in ((_key(eng), False), (_bell(eng), True), (_catalog_bell(eng), True)):
+    for name, volatile in ((_key(eng), False), (_bell(eng), True),
+                           (_catalog_bell(eng), True), (_closed_guard(eng), False)):
         if eng.store.path(name, volatile).exists():
             eng.store.write(name, None, volatile)
 
@@ -207,8 +212,11 @@ def _rebuild(eng, key, reason, when):
     """Reconstruct only the native warning. Never repeat an external delivery."""
     old = eng.store.read(key, True)
     if reason in REASONS and type(when) is int and (old.get('reason'), old.get('time')) != (reason, when):
-        eng.store.write(key, dict(event='problem', reason=reason, time=when, profile=eng.key[:8],
-                                  message=TITLES['problem'] + ' (' + reason + ')'), True)
+        alert = dict(event='problem', reason=reason, time=when, profile=eng.key[:8],
+                     message=TITLES['problem'] + ' (' + reason + ')')
+        if old.get('event') in ('test', 'summary'):
+            alert['notice'] = old
+        eng.store.write(key, alert, True)
 
 
 def _guard_incident(state, job, now):
@@ -223,9 +231,29 @@ def _guard_incident(state, job, now):
     return state.get('guard', {})
 
 
+def _local_problem(eng):
+    p = eng.row.get('active') or {}
+    return (not eng.row['paused'] and 'native' in p.get('notify_channels', ())
+            and 'problem' in p.get('notify_events', ()) and not validate(p))
+
+
+def _restore_problem(eng, state, alarm):
+    # A failed local write may leave the preceding watchdog cause visible.
+    # Only the owning transaction can supersede a protection warning.
+    reason, when = state.get('problem'), state.get('problem_at')
+    if reason == 'guard_unconfirmed' or type(when) is not int:
+        return
+    if alarm.get('event') == 'problem':
+        if alarm.get('reason') in JOURNAL_ALERTS or alarm.get('reason') == 'guard_unconfirmed':
+            return
+        if type(alarm.get('time')) is not int or alarm['time'] > when:
+            return
+    _rebuild(eng, _bell(eng), reason, when)
+
+
 def _close_guard(eng, job):
     state = eng.store.read(_key(eng))
-    guard = _guard_incident(state, job, eng.now())
+    guard = _guard_incident(state, job, job.get('closed', eng.now()))
     if guard and guard.get('tx') != job['restore']:
         return
     # After a crash before dispatch, reconcile can have reconstructed just
@@ -234,10 +262,11 @@ def _close_guard(eng, job):
     alarm = eng.store.read(_bell(eng), True)
     if type(when) is int and alarm.get('reason') == 'guard_unconfirmed' and alarm.get('time') == when:
         eng.store.write(_bell(eng), None, True)
-        p = eng.row.get('active') or {}
-        if (not eng.row['paused'] and 'native' in p.get('notify_channels', ())
-                and 'problem' in p['notify_events']):
-            _rebuild(eng, _bell(eng), state.get('problem'), state.get('problem_at'))
+        alarm = {}
+    # Unlink may have succeeded on a previous pass. Only the current open
+    # incident can supply a replacement, never a saved copy of the old bell.
+    if _local_problem(eng):
+        _restore_problem(eng, state, alarm)
     if guard:
         state.pop('guard')
         eng.store.write(_key(eng), state)
@@ -248,8 +277,31 @@ def guard_confirmed(eng, job):
     try:
         _close_guard(eng, job)
     except (OSError, ValueError, TypeError, AttributeError, KeyError):
-        # A broken notification file cannot hold up an authenticated recovery.
-        syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator guard notification unavailable')
+        # The confirmed operational journal still exists until we return.
+        # Persist only the identity needed to finish local notification work.
+        from guardops import checksum
+        receipt = dict(id=eng.key, restore=job['restore'], time=job.get('time'), closed=eng.now())
+        try:
+            eng.store.write(_closed_guard(eng), dict(payload=receipt, digest=checksum(receipt)))
+        except (OSError, ValueError):
+            syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator guard notice receipt unavailable')
+        else:
+            syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator guard notice cleanup deferred')
+
+
+def _finish_guard_notice(eng):
+    from guardops import checksum
+    key = _closed_guard(eng)
+    if not eng.store.path(key, False).exists() or eng.guard_pending():
+        return
+    record = eng.store.read(key)
+    job = record.get('payload')
+    require(isinstance(job, dict) and record.get('digest') == checksum(job)
+            and job.get('id') == eng.key and REV.fullmatch(job.get('restore', ''))
+            and type(job.get('time')) is int and type(job.get('closed')) is int
+            and 0 < job['time'] <= job['closed'] <= eng.now(), 'corrupt_record')
+    _close_guard(eng, job)
+    eng.store.write(key, None)
 
 
 def _journal_notice(eng, state, local):
@@ -275,6 +327,8 @@ def _journal_notice(eng, state, local):
         eng.store.write(_key(eng), state)
     elif not state.get('problem') and alarm.get('reason') in JOURNAL_ALERTS:
         eng.store.write(_bell(eng), None, True)
+    elif local:
+        _restore_problem(eng, state, alarm)
 
 
 def _catalog_notice(eng, state, local):
@@ -311,10 +365,14 @@ def _profile_notice(eng, state, local):
 
 def reconcile(eng):
     """Profile lock held. Restore lost bells without changing any tunnel state."""
+    try:
+        _finish_guard_notice(eng)
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator guard notice cleanup unavailable')
     p = eng.row.get('active') or {}
     if not p or not p.get('notify_channels') or validate(p):
         return
-    local = not eng.row['paused'] and 'native' in p['notify_channels'] and 'problem' in p['notify_events']
+    local = _local_problem(eng)
     # Each handler may close its own incident. Reread committed state so a
     # failed write in one handler cannot be committed by the other.
     for restore in (_catalog_notice, _profile_notice):
@@ -491,13 +549,16 @@ def _dispatch(eng, action, error, zone):
         data = dict(event='problem', reason=code)
     else:
         data = _transition(eng, action, error, state, now)
+    selected = bool(data and (data['event'] in ('test', 'summary') or data['event'] in p['notify_events']))
+    if selected:
+        # A crash during this attempt must not report an older success as its result.
+        state.pop('last', None)
     if state != before:
         # Mark attempts before any external sends, including after process restart.
         eng.store.write(_key(eng), state)
     if not data:
         return {}
     event = data['event']
-    selected = event in ('test', 'summary') or event in p['notify_events']
     data.update(time=now, profile=identifier(eng.key)[:8], message=TITLES[event])
     if event == 'problem':
         data['message'] += ' (' + data['reason'] + ')'
@@ -505,21 +566,35 @@ def _dispatch(eng, action, error, zone):
         data['message'] += ' ({} s since first alert)'.format(data['incident_seconds'])
     if event == 'summary':
         data['message'] += ' — changes {changes}, repairs {repairs}, error records {errors}'.format(**data)
-    if 'native' in channels and action == 'catalog_warning':
-        eng.store.write(_catalog_bell(eng), data, True)
-    elif 'native' in channels:
-        _notice(eng, data, selected)
+    delivered = []
+    if 'native' in channels:
+        try:
+            if action == 'catalog_warning':
+                eng.store.write(_catalog_bell(eng), data, True)
+            else:
+                _notice(eng, data, selected)
+            if selected:
+                delivered.append('native')
+        except (OSError, ValueError, TypeError):
+            if not selected:
+                syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator local notice cleanup unavailable')
     if not selected:
         return {}
-    try:
-        delivered = _external([c for c in channels if c != 'native'], data)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        delivered = []
-    if 'native' in channels:
-        delivered.append('native')
-    failed = [c for c in channels if c not in delivered]
+    external = [c for c in channels if c != 'native']
+    if external:
+        try:
+            delivered.extend(_external(external, data))
+        except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+            pass
+    failed = [c for c in CHANNELS if c in channels and c not in delivered]
     state['last'] = dict(time=now, event=event, delivered=delivered, failed=failed)
-    eng.store.write(_key(eng), state)
+    try:
+        eng.store.write(_key(eng), state)
+    except (OSError, ValueError):
+        syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator notification result unknown')
+        if action == 'notify_test':
+            raise
+        return {}
     if failed:
         syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator notification failed for ' + ', '.join(failed))
     return state['last']

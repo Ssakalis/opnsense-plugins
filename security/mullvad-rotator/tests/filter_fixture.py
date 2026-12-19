@@ -10,6 +10,11 @@ class Filter:
     def pending(self):
         return bool(self.saved)
 
+    def owned(self, token, inv):
+        if not self.saved or self.saved != token:
+            raise ValueError('gate_unconfirmed')
+        return dict(token=token, phase='hold')
+
     def arm(self, job, inv):
         self.trace.append('arm')
         self.saved = job['gate']

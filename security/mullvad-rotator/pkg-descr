@@ -11,6 +11,13 @@ quantum resistance is off by default and intended for lab use only.
 Plugin Changelog
 ================
 
+0.6.9
+
+* Recheck the client hold before cancelling a prepared replacement.
+* Preserve catalogue waits across storage failures and read HTTP dates strictly.
+* Restore local warnings separately from external delivery attempts.
+* Discard outdated WAN results on profile and catalogue changes.
+
 0.6.8
 
 * Check saved and running peers separately after an interrupted rollback.

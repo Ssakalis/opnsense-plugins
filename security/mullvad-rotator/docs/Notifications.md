@@ -23,6 +23,10 @@ Ab 0.6.6 kann eine fällige, wegen eines unbrauchbaren Katalogs ausgefallene Tag
 
 ## OPNsense-Statusglocke
 
+Ab 0.6.9 trennt der Dienst den bestätigten Filterabschluss von der lokalen Bereinigung. Bei einem Fehler hält `/conf/mullvadrotator/closed-guard-<Profil-UUID>.json` Profil, Wiederherstellungskennung und Zeitpunkte mit Prüfsumme fest. Beim nächsten Abgleich oder Start prüft der Dienst diesen Beleg unter der Profilsperre. Er lässt einen offenen Filtervorgang und andere Transaktionen unangetastet. Eine noch offene Watchdog-Störung erscheint wieder zur ursprünglichen Zeit, wenn lokale Störungsmeldungen weiter aktiv sind und das Profil läuft. Der Abgleich ändert keine Filter und versendet keine Nachrichten. Scheitern Bereinigung und Belegspeicherung zugleich, kann ein falscher Hinweis verbleiben. Ohne Zuordnung lässt sich der Abschluss nachträglich nicht sicher ableiten. Speicher und tatsächlichen Schutz prüfen.
+
+Nach gespeicherter Versuchsmarkierung kann ein Fehler an der Glocke die gewählten externen Kanäle im selben Aufruf nicht mehr verhindern. Die Anzeige nennt nur die Ergebnisse angeforderter Kanäle. Scheitert die Markierung, unterbleibt der externe Aufruf. Scheitert die abschließende Speicherung, bleibt die Zustellung ungewiss. Ein unabhängiger neuer Vorfall erhält einen eigenen Versuch.
+
 Ab 0.6.8 gleicht der Dienst die Katalogwarnung und den offenen Filter- oder Peer-Vorgang nach einem Neustart getrennt ab. Ist der Katalog unlesbar, veraltet oder beschädigt, bleibt die Warnung offen. Nur ein geprüfter, nutzbarer Katalog beendet diesen Vorfall. Ein Fehler beim Lesen, Schreiben oder Entfernen einer Glocke hindert den Dienst nicht daran, die andere zu prüfen. Beim nächsten erfolgreichen Abgleich erscheinen offene lokale Warnungen mit ihrem ursprünglichen Zeitpunkt. Dabei erfolgt kein erneuter externer Versand. Bei fehlender Warnung den Schutz direkt prüfen.
 
 Ab 0.6.7 schließt der Dienst einen offenen Schutzvorfall zusammen mit dem zugehörigen bestätigten Filtervorgang ab. Nach einem Abbruch vor dem Abschluss prüft er beim Wiederanlauf erneut Zuordnung und geladene Regeln. Der nächste eigenständige Vorfall bekommt einen neuen Zeitpunkt und einen eigenen Zustellversuch. Eine gleichzeitig offene Watchdog- oder Katalogwarnung bleibt erhalten.
@@ -101,6 +105,10 @@ Die Ereignisse heißen `problem`, `recovery`, `rotation`, `summary` und `test`. 
 - `/conf/mullvadrotator/notified-<Profil-UUID>.json` enthält nur Zustandsmarker, Zeitgrenzen und den letzten Zustellbefund. Die Glocke nutzt `/var/run/mullvadrotator/bell-<Profil-UUID>.json` und für Katalogstörungen separat `bell-catalog-<Profil-UUID>.json`. Löschen des Verlaufs, Rückgabe und Entfernen des Profils löschen dessen Meldedaten. Beim Abschalten aller Kanäle werden diese ebenfalls nach Aktivierung entfernt. Die getrennten offenen Client-Befunde und Sicherheitsjournale bleiben davon unabhängig.
 
 ## English quick start
+
+From 0.6.9 a failed local cleanup can leave a small checksummed receipt with the profile, transaction and timestamps. On reconciliation the service checks for a newer incident before restoring a still-open local alert at its original time. A new filter operation takes precedence. If cleanup and receipt storage both fail, the service may lack the evidence to clear a stale warning. Check the actual protection and repair storage. The cleanup neither changes filter rules nor resends notifications.
+
+The initial attempt must be recorded before contacting selected external channels. A failed bell update then counts as a local failure and the external attempt can still proceed. A missing final result means delivery is unknown. A distinct incident can start a new attempt.
 
 From 0.6.8 the service restores catalogue and protection or peer alerts independently. An unreadable, stale or corrupt catalogue leaves its incident open. Only a verified usable catalogue closes it. A failed local update can be retried on the next tick without external redelivery or a change to the original timestamp. Check client protection directly even if no warning appears.
 

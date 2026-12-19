@@ -392,3 +392,24 @@ Hier bezeichnen **Relay A** und **Relay B** den bestätigten Vorgänger und das 
 3. Mit zulässigem A die vollständige Rückkehr messen, bei bereits laufendem A unnötiges Anwenden ausschließen. In getrennten Klonen das wieder zulässige B und einen ausdrücklich bestätigten geeigneten Ersatz nach [Betriebsanleitung](Operations.md) prüfen. Eine veraltete Bestätigung muss wirkungslos bleiben. Vor dem Öffnen Modell und Laufzeit, Filter, Route, Tunnel, vorgeschriebenen Prüfpfad, Exit, MTU und beim Paar die echte PQ-Sitzung für jeden Hop kontrollieren. Danach ausschließlich den vorgesehenen Verkehr wieder zulassen. Je Versuch genau einen Abschluss und unveränderte fremde Befunde nachweisen.
 
 **Sofort abbrechen** bei unbekannter Bindung, unbelegter Sperre, unerwarteten Paketen, verbleibenden passenden States, Veränderungen der Kontrollpfade oder unklarem Sitzungsnachweis. Betroffene Clients unabhängig isoliert lassen. Falls ein offener Peer-Vorgang den erforderlichen Client-Retest verhindert, den Vorgang mit seinen Nachweisen erhalten. Ohne belegten sicheren Rückweg den vollständigen konsistenten Snapshot offline wiederherstellen und die Referenzmessung wiederholen. Keine Einzeldateien entfernen oder ältere Pakete über offene Journale installieren.
+
+## Abnahme 0.6.9
+
+Dieser Teststand erfordert vor Stable eine gesondert freigegebene, isolierte OPNsense-Umgebung. Vor jedem Versuch Snapshot und Wiederherstellung prüfen, unabhängige Konsole und Managementverbindung sichern und den Testclient außerhalb der Appliance isolierbar machen. Sollwerte, Zeitquelle und Rückweg vorab protokollieren. Die folgenden Nachweise stehen aus.
+
+### Zwölf reguläre Upgrades
+
+Je zwei unabhängige Klone von 0.6.3, 0.6.4, 0.6.5, 0.6.6, 0.6.7 und 0.6.8 vorbereiten. Pro Version einmal nur das Plugin und einmal das passende Paar auf 0.6.9 aktualisieren. Vorher und nachher Quelle, Paketversion, ABI, Prüfsummen, Commit und Tree belegen. Bei einer späteren signierten Fassung erneut von frischen Vorgängerständen beginnen und die Signatur prüfen. Ein installiertes Laborpaket gleicher Version kann trotz abweichender Herkunft als aktuell gelten.
+
+1. Ohne offenen Vorgang die Automation pausieren und die normalen Installations- und Wartungssperren beachten. Die echten Appliance-Hooks einschließlich Registrierung, configd und Start prüfen. Die isolierte Paketregistrierung mit abgeschalteten Hooks in FreeBSD ersetzt diesen Schritt nicht.
+2. Aktive Einstellungen und getrennten Entwurf, Instanz und Peer, Profilbindungen, Multihop, Entry und Exit, Länderwahl, MTU, PQ-Modus, Schutzregeln, offene Clientbefunde, Abruffristen, Zeitplan und Warteschlange protokollieren. Nach zwei getrennten Starts jedes Mal mit Oberfläche und Laufzeit vergleichen. Eine weiter offene negative Prüfung bleibt bis zum passenden erneuten Clienttest wirksam.
+3. Zusätzliche Klone mit unterbrochenen Vorgängen vorbereiten. Keine Sperre umgehen. Den Übergang zwischen flüchtiger und gespeicherter 429-Frist, die lokale Wiederherstellung überlagerter Warnungen und die WAN-Anzeige nach Regel- und Paketprüfung getrennt prüfen. Nur synthetische Antworten und simulierte Empfänger einsetzen.
+
+### Rücknahme mit vorbereitetem Ersatz
+
+Für klassischen Betrieb und PQ jeweils vor und nach Buchung des Ersatzversuchs testen. Bei vorhandener Instrumentierung den geladenen Filter verlieren lassen und separat einen passenden Verbindungszustand wiederherstellen. Auch einen erneuten Abbruch beim Rückweg prüfen. Während jeder Unsicherheit den Client unabhängig isoliert halten.
+
+1. Gespeicherten Peer A, laufenden Peer B, vorbereiteten Ersatz C, Transaktionskennung und Versuchszähler getrennt erfassen. Vor der Übergabe an den ursprünglichen Vorgang geladene Regeln, bestehende und neu entstehende Verbindungen sowie externe Verkehrsmessung abgleichen. Ein Marker oder die Anzeige „geladen“ genügt nicht. C darf in diesem Schritt keinen Peer ändern. Die bisherige Buchung bleibt genau erhalten.
+2. Für den gewählten Client beide Richtungen prüfen. Den allgemeinen WAN-Schutz und die zusätzliche temporäre Sperre getrennt belegen. IPv4, IPv6, DNS, beide Uplinks und vorhandene Sonderpfade wie VTI und `enc0` einbeziehen. Kontrollclient, zweiter WireGuard-Tunnel und Management müssen durchgehend unverändert bleiben.
+3. Nur mit aktueller Bestätigung und belegtem Ziel fortfahren. Für PQ die tatsächlich wiederhergestellte gültige Sitzung mit Hop-, Exit- und MTU-Nachweisen erfassen. Erst nach vollständigem Nachweis die Isolation lösen.
+4. Bei unerwartetem Verkehr, fehlendem Nachweis, fremdem Besitzer, Änderung einer Kontrollverbindung oder doppelter Buchung sofort abbrechen. Isolation aufrechterhalten und nur einen nachweislich konsistenten Stand wiederherstellen. Keine Journal-, Ergebnis- oder Sperrdateien löschen. Offene P1-Fälle, fehlende Upgrades, reale PF-Prüfung oder PQ-Wiederherstellung schließen eine Stable-Empfehlung aus.

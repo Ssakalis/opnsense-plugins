@@ -242,10 +242,28 @@ window.mvStart = async function () {
             index.profiles.filter(p => p.id === row.id).length !== 1)) throw new Error(explain('revision_changed'));
         return row;
     }
+    function discardSamples() {
+        entrySamples = null;
+        get('entry_samples')?.remove();
+    }
+    // A partial read cannot replace the relay list. Invalidate the current
+    // table before rejecting a conflicting index, never on a superseded read.
+    function partialRow(index, token) {
+        if (!matches(token)) throw new Error(explain('revision_changed'));
+        let row;
+        try {
+            row = rowFor(index,token.id);
+            if (identity(row) !== token.identity) throw new Error(explain('revision_changed'));
+        } catch (error) {
+            discardSamples();
+            throw error;
+        }
+        if (entrySamples && !currentSamples(entrySamples,index,row,catalog)) discardSamples();
+        return row;
+    }
     async function freshIndex(token, action) {
         const index = await api('status/index');
-        const row = rowFor(index,token.id);
-        if (!matches(token) || (token.id && identity(row) !== token.identity)) throw new Error(explain('revision_changed'));
+        const row = partialRow(index,token);
         const reason = block(action,index,row);
         if (reason) throw new Error(explain(reason));
         if (row?.state?.guard_status === 'unconfirmed' && !['guard','audit'].includes(action)) throw new Error(explain('guard_unconfirmed'));
@@ -316,13 +334,16 @@ window.mvStart = async function () {
                             status.state.guard_loaded = current.guard_loaded;
                             data.permissions = next.permissions;
                             data.can_operate = next.can_operate;
+                            if (next.catalog && next.catalog.version === catalog.version && Number.isFinite(next.now)) {
+                                data.catalog = next.catalog;
+                                data.now = next.now;
+                                opened = performance.now();
+                            }
                         } else if (typeof result.guard_loaded === 'boolean') {
                             status.state.guard_loaded = result.guard_loaded;
                         }
                         status.state.audit = result;
-                        renderOverview();
-                        renderRotation();
-                        renderWatchdog();
+                        refreshDecisions();
                     }
                     notify([id,explain('done'),result.status && explain(result.status),
                         result.decision && explain(result.decision),result.reason && explain(result.reason)].filter(Boolean).join(' · '));
@@ -350,8 +371,8 @@ window.mvStart = async function () {
         return Object.freeze(addresses);
     }
     function currentSamples(samples, next, row, list) {
-        if (!samples || samples.id !== row?.id || samples.rev !== row.rev ||
-            samples.version !== list.version || stale(next)) return null;
+        if (!samples || samples.id !== row?.id || samples.rev !== row.rev || samples.outer !== row.draft.outer ||
+            samples.version !== next.catalog?.version || samples.version !== list.version || stale(next)) return null;
         const endpoints = entryEndpoints(row,list);
         const rows = samples.rows.filter(([host]) => endpoints[host] && endpoints[host] === samples.endpoints[host]);
         return rows.length ? {...samples,rows} : null;
@@ -369,7 +390,7 @@ window.mvStart = async function () {
         if (!matches(token) || busy) return;
         try {
             const origin = action === 'measure' && Object.freeze({id:token.id, rev:token.rev,
-                version:catalog.version, endpoints:entryEndpoints(status,catalog)});
+                outer:status.draft.outer, version:catalog.version, endpoints:entryEndpoints(status,catalog)});
             const result = await job(action, origin ? {catalog:origin.version} : extra, token);
             if (!matches(token)) return;
             const samples = origin ? {...origin,rows:Object.entries(result)} : entrySamples;
@@ -698,8 +719,8 @@ window.mvStart = async function () {
                 // Preserve the profile form, wizard and routing evidence. A helper flag
                 // alone cannot authorize an action on the previously displayed peer.
                 try {
-                    const row = rowFor(next,token.id);
-                    if (identity(row) !== token.identity || !next.permissions || !next.catalog ||
+                    const row = partialRow(next,token);
+                    if (!next.permissions || !next.catalog ||
                         next.catalog.version !== catalog.version || !Number.isFinite(next.now) ||
                         (row && !row.state) || (row?.active && typeof row.state.actions?.rotate !== 'string') ||
                         ((verify || row?.active?.quantum) && !Object.hasOwn(labels,next.quantum_helper)) ||
@@ -720,18 +741,15 @@ window.mvStart = async function () {
                 const wizard = get('tunnel_setup');
                 if (wizard) wizard.inert = !!block('tunnel');
                 if (status) {
-                    const targets = ['manual_entry','manual_exit'].map(id => [id,get(id)?.value]);
                     renderAdmin();
-                    renderOverview();
-                    // Retain native inputs, including partial numbers and browser validation.
-                    renderRotation(get('rotation_fields'));
-                    renderWatchdog(get('watchdog_fields'));
-                    for (const [id,value] of targets) if (value && get(id)) get(id).value = value;
+                    refreshDecisions();
                 }
                 sync();
-                if (focused === install || focused === document.body) {
-                    (hint.querySelector('button') || quantum).focus({preventScroll:true});
-                } else if (focused?.isConnected) focused.focus({preventScroll:true});
+                if (document.activeElement === document.body) {
+                    if (focused === install || focused === document.body) {
+                        (hint.querySelector('button') || quantum).focus({preventScroll:true});
+                    } else if (focused?.isConnected) focused.focus({preventScroll:true});
+                }
                 if (failure) throw failure;
                 if (!helperReady()) throw new Error(t(
                     'Could not confirm helper availability. Check the installation.',
@@ -1028,6 +1046,14 @@ window.mvStart = async function () {
             field('no_swap', t('Do not swap roles','Rollentausch verhindern'), 'checkbox')
         );
         return settings;
+    }
+    function refreshDecisions() {
+        const targets = ['manual_entry','manual_exit'].map(id => [id,get(id)?.value]);
+        renderOverview();
+        // Retain native inputs, including partial numbers and browser validation.
+        renderRotation(get('rotation_fields'));
+        renderWatchdog(get('watchdog_fields'));
+        for (const [id,value] of targets) if (value && get(id)) get(id).value = value;
     }
     function renderRotation(settings) {
         const panel = get('rotation'), s = state(), preview = s.preview || {};
@@ -1403,8 +1429,7 @@ window.mvStart = async function () {
             return true;
         } catch (error) {
             if (seq !== generation) return false;
-            entrySamples = null;
-            get('entry_samples')?.remove();
+            discardSamples();
             notify(error.message, true);
             get('retry')?.remove();
             const retry = button(t('Retry loading','Erneut laden'),() => !busy && reload(id,true));

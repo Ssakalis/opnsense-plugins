@@ -1,5 +1,5 @@
 """Fixed configd entry points, synchronous read API and bounded worker jobs."""
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 import fcntl
 import hashlib
 import ipaddress
@@ -111,7 +111,7 @@ class Service:
             pass
         return False
 
-    def read_refresh(self):
+    def read_refresh(self, owner=None):
         """Only recognized records can authorize a lease transition."""
         marker = self.store.read('refresh')
         slot = self.store.read('queue-catalog', True)
@@ -147,17 +147,82 @@ class Service:
         for field in ('attempts', 'failures'):
             times = marker.get(field, [])
             require(isinstance(times, list) and all(map(timestamp, times)), 'corrupt_record')
+        if owner:
+            require(owner == marker.get('job') == slot.get('id'), 'job_state')
         return marker
+
+    def pending_limit(self, job):
+        """A lost completion can outlive the volatile queue job, but not its durable lease."""
+        if not job:
+            return 0
+        key = 'retry-' + identifier(job)
+        pending = self.store.read(key, True)
+        if not pending and not self.store.path(key, True).exists():
+            return 0
+        until = catalog.valid_backoff(pending.get('backoff'), self.now())
+        require(pending.keys() == {'job', 'backoff'} and pending['job'] == job and until, 'corrupt_record')
+        return until
+
+    def completion_limit(self, job):
+        # Only for recording a failed request, never for permitting a download.
+        # An unreadable runtime receipt must not defeat the durable write or
+        # be overwritten with a potentially shorter deadline.
+        try:
+            return self.pending_limit(job)
+        except OSError:
+            with suppress(OSError):
+                return self.pending_limit(job)
+            return None
+
+    def remember_limit(self, job, until, previous):
+        # The worker may record a receipt for its own job even when it cannot
+        # read the shared lease. Only the matching durable lease can adopt it.
+        with suppress(OSError):
+            if previous is not None and until > max(self.now(), previous):
+                self.store.write('retry-' + job, dict(job=job, backoff=until), True)
+
+    def forget_limit(self, job, until):
+        # Under queue lock, after durable handoff or expiry. A failed unlink
+        # is harmless: the next reconciliation will see the same lower bound.
+        with suppress(OSError):
+            if until and self.pending_limit(job) == until:
+                self.store.write('retry-' + job, None, True)
 
     @contextmanager
     def publish_refresh(self):
         # A stale HTTP response cannot commit either a catalogue or a 429
         # deadline. Never hold the queue or publication locks across the HTTP call.
         with self.store.lock('publication', wait=True), self.store.lock('queue', wait=True):
-            marker = self.read_refresh()
-            require(self.refresh_job and marker.get('job') == self.refresh_job
-                    and marker['status'] == 'running', 'job_state')
-            yield catalog.valid_backoff(marker.get('backoff'), self.now())
+            marker = self.read_refresh(self.refresh_job)
+            require(self.refresh_job and marker['status'] == 'running', 'job_state')
+            yield max(catalog.valid_backoff(marker.get('backoff'), self.now()), self.pending_limit(self.refresh_job))
+
+    def before_download(self):
+        # A queued worker can wait for the catalogue lock. Check the owner
+        # and all lower bounds again, then release both locks before HTTP.
+        with self.publish_refresh() as backoff:
+            now = self.now()
+            retry = self.cache.retry_after(now)
+            require(retry is not None, 'catalog_retry_invalid')
+            until = max(retry, backoff)
+            if until > now:
+                raise catalog.RateLimit(until)
+
+    def download_catalog(self, now, repair):
+        options = {'repair': True} if repair else {}
+        cache = self.cache
+        if not isinstance(cache, catalog.Catalog):
+            return cache.refresh(now, **options)
+        # A standalone cache can also be supplied to a worker. Bind its
+        # transport to this lease only for the lifetime of the request.
+        original = cache.clock, cache.before_download, cache.publish
+        cache.clock, cache.before_download = self.now, self.before_download
+        if cache.publish is nullcontext or getattr(cache.publish, '__func__', None) is Service.publish_refresh:
+            cache.publish = self.publish_refresh
+        try:
+            return cache.refresh(now, **options)
+        finally:
+            cache.clock, cache.before_download, cache.publish = original
 
     def write_refresh(self, marker):
         """Under the queue lock, report a storage incident once until a successful write."""
@@ -195,7 +260,8 @@ class Service:
         previous = catalog.valid_backoff(marker.get('backoff'), now)
         if 'backoff' in marker:
             marker['backoff'] = previous
-        backoff = max(previous, deadline or 0)
+        buffered = self.pending_limit(marker.get('job'))
+        backoff = max(previous, deadline or 0, buffered)
         update = backoff > now and backoff != previous
         if update:
             marker['backoff'] = backoff
@@ -225,6 +291,8 @@ class Service:
             # Preserve the effective limit for this pass. A timeout or
             # repair inferred here is not a committed lease transition.
             marker['unsaved'] = True
+        elif reconcile and buffered:
+            self.forget_limit(marker['job'], buffered)
         if deadline is None:
             backoff = max(backoff, marker['repair_at'])
             marker['error'] = 'catalog_retry_invalid'
@@ -252,11 +320,13 @@ class Service:
         except (ValueError, OSError) as exc:
             if isinstance(exc, ValueError) and str(exc) != 'corrupt_record':
                 raise
-            # Display only. Either source may still carry a valid lower bound.
+            # Display only. Independent sources may still carry a valid lower bound.
             now = self.now()
             deadline = getattr(self.cache, 'retry_after', lambda now: 0)(now) or 0
             with suppress(ValueError, OSError):
-                deadline = max(deadline, catalog.valid_backoff(self.store.read('refresh').get('backoff'), now))
+                marker = self.store.read('refresh')
+                deadline = max(deadline, catalog.valid_backoff(marker.get('backoff'), now))
+                deadline = max(deadline, self.pending_limit(marker.get('job')))
             last = dict(status='failed', error=error_code(exc), backoff=deadline)
         try:
             result = self.cache.load(self.now(), allow_stale=True)
@@ -526,30 +596,41 @@ class Service:
     def refresh(self, job):
         def transition(previous, status, **changes):
             with self.store.lock('queue', wait=True):
-                marker = self.read_refresh()
-                require(marker.get('job') == job and marker['status'] == previous, 'job_state')
+                try:
+                    marker = self.read_refresh(job)
+                except OSError:
+                    if self.refresh_job == job and changes.get('backoff'):
+                        self.remember_limit(job, changes['backoff'], self.completion_limit(job))
+                    raise
+                require(marker['status'] == previous, 'job_state')
                 if status == 'failed':
                     marker['failures'] = (marker.get('failures', []) + [changes['finished']])[-3:]
-                    stored = catalog.valid_backoff(marker.get('backoff'), self.now())
-                    changes['backoff'] = max(changes['backoff'], stored)
+                    now = self.now()
+                    stored = catalog.valid_backoff(marker.get('backoff'), now)
+                    pending = self.completion_limit(job)
+                    retry = getattr(self.cache, 'retry_after', lambda now: 0)(now) or 0
+                    until = changes['backoff'] = max(changes['backoff'], stored, pending or 0, retry)
+                    if pending is not None and until > max(now, stored, pending, retry):
+                        # The retry file did not take the received deadline.
+                        # Keep a process-independent copy before the last durable attempt.
+                        self.remember_limit(job, until, pending)
+                        pending = until
                 elif status == 'success':
                     marker['failures'] = []
                 if status != 'running':
                     marker.pop('repair_at', None)
                 require(self.write_refresh(dict(marker, status=status, **changes)), 'internal_error')
+                if status == 'failed':
+                    self.forget_limit(job, pending)
                 return marker
 
         marker = transition('queued', 'running')
         try:
             now = self.now()
             require(catalog.valid_backoff(marker.get('backoff'), now) <= now, 'catalog_rate_limit')
-            if isinstance(self.cache, catalog.Catalog):
-                self.cache.clock = self.now
             if 'repair_at' in marker:
                 require(now >= marker['repair_at'], 'catalog_retry_invalid')
-                data = self.cache.refresh(now, repair=True)
-            else:
-                data = self.cache.refresh(now)
+            data = self.download_catalog(now, 'repair_at' in marker)
         except Exception as exc:
             backoff = 0
             if error_code(exc) == 'catalog_rate_limit':

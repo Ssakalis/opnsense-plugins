@@ -197,10 +197,13 @@ Der Rotator berücksichtigt nur Termine des aktuellen lokalen Tages.
 4. **Rotation → Vorschau** verändert keinen Peer. Für aktive ICMP-Proben separat
    **Server aktiv über WAN messen** bzw. **Entries aktiv über WAN messen** bestätigen
    und die Vorschau wiederholen.
-   Ab 0.6.8 bleibt die Tabelle **Aktive WAN-Messungen** bei **Neu laden** erhalten,
-   solange Profil, Revision, Katalogversion und gemessene Server übereinstimmen.
-   Bei einem Wechsel oder Ladefehler entfallen die betreffenden Werte. Das Neuladen
-   sendet keine Proben. Für neue Werte die Messung erneut bestätigen.
+   Ab 0.6.9 prüft die Oberfläche die Tabelle **Aktive WAN-Messungen** auch dann,
+   wenn **Regeln lesen** oder **Paket erneut prüfen** den Profilstand aktualisiert.
+   Werte bleiben nur für dieselbe Profilrevision, Katalogversion und IP-Familie
+   erhalten. Der Katalog darf höchstens 72 Stunden alt sein. Beim Neuladen müssen
+   auch die Eignung des Servers und die Entry-Adresse weiter übereinstimmen.
+   Nicht mehr belegbare Werte entfallen. Keine dieser Prüfungen sendet neue Proben
+   oder löscht den Verlauf. Für neue Werte die Messung erneut bestätigen.
    Score, Messalter, geschätzte und gemessene Anteile unterscheiden. Die Spalte **Tunnel**
    zeigt Werte aus dem Tunnel. Die Rangfolge kann sich durch neue Proben und Zufall ändern.
    Bedingungen und Gewichtung stehen in [Selection.md](Selection.md).
@@ -405,7 +408,7 @@ Only the initial package download needs a registry connection.
 
 ```sh
 npm install --prefix /tmp/mv-js --ignore-scripts --no-audit --no-fund jsdom@26.1.0
-NODE_PATH=/tmp/mv-js/node_modules node --test tests/ui.test.cjs
+NODE_PATH=/tmp/mv-js/node_modules node --test tests/ui*.test.cjs
 for f in src/opnsense/www/js/mullvadrotator/*.js; do node --check "$f"; done
 ```
 
@@ -417,9 +420,15 @@ and mixed revisions, and assert the profile UUID, revision and target of each PO
 They also cover interrupted filter changes, blocked package helpers and explicit reassignment
 of a retired server while a profile is paused.
 
-Since 0.6.8 the **Active WAN measurements** table keeps results across **Reload**
-only for the same profile revision, catalogue and eligible servers. Both manual
-and automatic reloads drop unverified results. Reloading never starts a probe.
+Run both UI test files together. They share `tests/ui-fixture.cjs`, which closes
+each test's jsdom windows even after an assertion fails. To check a smaller heap,
+add `--max-old-space-size=2048` immediately after `node` for this invocation.
+
+Since 0.6.9 the **Active WAN measurements** table also checks results when
+**Read rules** or **Recheck package** refreshes the profile status. Results require
+the same profile revision, catalogue version and IP family. The catalogue must
+be at most 72 hours old. On reload, the server must still be eligible at the same
+entry address. Unverified results disappear. No refresh starts a probe.
 Use **Actively measure entries over WAN** or **Actively measure servers over WAN**
 to request a new batch. The preview and tunnel history remain separate.
 
@@ -437,6 +446,8 @@ desktop viewport in both languages and both themes. It checks keyboard focus,
 edited fields and exactly one request per confirmation on narrow and wide layouts,
 both when verification succeeds and when the next check fails.
 It also tests manual and automatic reloads after a measured server disappears.
+Each run includes eight rule checks with a changed catalogue and eight package
+rechecks with an expired catalogue, all following a single confirmed measurement.
 The responses are synthetic. Testing on physical devices remains separate.
 
 For the native markup check, set `OPNSENSE_CORE` to an extracted CE source checkout, as in
@@ -447,7 +458,7 @@ local translator stub and temporary cache, and runs the same tests against that 
 ```sh
 export OPNSENSE_CORE=/path/to/opnsense-core
 php tests/test_ui_native.php --html > /tmp/mv-js/gui.html
-MV_PAGE_FIXTURE=/tmp/mv-js/gui.html NODE_PATH=/tmp/mv-js/node_modules node --test tests/ui.test.cjs
+MV_PAGE_FIXTURE=/tmp/mv-js/gui.html NODE_PATH=/tmp/mv-js/node_modules node --test tests/ui*.test.cjs
 ```
 
 The native form rendered on both documented CE source revisions in the Linux test environment

@@ -1,4 +1,4 @@
-"""Replay synthetic 0.6.3 through 0.6.7 model data.
+"""Replay synthetic 0.6.3 through 0.6.8 model data.
 
 upgrade-065.json includes the original guard/peer journals, repair and ban
 records, an orphaned error and a paused profile with an unresolved leak.
@@ -28,10 +28,11 @@ import quantum
 from storage import Store
 
 
-VERSIONS = ('0.6.3', '0.6.4', '0.6.5', '0.6.6', '0.6.7')
+VERSIONS = ('0.6.3', '0.6.4', '0.6.5', '0.6.6', '0.6.7', '0.6.8')
 SOURCES = {'0.6.5': '0cf0accd75e1bd01a84e1afba276750c680036f9',
            '0.6.6': '8afa16951a4c8998076900d3c541df083ef5b843',
-           '0.6.7': 'a73e879f5f9a21056eab851e3f336781156de31d'}
+           '0.6.7': 'a73e879f5f9a21056eab851e3f336781156de31d',
+           '0.6.8': '22337100b69b54961df3ee69481a62de09cc4bc8'}
 
 
 def old_snapshot(name, version='0.6.5'):
@@ -60,7 +61,7 @@ class Upgrade(unittest.TestCase):
                              active=profile, draft=copy.deepcopy(profile))
         lab.values = copy.deepcopy(job['target' if interrupted else 'old'])
         lab.now, lab.mtu, lab.runtime_mtu = job['time'], 1396, job.get('before_mtu', 1396)
-        if version in ('0.6.6', '0.6.7'):
+        if version in ('0.6.6', '0.6.7', '0.6.8'):
             lab.rev = job['native_rev']
             if interrupted:
                 self.assertEqual(item['values'], job['target'])
@@ -401,8 +402,14 @@ class Original065(unittest.TestCase):
             self.assertEqual(lab.actions + lab.exchanges, [])
 
     def test_067_paused_client_veto_survives_separate_draft_and_two_boots(self):
-        service, lab, key = self.replay('negative', '0.6.7')
-        item = old_snapshot('negative', '0.6.7')
+        self.paused_veto('0.6.7')
+
+    def test_068_paused_client_veto_survives_separate_draft_and_two_boots(self):
+        self.paused_veto('0.6.8')
+
+    def paused_veto(self, version):
+        service, lab, key = self.replay('negative', version)
+        item = old_snapshot('negative', version)
         self.assertTrue(item['paused'])
         self.assertNotEqual(item['draft']['at'], item['active']['at'])
         for _ in range(2):
@@ -418,12 +425,18 @@ class Original065(unittest.TestCase):
             self.assertFalse(lab.actions + lab.exchanges)
 
     def test_067_partial_refresh_migration_and_open_warnings(self):
+        self.open_warnings('0.6.7')
+
+    def test_068_partial_refresh_migration_and_open_warnings(self):
+        self.open_warnings('0.6.8')
+
+    def open_warnings(self, version):
         import catalog
 
         for copied in (False, True):
             with self.subTest(copied=copied), patch('notifications._external') as sent:
-                service, lab, key = self.replay('guard', '0.6.7')
-                item = old_snapshot('guard', '0.6.7')
+                service, lab, key = self.replay('guard', version)
+                item = old_snapshot('guard', version)
                 store = service.store
                 store.write('notified-' + key, item['notified'])
                 service.cache = catalog.Catalog(store.durable)
@@ -450,10 +463,24 @@ class Original065(unittest.TestCase):
 
 class Interrupted067(unittest.TestCase):
     def test_saved_rollback_and_running_target_from_original_workers(self):
+        self.interrupted('0.6.7')
+
+    def test_068_saved_rollback_and_running_target_from_original_workers(self):
+        self.interrupted('0.6.8')
+
+    def test_068_prepared_child_survives_two_boots_and_interrupted_handover(self):
+        for phase, mode in product(('charged', 'unpaid'), ('plugin', 'pair')):
+            with self.subTest(phase=phase, mode=mode):
+                try:
+                    self.replay(old_snapshot(phase, '0.6.8')[mode], retired=True)
+                finally:
+                    self.doCleanups()
+
+    def interrupted(self, version):
         for phase, mode, retired in product(('rollback', 'reverted'), ('plugin', 'pair'), (True, False)):
             with self.subTest(phase=phase, mode=mode, retired=retired):
                 try:
-                    self.replay(old_snapshot(phase, '0.6.7')[mode], retired)
+                    self.replay(old_snapshot(phase, version)[mode], retired)
                 finally:
                     self.doCleanups()
 
@@ -484,6 +511,12 @@ class Interrupted067(unittest.TestCase):
         f.outcomes = []
         runtime = saved['runtime']
         job = saved['journal-job']['payload']
+        child = job if 'parent' in job else None
+        if child:
+            job = child['parent']
+            self.assertEqual(child['phase'], 'prepared')
+            self.assertEqual(saved['gate'], child['gate'])
+            f.gate.saved, f.gate.loaded = saved['gate'], None
         self.assertEqual(saved['actions'], ['write', 'apply', 'write'])
         self.assertEqual((lab.values, runtime), (job['old'], job['target']))
         self.assertNotEqual(lab.values, runtime)
@@ -506,7 +539,7 @@ class Interrupted067(unittest.TestCase):
             if retired:
                 result['version'] = 'b' * 64
                 for relay in result['relays']:
-                    if relay['hostname'] == job['current'][1]:
+                    if relay['hostname'] == job['current'][0 if child else 1]:
                         relay['active'] = False
             return result
 
@@ -517,7 +550,7 @@ class Interrupted067(unittest.TestCase):
             for path in store.run.glob('*.json'):
                 path.unlink()
             service.tick(boot=True)
-            self.assertEqual(len(queued), int(boot == 0))
+            self.assertEqual(len(queued), 0 if child else int(boot == 0))
             if queued:
                 worker = queued.pop()
                 service.worker(worker)
@@ -526,7 +559,12 @@ class Interrupted067(unittest.TestCase):
             self.assertEqual(store.read(key)['good'], saved['state']['good'])
             self.assertEqual(store.read(key).get('backoff'), saved['state'].get('backoff'))
             self.assertEqual(store.read(key)['blocked'], saved['state']['blocked'])
-            if retired:
+            if child:
+                self.assertEqual(store.read('journal-' + key), saved['journal-job'])
+                self.assertEqual(store.read(key)['critical_tx'], saved['state']['critical_tx'])
+                self.assertEqual((lab.values, runtime), (job['old'], job['target']))
+                self.assertFalse(lab.actions + getattr(lab, 'exchanges', []))
+            elif retired:
                 self.assertEqual(f.gate.status(None), 'loaded')
                 self.assertEqual(f.gate.states, {'C/tcp'})
                 self.assertEqual(store.read('journal-' + key)['payload']['next_rev'], job['next_rev'])
@@ -537,6 +575,33 @@ class Interrupted067(unittest.TestCase):
                 self.assertEqual(len(getattr(lab, 'exchanges', [])), int(active['quantum']))
                 self.assertEqual(runtime, job['old'])
                 self.assertFalse(store.read('journal-' + key))
+        if child:
+            write = store.write
+
+            def interrupt(name, value, volatile=False):
+                write(name, value, volatile)
+                if name == key and value.get('critical_tx') == job['next_rev']:
+                    self.assertEqual(f.gate.status(None), 'loaded')
+                    raise base.Crash()
+
+            args = key, saved['rev']
+            with patch.object(store, 'write', interrupt), self.assertRaises(base.Crash):
+                service.resume_journal(*args)
+            self.assertEqual(store.read('journal-' + key), saved['journal-job'])
+            f.gate.loaded = None
+            f.gate.states.add('A/tcp')
+            service.resume_journal(*args)
+            with self.assertRaisesRegex(ValueError, 'blocked'):
+                service.resume_journal(*args)
+            self.assertEqual(f.gate.status(None), 'loaded')
+            self.assertEqual(f.gate.states, {'C/tcp'})
+            self.assertEqual(store.read(key)['critical_tx'], job['next_rev'])
+            self.assertEqual(store.read(key).get('backoff'), saved['state'].get('backoff'))
+            self.assertEqual(store.read('journal-' + key)['payload']['abandoned_child'], child['next_rev'])
+            self.assertNotEqual(service.inspect_journal(*args)['challenge'], saved['challenge'])
+            self.assertEqual((lab.values, runtime), (job['old'], job['target']))
+            self.assertFalse(lab.actions + getattr(lab, 'exchanges', []))
+            self.assertNotIn('release', f.gate.trace)
         if retired:
             lab.now = max(saved['state']['blocked'].values()) + 1
             service.resume_journal(key, saved['rev'])

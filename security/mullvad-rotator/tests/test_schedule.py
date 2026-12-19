@@ -6,6 +6,8 @@ from email.utils import formatdate
 import errno
 from io import BytesIO
 import os
+import tempfile
+import time
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -15,7 +17,7 @@ from zoneinfo import ZoneInfo
 import test_engine as tx
 import catalog
 import health
-from main import TIMEOUT
+from main import Service, TIMEOUT
 from test_selection import Reply, Transport
 
 
@@ -460,6 +462,491 @@ class Schedule(unittest.TestCase):
         self.service.tick()
         self.assertEqual(self.service.index()['catalog']['retry_at'], self.lab.now + 490)
         self.assertFalse(self.f.jobs)
+
+    def limited_request(self, *, header='7200', exception=False, latency=0):
+        self.lab.now = epoch('2026-07-07T04:00')
+        cache = self.watchdog_cache()
+        cache.publish = self.service.publish_refresh
+        headers = {'Retry-After': header}
+        response = Reply(status=429)
+        response.headers = headers
+        cache.opener.response = HTTPError(catalog.URL, 429, '', headers, BytesIO()) if exception else response
+        send = cache.opener.open
+
+        def delayed(*args, **kwargs):
+            self.lab.now += latency
+            return send(*args, **kwargs)
+
+        cache.opener.open = delayed
+        return cache, self.service.request('refresh', {})['job']
+
+    def next_service(self, cache):
+        # A new worker shares the runtime directory. A reboot would remove it.
+        self.service = Service(self.f.store, backend=self.lab.native, probes=self.lab, clock=lambda: self.lab.now,
+                               spawn=self.f.jobs.append, audit=self.lab.audit)
+        self.service.cache.opener = cache.opener
+
+    def check_429_wait(self, cache, deadline, manual):
+        self.lab.now += 60
+        self.service.tick()
+        self.assertEqual(len(self.jobs('watchdog')), 1)
+        self.assertEqual(self.service.index()['catalog']['manual_after'], deadline)
+        if manual:
+            with self.assertRaisesRegex(ValueError, 'catalog_rate_limit'):
+                self.service.request('refresh', {})
+        else:
+            self.lab.now += 900
+            self.service.tick()
+        self.assertFalse(self.jobs('refresh'))
+        self.assertEqual(cache.opener.calls, 1)
+        self.assertFalse(cache.cache.exists())
+        self.assertIsNone(self.service.index()['catalog']['last_success'])
+
+    def test_normal_after_429(self):
+        for manual in (False, True):
+            with self.subTest(manual=manual):
+                if manual:
+                    self.setUp()
+                cache, job = self.limited_request()
+                self.worker('refresh', 'catalog_rate_limit')
+                self.check_429_wait(cache, self.lab.now + 7200, manual)
+
+    @contextmanager
+    def durable_outage(self, error):
+        write = self.f.store.write
+
+        def full(key, value, *args):
+            if key == 'refresh' and value.get('status') == 'failed':
+                raise OSError(error, 'durable write unavailable')
+            write(key, value, *args)
+
+        with patch.object(self.f.store, 'write', full), patch('main.notify'), \
+                patch('catalog._atomic', side_effect=OSError(error, 'retry unavailable')):
+            yield
+
+    def test_full_durable_volume_during_429(self):
+        for manual in (False, True):
+            for error in (errno.EROFS, errno.ENOSPC):
+                with self.subTest(manual=manual, error=error):
+                    self.setUp()
+                    cache, job = self.limited_request(exception=manual, latency=8)
+                    deadline = self.lab.now + 8 + 7200
+                    with self.durable_outage(error):
+                        self.worker('refresh', 'internal_error')
+                    self.assertFalse(cache.backoff.exists())
+                    self.assertEqual(self.f.store.read('refresh')['status'], 'running')
+                    self.next_service(cache)
+                    self.check_429_wait(cache, deadline, manual)
+                    self.assertEqual(self.f.store.read('refresh')['backoff'], deadline)
+                    self.restart()
+                    self.service.cache = catalog.Catalog(self.f.store.durable, cache.opener,
+                                                         publish=self.service.publish_refresh)
+                    self.lab.now = deadline - 1
+                    self.service.tick(boot=True)
+                    with self.assertRaisesRegex(ValueError, 'catalog_rate_limit'):
+                        self.service.request('refresh', {})
+                    self.assertFalse(self.jobs('refresh'))
+                    self.lab.now = deadline
+                    self.service.tick()
+                    self.service.tick()
+                    queued = self.service.request('refresh', {})['job']
+                    self.lab.now += 1
+                    self.service.tick()
+                    self.assertEqual(self.jobs('refresh'), [queued])
+                    cache.opener.response = Reply()
+                    self.worker('refresh')
+                    self.assertEqual(cache.opener.calls, 2)
+
+    def test_one_transient_lease_read_failure_after_429(self):
+        for key in ('refresh', 'queue-catalog'):
+            for exception in (False, True):
+                with self.subTest(key=key, exception=exception):
+                    self.setUp()
+                    cache, job = self.limited_request(exception=exception, latency=8)
+                    deadline = self.lab.now + 8 + 7200
+                    read = self.f.store.read
+                    missed = []
+
+                    def transient(name, *args):
+                        if name == key and cache.opener.calls and not missed:
+                            missed.append(name)
+                            self.lab.now += 15
+                            raise OSError(errno.EIO, 'metadata unavailable')
+                        return read(name, *args)
+
+                    with patch.object(self.f.store, 'read', transient):
+                        self.worker('refresh', 'catalog_rate_limit')
+                    self.assertEqual(missed, [key])
+                    self.assertEqual(self.f.store.read('refresh')['backoff'], deadline)
+                    self.check_429_wait(cache, deadline, True)
+
+    def test_429_cannot_outlive_a_reassigned_catalogue_slot(self):
+        for status, bound in ((200, False), (429, False), (200, True), (429, True)):
+            with self.subTest(status=status, bound=bound):
+                self.setUp()
+                cache = self.watchdog_cache()
+                if bound:
+                    cache.publish = self.service.publish_refresh
+                job = self.service.request('refresh', {})['job']
+                slot = self.f.store.read('queue-catalog', True)
+                replacement = dict(slot, id=str(uuid.uuid4()))
+
+                def reassigned(*args, **kwargs):
+                    self.f.store.write('queue-catalog', replacement, True)
+                    return Reply(status=status)
+
+                cache.opener.open = reassigned
+                self.worker('refresh', 'job_state')
+                self.assertEqual(self.f.store.read('queue-catalog', True), replacement)
+                marker = self.f.store.read('refresh')
+                self.assertEqual((marker['status'], marker['job']), ('running', job))
+                self.assertFalse(cache.backoff.exists() or cache.cache.exists())
+                self.assertFalse(list(self.f.store.run.glob('retry-*')))
+
+    def test_429_after_each_publication_or_transfer_crash(self):
+        for stop in ('retry', 'volatile', 'completion', 'handoff', 'unlink'):
+            with self.subTest(stop=stop):
+                self.setUp()
+                cache, job = self.limited_request()
+                deadline = self.lab.now + 7200
+                store, key = self.f.store, 'retry-' + job
+                atomic, write = catalog._atomic, store.write
+
+                def publish(path, data):
+                    if stop == 'retry':
+                        atomic(path, data)
+                        raise tx.Crash()
+                    raise OSError(errno.ENOSPC, 'retry unavailable')
+
+                def interrupt(name, value, *args):
+                    write(name, value, *args)
+                    if name == key and value and stop == 'volatile':
+                        raise tx.Crash()
+                    if name == 'refresh' and value['status'] == 'failed' and stop in ('completion', 'handoff'):
+                        raise tx.Crash()
+                    if name == key and value is None and stop == 'unlink':
+                        raise tx.Crash()
+
+                if stop == 'handoff':
+                    with self.durable_outage(errno.ENOSPC):
+                        self.worker('refresh', 'internal_error')
+                    with patch.object(store, 'write', interrupt), self.assertRaises(tx.Crash):
+                        self.service.tick()
+                else:
+                    with patch('catalog._atomic', publish), patch.object(store, 'write', interrupt), \
+                            self.assertRaises(tx.Crash):
+                        self.service.worker(job)
+                store.write('job-' + job, None, True)
+                self.next_service(cache)
+                self.lab.now += 60
+                if stop not in ('retry', 'unlink'):
+                    self.assertEqual(store.read(key, True), dict(job=job, backoff=deadline))
+                    self.assertEqual(store.path(key, True).stat().st_mode & 0o777, 0o600)
+                with patch.object(store, 'write', side_effect=AssertionError('status wrote a file')):
+                    meta = self.service.index()['catalog']
+                    self.assertEqual((meta['manual_after'], meta['retry_at']), (deadline, deadline))
+                self.service.tick()
+                self.assertFalse(store.path(key, True).exists())
+                marker = store.read('refresh')
+                self.assertEqual((marker['status'], marker['backoff'], len(marker['failures'])),
+                                 ('failed', deadline, 1))
+                self.service.tick()
+                self.assertEqual(store.read('refresh'), marker)
+                self.assertEqual(len(self.jobs('watchdog')), 1)
+                self.assertFalse(self.jobs('refresh'))
+                self.assertEqual(cache.opener.calls, 1)
+
+    def test_later_deadline_survives_reconciliation_and_cleanup(self):
+        for source in ('file', 'marker', 'pending'):
+            with self.subTest(source=source):
+                self.setUp()
+                cache, job = self.limited_request()
+                store, key = self.f.store, 'retry-' + job
+                deadline = self.lab.now + 7200
+                later = deadline + 1800
+                with self.durable_outage(errno.EROFS):
+                    self.worker('refresh', 'internal_error')
+                if source == 'file':
+                    cache.backoff.write_text(str(later))
+                elif source == 'marker':
+                    store.write('refresh', dict(store.read('refresh'), backoff=later))
+                with self.marker_failure(errno.ENOSPC), patch('main.notify'):
+                    self.service.tick()
+                    self.assertEqual(store.read(key, True)['backoff'], deadline)
+                    self.assertEqual(self.service.index()['catalog']['manual_after'],
+                                     deadline if source == 'pending' else later)
+                write = store.write
+
+                def extended(name, value, *args):
+                    write(name, value, *args)
+                    if name == 'refresh' and source == 'pending':
+                        write(key, dict(job=job, backoff=later), True)
+
+                with patch.object(store, 'write', extended):
+                    self.service.tick()
+                if source == 'pending':
+                    self.assertEqual(store.read(key, True)['backoff'], later)
+                self.lab.now = deadline
+                with self.assertRaisesRegex(ValueError, 'catalog_rate_limit'):
+                    self.service.request('refresh', {})
+                self.assertEqual(store.read('refresh')['backoff'], later)
+                self.assertFalse(store.path(key, True).exists())
+                self.assertEqual(cache.opener.calls, 1)
+
+    def test_429_repeated_metadata_io_holds_request_until_same_lease_readable(self):
+        for key in ('refresh', 'queue-catalog'):
+            with self.subTest(key=key):
+                self.setUp()
+                cache, job = self.limited_request()
+                store, read = self.f.store, self.f.store.read
+                deadline = self.lab.now + 7200
+                missed = []
+
+                def transient(name, *args):
+                    if name == key and cache.opener.calls:
+                        missed.append(name)
+                        raise OSError(errno.EIO, 'metadata unavailable')
+                    return read(name, *args)
+
+                with patch.object(store, 'read', transient), patch('main.notify'):
+                    self.worker('refresh', 'internal_error')
+                    self.assertLessEqual(len(missed), 5)
+                    self.service.tick()
+                    self.assertFalse(self.jobs('refresh'))
+                    self.assertEqual(len(self.jobs('watchdog')), 1)
+                self.assertEqual(store.read('refresh')['status'], 'running')
+                self.assertFalse(cache.backoff.exists())
+                self.next_service(cache)
+                self.check_429_wait(cache, deadline, False)
+                self.assertEqual(store.read('refresh')['backoff'], deadline)
+
+    def test_429_unreadable_runtime_receipt_must_not_block_durable_storage(self):
+        for longer in (False, True):
+            with self.subTest(longer=longer):
+                self.setUp()
+                cache, job = self.limited_request()
+                store, key = self.f.store, 'retry-' + job
+                read = store.read
+                deadline = self.lab.now + 7200
+                missed = []
+
+                def unavailable(name, *args):
+                    if name == key and cache.opener.calls:
+                        if longer and not missed:
+                            store.write(key, dict(job=job, backoff=deadline + 600), True)
+                        missed.append(read('refresh')['status'])
+                        raise OSError(errno.EIO, 'runtime unavailable')
+                    return read(name, *args)
+
+                with patch.object(store, 'read', unavailable):
+                    self.worker('refresh', 'catalog_rate_limit')
+                    # Publication and two completion reads precede the durable
+                    # transition. Only after_refresh reads the failed job.
+                    self.assertEqual(missed, ['running'] * 3 + ['failed'])
+                    self.assertEqual(read('refresh')['backoff'], deadline)
+                    self.service.tick()
+                    self.assertFalse(self.jobs('refresh'))
+                if longer:
+                    self.assertEqual(read(key, True)['backoff'], deadline + 600)
+                    deadline += 600
+                self.next_service(cache)
+                self.check_429_wait(cache, deadline, True)
+                self.assertEqual(read('refresh')['backoff'], deadline)
+
+    def test_429_runtime_read_retry_when_both_durable_writes_fail(self):
+        for fault in (1, 2):
+            with self.subTest(fault=fault):
+                self.setUp()
+                cache, job = self.limited_request(exception=True)
+                store, key = self.f.store, 'retry-' + job
+                read = store.read
+                deadline = self.lab.now + 7200
+                attempts = []
+
+                def transient(name, *args):
+                    if name == key and cache.opener.calls:
+                        attempts.append(name)
+                        if len(attempts) == fault:
+                            raise OSError(errno.EIO, 'runtime unavailable')
+                    return read(name, *args)
+
+                with self.durable_outage(errno.ENOSPC), patch.object(store, 'read', transient):
+                    self.worker('refresh', 'internal_error')
+                self.assertGreaterEqual(len(attempts), fault)
+                self.assertEqual(read(key, True)['backoff'], deadline)
+                self.next_service(cache)
+                self.check_429_wait(cache, deadline, True)
+                self.assertEqual(read('refresh')['backoff'], deadline)
+
+    def test_transient_lease_io_then_different_owner_cannot_publish_429(self):
+        cache, job = self.limited_request()
+        store, read = self.f.store, self.f.store.read
+        replacement = dict(job=str(uuid.uuid4()), status='running')
+        missed = []
+
+        def replaced(name, *args):
+            if name == 'refresh' and cache.opener.calls and not missed:
+                missed.append(name)
+                store.write('refresh', replacement)
+                raise OSError(errno.EIO, 'metadata unavailable')
+            return read(name, *args)
+
+        with patch.object(store, 'read', replaced):
+            self.worker('refresh', 'job_state')
+        self.assertEqual(missed, ['refresh'])
+        self.assertEqual(store.read('refresh'), replacement)
+        self.assertFalse(list(store.run.glob('retry-*')) or cache.backoff.exists())
+        self.assertEqual(cache.opener.calls, 1)
+
+    def test_pending_deadline_rechecked_immediately_before_transport(self):
+        for source in ('pending', 'marker'):
+            with self.subTest(source=source):
+                self.setUp()
+                cache, job = self.limited_request()
+                deadline = self.lab.now + 1800
+                store, read = self.f.store, cache.retry_after
+                added = []
+
+                def renewed(now):
+                    result = read(now)
+                    if not added:
+                        added.append(source)
+                        if source == 'pending':
+                            store.write('retry-' + job, dict(job=job, backoff=deadline), True)
+                        else:
+                            store.write('refresh', dict(store.read('refresh'), backoff=deadline))
+                    return result
+
+                with patch.object(cache, 'retry_after', renewed):
+                    self.worker('refresh', 'catalog_rate_limit')
+                self.assertEqual(added, [source])
+                self.assertEqual(cache.opener.calls, 0)
+                self.assertEqual(store.read('refresh')['backoff'], deadline)
+                self.assertEqual(self.service.index()['catalog']['manual_after'], deadline)
+
+    def test_pending_deadline_is_scoped_validated_and_not_a_permission_to_fetch(self):
+        cache, job = self.limited_request()
+        store, key = self.f.store, 'retry-' + job
+        other = str(uuid.uuid4())
+        until = self.lab.now + 7200
+        with self.durable_outage(errno.EROFS):
+            self.worker('refresh', 'internal_error')
+        other_limit = dict(job=other, backoff=until + 900)
+        store.write('retry-' + other, other_limit, True)
+        for malformed in ({}, dict(job=other, backoff=until), dict(job=job, backoff=True),
+                          dict(job=job, backoff=self.lab.now + catalog.MAX_RETRY + 1)):
+            with self.subTest(malformed=malformed):
+                store.write(key, malformed, True)
+                self.service.tick()
+                self.assertEqual(self.service.index()['catalog']['refresh_error'], 'corrupt_record')
+                self.assertEqual(len(self.jobs('watchdog')), 1)
+                with self.assertRaisesRegex(ValueError, 'corrupt_record'):
+                    self.service.request('refresh', {})
+                self.assertEqual(store.read(key, True), malformed)
+                self.assertEqual(cache.opener.calls, 1)
+        store.write(key, dict(job=job, backoff=until), True)
+        self.service.tick()
+        self.assertEqual(store.read('refresh')['backoff'], until)
+        self.assertEqual(store.read('retry-' + other, True), other_limit)
+
+    def test_429_lost_runtime_before_handoff_does_not_invent_a_deadline(self):
+        cache, job = self.limited_request()
+        with self.durable_outage(errno.ENOSPC):
+            self.worker('refresh', 'internal_error')
+            self.service.tick()
+            self.assertFalse(self.jobs('refresh'))
+            self.assertEqual(self.service.index()['catalog']['manual_after'], self.lab.now + 7200)
+        self.restart()
+        self.service.cache = catalog.Catalog(self.f.store.durable, cache.opener)
+        self.service.tick(boot=True)
+        self.service.tick()
+        meta = self.service.index()['catalog']
+        self.assertNotIn('manual_after', meta)
+        self.assertEqual((meta['refresh_error'], meta['retry_at']), ('timeout', self.lab.now + 300))
+        self.assertEqual(self.f.store.read('refresh')['job'], job)
+        self.assertEqual(len(self.jobs('watchdog')), 1)
+        self.assertFalse(self.jobs('refresh'))
+        self.assertEqual(cache.opener.calls, 1)
+
+    def test_429_new_worker_can_use_the_cache_after_the_original_lease_ends(self):
+        cache, job = self.limited_request()
+        self.worker('refresh', 'catalog_rate_limit')
+        self.next_service(cache)
+        self.service.cache = cache
+        self.lab.now += 7200
+        self.assertNotEqual(self.service.request('refresh', {})['job'], job)
+        cache.opener.response = Reply()
+        self.worker('refresh')
+        self.assertEqual(cache.opener.calls, 2)
+        self.assertEqual(cache.load(self.lab.now)['fetched'], self.lab.now)
+
+    def absolute_429(self, header):
+        for zone in ('UTC', TZ):
+            with self.subTest(zone=zone):
+                try:
+                    with patch.dict(os.environ, {'TZ': zone}):
+                        time.tzset()
+                        self.setUp()
+                        cache, job = self.limited_request(header=header)
+                        deadline = self.lab.now + 21600
+                        self.worker('refresh', 'catalog_rate_limit')
+                        self.lab.now = deadline - 1
+                        self.service.tick()
+                        self.assertEqual((self.service.index()['catalog']['manual_after'] - deadline,
+                                          len(self.jobs('refresh'))), (0, 0))
+                        self.assertEqual(cache.opener.calls, 1)
+                finally:
+                    time.tzset()
+
+    def test_standard_http_date(self):
+        self.absolute_429('Tue, 07 Jul 2026 08:00:00 GMT')
+
+    def test_asctime_http_date(self):
+        self.absolute_429('Tue Jul  7 08:00:00 2026')
+
+    def test_429_http_dates_and_seconds_do_not_depend_on_process_timezone(self):
+        for zone in ('UTC', TZ):
+            try:
+                with patch.dict(os.environ, {'TZ': zone}):
+                    time.tzset()
+                    for day, date, old in (
+                            ('2026-07-07', 'Tue Jul  7 08:00:00 2026', 'Tuesday, 07-Jul-26 08:00:00 GMT'),
+                            ('2026-01-17', 'Sat Jan 17 08:00:00 2026', 'Saturday, 17-Jan-26 08:00:00 GMT'),
+                            ('2026-03-29', 'Sun Mar 29 08:00:00 2026', 'Sunday, 29-Mar-26 08:00:00 GMT'),
+                            ('2026-10-25', 'Sun Oct 25 08:00:00 2026', 'Sunday, 25-Oct-26 08:00:00 GMT')):
+                        deadline = int(datetime.fromisoformat(day + 'T08:00:00+00:00').timestamp())
+                        for header in (formatdate(deadline, usegmt=True), old, date, '28800'):
+                            for latency in (0, 8):
+                                for exception in (False, True):
+                                    with self.subTest(zone=zone, header=header, latency=latency, err=exception):
+                                        with tempfile.TemporaryDirectory() as directory:
+                                            cache = catalog.Catalog(directory, Transport(),
+                                                                    clock=lambda: deadline - 28800 + latency)
+                                            reply = Reply(status=429)
+                                            reply.headers['Retry-After'] = header
+                                            cache.opener.response = (HTTPError(catalog.URL, 429, '', reply.headers,
+                                                                              BytesIO()) if exception else reply)
+                                            with self.assertRaises(catalog.RateLimit) as cm:
+                                                cache.refresh(deadline - 28800)
+                                            expected = deadline + (latency if header.isnumeric() else 0)
+                                            self.assertEqual(cm.exception.deadline, expected)
+                                            self.assertEqual(cache.retry_after(deadline), expected)
+                                            self.assertEqual(cache.opener.calls, 1)
+            finally:
+                time.tzset()
+
+    def test_429_invalid_dates_do_not_gain_an_implicit_timezone(self):
+        now = epoch('2026-07-07T04:00')
+        malformed = ('07 Jul 2026 08:00:00', 'Tue, 07 Jul 2026 08:00:00', 'Tue Jul 7 08:00:00 2026',
+                     'Tue Jul  7 08:00 2026', 'Foo Jul  7 08:00:00 2026', 'Tue Jul  7 08:00:00 2026 trailing',
+                     'Tue, 07 Jul 2026 08:00:00 XYZ', 'Tue Jul 33 08:00:00 2026',
+                     'Tue, 07 Jul 2026 08:00:00 GMT trailing', 'Foo, 07 Jul 2026 08:00:00 GMT',
+                     '07 Jul 2026 08:00:00 GMT', 'Tue, 07 Jul 2026 08:00:00 +0260')
+        for header in malformed:
+            with self.subTest(header=header):
+                self.assertEqual(catalog._delay({'Retry-After': header}, now), now + 900)
+        offset = 'Tue, 07 Jul 2026 10:00:00 +0200'
+        self.assertEqual(catalog._delay({'Retry-After': offset}, now), now + 21600)
 
     def test_rate_limit_at_receipt_and_exact_day_boundary_after_boot(self):
         for exception in (False, True):

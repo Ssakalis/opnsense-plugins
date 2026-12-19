@@ -37,6 +37,199 @@ class NotificationFlow(unittest.TestCase):
         self.external = self.enterContext(patch.object(n, '_external', return_value=['ntfy']))
         self.log = self.enterContext(patch.object(n.syslog, 'syslog'))
 
+    def check_initial(self, guard, local_fault=False, external_fault=False):
+        from test_guard_transaction import GuardChanges
+
+        case = GuardChanges()
+        self.addCleanup(case.doCleanups)
+        case.setUp()
+        case.enable_alerts()
+        t = case.t
+        key = ('bell-' if guard else 'bell-catalog-') + t.key
+        reason = 'guard_unconfirmed' if guard else 'catalog_network'
+        initial = t.lab.now
+        hits = []
+        write = t.store.write
+
+        def once(name, data, *args):
+            if local_fault and name == key and not hits:
+                hits.append(name)
+                raise OSError('private notice details')
+            write(name, data, *args)
+
+        self.external.reset_mock()
+        self.external.side_effect = TimeoutError('private message') if external_fault else None
+        with patch.object(t.store, 'write', once):
+            if guard:
+                case.failure = 'partial'
+                self.assertEqual(case.guard_worker(False)['error'], reason)
+            else:
+                n.dispatch(t.eng(), 'catalog_warning', reason)
+        self.assertEqual(len(hits), int(local_fault))
+        self.external.assert_called_once()
+        channels, message = self.external.call_args.args
+        self.assertEqual(channels, ['ntfy'])
+        self.assertEqual(message, dict(event='problem', time=initial, reason=reason,
+                                       profile=t.key[:8], message='Attention required (' + reason + ')'))
+        failed = (['native'] if local_fault else []) + (['ntfy'] if external_fault else [])
+        status = dict(event='problem', time=initial, failed=failed,
+                      delivered=[x for x in ('native', 'ntfy') if x not in failed])
+        self.assertEqual(n.status(t.eng()), status)
+        self.assertEqual(bool(t.store.read(key, True)), not local_fault)
+        with patch.object(t.lab, 'load', side_effect=ValueError('catalog_missing')):
+            for boot in (False, True):
+                if boot:
+                    case.restart()
+                for i in range(2):
+                    t.lab.now += 60
+                    t.service.tick(boot=boot and not i)
+                    self.assertEqual(t.store.read(key, True), message)
+                    self.assertEqual(n.status(t.eng()), status)
+                    self.external.assert_called_once()
+        self.assertNotIn('private', str(self.log.call_args_list))
+
+    def test_control_guard(self):
+        self.check_initial(True)
+
+    def test_control_catalog(self):
+        self.check_initial(False)
+
+    def test_guard_lost_initial_native_write(self):
+        self.check_initial(True, local_fault=True)
+
+    def test_catalog_lost_initial_native_write(self):
+        self.check_initial(False, local_fault=True)
+
+    def test_external_only_failure_and_simultaneous_channel_failures(self):
+        for guard in (True, False):
+            for native in (True, False):
+                with self.subTest(guard=guard, native=native):
+                    self.check_initial(guard, native, True)
+
+    def test_delivery_attempts_match_requested_channels_and_selection(self):
+        self.p['notify_channels'] = ['native']
+        self.assertEqual(n.dispatch(self.eng, 'watchdog', 'timeout')['delivered'], ['native'])
+        self.external.assert_not_called()
+        self.p['notify_channels'] = ['ntfy']
+        self.assertEqual(n.dispatch(self.eng, 'catalog_warning', 'catalog_network')['delivered'], ['ntfy'])
+        self.external.assert_called_once()
+        self.assertFalse(self.eng.store.read(n._catalog_bell(self.eng), True))
+        self.p.update(notify_events=[], notify_channels=['native', 'ntfy'])
+        self.assertEqual(n.dispatch(self.eng, 'watchdog', 'wan_down'), {})
+        self.external.assert_called_once()
+        self.assertNotIn('native', n.status(self.eng)['failed'])
+        self.eng.row['paused'] = True
+        self.assertFalse(n.dispatch(self.eng, 'watchdog', 'failed'))
+        self.external.assert_called_once()
+
+    def test_test_and_summary_delivery_preserve_priority_when_native_fails(self):
+        self.p['notify_summary'] = 'daily'
+        self.now = int(datetime.datetime(2027, 3, 28, 8, tzinfo=ZoneInfo(ZONE)).timestamp())
+        n.dispatch(self.eng, 'watchdog', 'timeout')
+        bell = n._bell(self.eng)
+        original = self.eng.store.read(bell, True)
+        write = self.eng.store.write
+
+        def readonly(name, *args):
+            if name == bell:
+                raise PermissionError
+            return write(name, *args)
+
+        for action in ('notify_test', 'summary'):
+            with self.subTest(action=action), patch.object(self.eng.store, 'write', readonly):
+                self.external.reset_mock()
+                result = n.dispatch(self.eng, action, zone=ZONE)
+                self.assertEqual(result['delivered'], ['ntfy'])
+                self.assertEqual(result['failed'], ['native'])
+                self.assertEqual(result, n.status(self.eng))
+                self.assertEqual(self.eng.store.read(bell, True), original)
+                self.external.assert_called_once()
+
+    def test_incident_write_and_result_write_failures_are_distinct(self):
+        from test_engine import Crash
+
+        for fault in ('mark', 'marked', 'sent', 'result'):
+            with self.subTest(fault=fault):
+                n.clear(self.eng)
+                self.external.reset_mock()
+                self.eng.guard_pending = lambda: False
+                self.eng.journal = 'journal-' + self.eng.key
+                self.eng.catalog = SimpleNamespace(load=lambda now: (_ for _ in ()).throw(ValueError()))
+                write = self.eng.store.write
+
+                def interrupt(key, data, *args):
+                    if key == n._key(self.eng):
+                        if fault == 'mark':
+                            raise PermissionError
+                        if 'last' in data:
+                            if fault == 'sent':
+                                raise Crash()
+                            if fault == 'result':
+                                raise OSError
+                    write(key, data, *args)
+                    if key == n._key(self.eng) and fault == 'marked':
+                        raise Crash()
+
+                with patch.object(self.eng.store, 'write', interrupt):
+                    if fault in ('marked', 'sent'):
+                        with self.assertRaises(Crash):
+                            n.dispatch(self.eng, 'catalog_warning', 'catalog_network')
+                    else:
+                        self.assertFalse(n.dispatch(self.eng, 'catalog_warning', 'catalog_network'))
+                self.assertEqual(self.external.call_count, int(fault in ('sent', 'result')))
+                self.assertFalse(n.status(self.eng))
+                for _ in range(2):
+                    n.reconcile(self.eng)
+                self.assertEqual(bool(self.eng.store.read(n._catalog_bell(self.eng), True)), fault != 'mark')
+                self.assertEqual(self.external.call_count, int(fault in ('sent', 'result')))
+
+    def test_missing_manual_result_reports_failure_and_retains_cooldown(self):
+        write = self.eng.store.write
+
+        def lose_result(key, data, *args):
+            if key == n._key(self.eng) and 'last' in data:
+                raise OSError
+            write(key, data, *args)
+
+        with patch.object(self.eng.store, 'write', lose_result), self.assertRaisesRegex(ValueError, 'notify_failed'):
+            n.dispatch(self.eng, 'notify_test')
+        self.assertFalse(n.status(self.eng))
+        with self.assertRaisesRegex(ValueError, 'notify_cooldown'):
+            n.dispatch(self.eng, 'notify_test')
+        self.external.assert_called_once()
+
+    def test_failed_local_change_replaces_only_the_previous_ordinary_problem(self):
+        self.eng.guard_pending = lambda: False
+        self.eng.journal = 'journal-' + self.eng.key
+        bell = n._bell(self.eng)
+        store = self.eng.store
+        write = store.write
+
+        def unavailable(name, *args):
+            if name == bell:
+                raise OSError
+            write(name, *args)
+
+        n.dispatch(self.eng, 'watchdog', 'tunnel_unresponsive')
+        previous = store.read(bell, True)
+        self.now += 60
+        with patch.object(store, 'write', unavailable):
+            status = n.dispatch(self.eng, 'watchdog', 'exit_mismatch')
+        self.assertEqual(status['failed'], ['native'])
+        self.assertEqual(status['delivered'], ['ntfy'])
+        self.assertEqual(store.read(bell, True), previous)
+        for reason in ('guard_unconfirmed', 'gate_states', 'tunnel_unresponsive'):
+            with self.subTest(reason=reason):
+                old = dict(previous, reason=reason)
+                write(bell, old, True)
+                for _ in range(3):
+                    self.now += 60
+                    n.reconcile(self.eng)
+                    expected = self.external.call_args.args[1] if reason == 'tunnel_unresponsive' else old
+                    self.assertEqual(store.read(bell, True), expected)
+                    self.assertEqual(n.status(self.eng), status)
+                    self.assertEqual(self.external.call_count, 2)
+
     def test_strict_options_and_default_silence(self):
         self.assertFalse(n.validate({}))
         for invalid in [dict(notify_channels=['native'] * 2), dict(notify_channels=['https://example.org']),

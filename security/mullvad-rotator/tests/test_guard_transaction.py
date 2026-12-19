@@ -657,3 +657,196 @@ class GuardChanges(unittest.TestCase):
                 notifications.reconcile(eng)
                 self.assertEqual(t.store.read(guard, True), original[guard])
                 self.assertEqual(sent.call_count, 2)
+
+    def close_with_fault(self, fault=None, watch=False):
+        import notifications
+
+        self.enable_alerts()
+        t = self.t
+        sent = self.enterContext(patch('notifications._external', return_value=['ntfy']))
+        if watch:
+            notifications.dispatch(t.eng(), 'watchdog', error='tunnel_unresponsive')
+            t.lab.now += 30
+        bell, notice, catalog = 'bell-' + t.key, 'notified-' + t.key, 'bell-catalog-' + t.key
+        prior = t.store.read(bell, True)
+        notifications.dispatch(t.eng(), 'catalog_warning', error='catalog_network')
+        other = t.store.read(catalog, True)
+        t.lab.now += 30
+        self.failure = 'partial'
+        self.assertEqual(self.guard_worker(False)['error'], 'guard_unconfirmed')
+        self.assertEqual(t.store.read(bell, True)['reason'], 'guard_unconfirmed')
+        self.assertTrue(t.store.read(notice)['guard'])
+        self.failure = None
+        t.lab.now += 60
+        write = t.store.write
+        failed = []
+
+        def once(key, data, *args):
+            if not failed and ((fault == 'unlink' and key == bell and data is None)
+                               or (fault == 'persist' and key == notice and 'guard' not in data)
+                               or (fault == 'rebuild' and key == bell and data == prior)):
+                failed.append(key)
+                raise PermissionError
+            write(key, data, *args)
+
+        with patch.object(t.store, 'write', once):
+            self.assertEqual(self.guard_worker(True)['status'], 'done')
+        self.assertEqual(len(failed), int(bool(fault)))
+        self.assertTrue(self.confirmed())
+        self.assertFalse(t.eng().guard_pending())
+        self.assertEqual(t.eng().state['guard_status'], 'restored')
+        self.assertEqual(sent.call_count, 2 + int(watch))
+        return sent, prior, other
+
+    def check_close(self, fault=None, watch=False):
+        for boot in (False, True):
+            with self.subTest(boot=boot):
+                if boot:
+                    self.fresh()
+                sent, prior, other = self.close_with_fault(fault, watch)
+                t = self.t
+                calls = self.calls.copy()
+                if boot:
+                    self.restart()
+                with patch.object(t.lab, 'load', side_effect=ValueError('catalog_missing')):
+                    for i in range(3):
+                        t.lab.now += 60
+                        t.service.tick(boot=boot and not i)
+                        self.assertFalse(t.eng().guard_pending())
+                        self.assertEqual(t.store.read('bell-catalog-' + t.key, True), other)
+                        self.assertEqual(t.store.read('bell-' + t.key, True), prior)
+                        state = t.store.read('notified-' + t.key)
+                        self.assertNotIn('guard', state)
+                        self.assertEqual(state.get('problem'), prior.get('reason'))
+                        self.assertFalse(t.store.read('closed-guard-' + t.key))
+                self.assertEqual(sent.call_count, 2 + int(watch))
+                self.assertEqual(self.calls, calls)
+
+    def test_control_close(self):
+        self.check_close()
+
+    def test_control_close_with_watchdog(self):
+        self.check_close(watch=True)
+
+    def test_remove_after_local_unlink_error(self):
+        self.check_close('unlink')
+
+    def test_reconcile_after_durable_cleanup_failure(self):
+        self.check_close('persist')
+
+    def test_restore_prior_warning_after_transient_write_error(self):
+        self.check_close('rebuild', True)
+
+    def test_cleanup_retries_only_the_still_open_local_incident(self):
+        import notifications
+
+        for mode in ('paused', 'external', 'deselected', 'resolved', 'release', 'remove', 'disabled', 'retry',
+                     'release_fault', 'clear_fault'):
+            with self.subTest(mode=mode):
+                self.fresh()
+                sent, prior, other = self.close_with_fault('rebuild', True)
+                t = self.t
+                eng = t.eng()
+                receipt = 'closed-guard-' + t.key
+                self.assertTrue(t.store.read(receipt))
+                self.assertFalse(t.store.read('bell-' + t.key, True))
+                if mode == 'paused':
+                    eng.row['paused'] = True
+                elif mode == 'external':
+                    eng.row['active']['notify_channels'] = ['ntfy']
+                elif mode == 'deselected':
+                    eng.row['active']['notify_events'] = ['recovery']
+                elif mode == 'resolved':
+                    eng.live['watchdog'] = dict(status='healthy')
+                    self.assertEqual(notifications.dispatch(eng, 'watchdog')['event'], 'recovery')
+                elif mode in ('release', 'remove'):
+                    notifications.dispatch(eng, mode)
+                elif mode.endswith('_fault'):
+                    write = t.store.write
+
+                    def blocked(key, value, volatile=False):
+                        if key == receipt:
+                            raise OSError
+                        write(key, value, volatile)
+
+                    with patch.object(t.store, 'write', blocked):
+                        notifications.dispatch(eng, mode.split('_')[0])
+                    self.assertTrue(t.store.read(receipt))
+                    self.assertFalse(t.store.read('notified-' + t.key))
+                    self.assertFalse(t.store.read('bell-catalog-' + t.key, True))
+                elif mode == 'disabled':
+                    eng.row['active']['notify_channels'] = []
+                else:
+                    with patch.object(t.store, 'write', side_effect=OSError):
+                        notifications.reconcile(eng)
+                        notifications.reconcile(eng)
+                    self.assertTrue(t.store.read(receipt))
+                with patch.object(t.lab, 'load', side_effect=ValueError('catalog_missing')):
+                    notifications.reconcile(eng)
+                    notifications.reconcile(eng)
+                self.assertFalse(t.store.read(receipt))
+                alarm = t.store.read('bell-' + t.key, True)
+                if mode == 'retry':
+                    self.assertEqual(alarm, prior)
+                elif mode == 'resolved':
+                    self.assertEqual(alarm['event'], 'recovery')
+                else:
+                    self.assertFalse(alarm)
+                self.assertEqual(sent.call_count, 3 + int(mode == 'resolved'))
+
+    def test_deferred_watchdog_restore_keeps_intervening_secondary_notice(self):
+        import notifications
+
+        for action in ('notify_test', 'summary'):
+            with self.subTest(action=action):
+                self.fresh()
+                sent, prior, other = self.close_with_fault('rebuild', True)
+                t = self.t
+                eng = t.eng()
+                if action == 'summary':
+                    eng.row['active']['notify_summary'] = 'daily'
+                    t.lab.now = (t.lab.now // 86400 + 1) * 86400 + 8 * 3600
+                result = notifications.dispatch(eng, action)
+                bell = 'bell-' + t.key
+                secondary = t.store.read(bell, True)
+                self.assertEqual(secondary['event'], 'test' if action == 'notify_test' else 'summary')
+                with patch.object(t.lab, 'load', side_effect=ValueError('catalog_missing')):
+                    for _ in range(3):
+                        notifications.reconcile(t.eng())
+                        self.assertEqual(t.store.read(bell, True), dict(prior, notice=secondary))
+                        self.assertEqual(t.store.read('bell-catalog-' + t.key, True), other)
+                        self.assertEqual(t.store.read('notified-' + t.key)['last'], result)
+                        self.assertEqual(sent.call_count, 4)
+
+    def test_close_receipt_requires_valid_profile_and_exact_transaction(self):
+        import notifications
+        from guardops import checksum
+
+        sent, _, _ = self.close_with_fault('unlink')
+        t = self.t
+        key = 'closed-guard-' + t.key
+        receipt = t.store.read(key)
+        payload = receipt['payload']
+        notice = 'notified-' + t.key
+        bell = 'bell-' + t.key
+        original = t.store.read(notice)
+        alarm = t.store.read(bell, True)
+        with patch.object(t.lab, 'load', side_effect=ValueError('catalog_missing')):
+            for invalid in ({'digest': 'invalid'}, {'id': 'wrong'}, {'time': 'unknown'}, {'restore': 'a' * 32}):
+                with self.subTest(invalid=invalid):
+                    data = payload | invalid
+                    t.store.write(key, dict(payload=data, digest=invalid.get('digest', checksum(data))))
+                    notifications.reconcile(t.eng())
+                    self.assertEqual(t.store.read(bell, True), alarm)
+                    self.assertEqual(t.store.read(notice), original)
+            t.store.write(key, receipt)
+            self.failure = 'partial'
+            # Force an independent transaction in the very same second as the first warning.
+            t.lab.now = alarm['time']
+            self.assertEqual(self.guard_worker(False)['error'], 'guard_unconfirmed')
+            current = t.store.read(notice)['guard']
+            self.assertNotEqual(current['tx'], original['guard']['tx'])
+            notifications.reconcile(t.eng())
+            self.assertEqual(t.store.read(notice)['guard'], current)
+            self.assertEqual(t.store.read(bell, True), alarm)
+            self.assertEqual(sent.call_count, 3)

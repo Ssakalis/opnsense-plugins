@@ -17,6 +17,7 @@ import urllib.error
 import urllib.request
 import zlib
 from contextlib import nullcontext, suppress
+from datetime import timezone
 from pathlib import Path
 
 URL = 'https://api.mullvad.net/www/relays/all'
@@ -192,6 +193,15 @@ def valid_backoff(value, now):
     return value if type(value) is int and 0 <= value <= now + MAX_RETRY else 0
 
 
+_DAY = r'(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)'
+_MONTH = r'(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)'
+_TIME = r'[0-9]{2}:[0-9]{2}:[0-9]{2}'
+_ASCTIME = re.compile(rf'{_DAY} {_MONTH} [ 0-9][0-9] {_TIME} [0-9]{{4}}')
+_DATED = re.compile(rf'(?:{_DAY}, [0-9]{{2}} {_MONTH} [0-9]{{4}}|'
+                    rf'(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), [0-9]{{2}}-{_MONTH}-[0-9]{{2}})'
+                    rf' {_TIME} (?:[A-Za-z]{{1,5}}|[+-][0-9]{{2}}[0-5][0-9])')
+
+
 def _delay(headers, now):
     value = (headers or {}).get('Retry-After')
     retry = value.strip(' \t') if isinstance(value, str) else ''
@@ -199,7 +209,17 @@ def _delay(headers, now):
         if re.fullmatch('[0-9]+', retry):
             delay = int(retry)
         else:
-            delay = int(email.utils.parsedate_to_datetime(retry).timestamp()) - now
+            # The mail parser also accepts incomplete dates and unknown zones.
+            # Only the obsolete HTTP asctime form omits its UTC offset.
+            asctime = _ASCTIME.fullmatch(retry)
+            if not asctime and not _DATED.fullmatch(retry):
+                raise ValueError
+            date = email.utils.parsedate_to_datetime(retry)
+            if asctime:
+                date = date.replace(tzinfo=timezone.utc)
+            elif date.tzinfo is None:
+                raise ValueError
+            delay = int(date.timestamp()) - now
     except (OSError, OverflowError, TypeError, ValueError):
         delay = RETRY_RECOVERY
     if delay > MAX_RETRY:
@@ -227,6 +247,7 @@ class Catalog:
         self.opener = opener
         self.publish = publish
         self.clock = clock
+        self.before_download = None
 
     def _read_retry(self, now):
         # A missing file is normal. Malformed contents, inaccessible storage
@@ -272,13 +293,14 @@ class Catalog:
         def rate_limit(headers):
             received = self.clock() if self.clock else now
             until = _delay(headers, received)
-            with self.publish() as backoff:
-                # Another writer may have extended the deadline during HTTP.
-                # Only a leased repair may replace unreadable or damaged data.
-                current = self.retry_after(self.clock() if self.clock else now)
-                until = max(until, current or 0, backoff or 0)
-                if current is not None and current < until:
-                    with suppress(OSError):
+            # An I/O error entering publication must not turn a received
+            # deadline into a network failure. The worker rechecks its lease
+            # at completion. A proven ownership change still aborts publication.
+            with suppress(OSError):
+                with self.publish() as backoff:
+                    current = self.retry_after(self.clock() if self.clock else now)
+                    until = max(until, current or 0, backoff or 0)
+                    if current is not None and current < until:
                         _atomic(self.backoff, str(until).encode())
             raise RateLimit(until) from None
 
@@ -326,6 +348,8 @@ class Catalog:
                 raise ValueError('catalog_retry_invalid')
             if retry > now:
                 raise RateLimit(retry)
+            if self.before_download:
+                self.before_download()
             rows = self._download(now)
             active = [r for r in rows if not r['errors'] and r['active']]
             rejected = sum(bool(r['errors']) for r in rows)

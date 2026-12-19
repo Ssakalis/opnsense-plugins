@@ -109,11 +109,13 @@ class Distribution(unittest.TestCase):
                 repo.check_pq_archive(self.pq_archive(self.root, release, **bad), release)
 
     def test_previous_helper_under_current_name_rejected(self):
-        target = repo.identity("stable", "0.6.8", COMMIT, TREE, companion=True)
-        old = repo.identity("stable", "0.6.7", COMMIT, TREE, companion=True)
-        helper = self.pq_archive(self.root, old).rename(self.root / repo.filename(target, repo.PQ))
-        with self.assertRaises(ValueError):
-            repo.check_pq_archive(helper, target)
+        for previous, version in (("0.6.7", "0.6.8"), ("0.6.8", "0.6.9")):
+            with self.subTest(previous=previous, version=version):
+                target = repo.identity("stable", version, COMMIT, TREE, companion=True)
+                old = repo.identity("stable", previous, COMMIT, TREE, companion=True)
+                helper = self.pq_archive(self.root, old).rename(self.root / repo.filename(target, repo.PQ))
+                with self.assertRaises(ValueError):
+                    repo.check_pq_archive(helper, target)
 
     def test_two_package_snapshot_is_indivisible(self):
         release = self.feed("0.5.0", companion=True)
@@ -310,10 +312,12 @@ class Distribution(unittest.TestCase):
     def test_numeric_version_order_and_prereleases_on_hosts_without_pkg(self):
         order = ["0.6.4", "0.6.5.a999999999", "0.6.5.a1780000000", "0.6.5.a1780000001", "0.6.5",
                  "0.6.6.a1780000000", "0.6.6", "0.6.7.a1780000000", "0.6.7", "0.6.8.a1780000000", "0.6.8",
-                 "0.6.9", "0.6.10", "0.10.0.a1780000000", "0.10.0", "1.0.0"]
+                 "0.6.9.a1780000000", "0.6.9", "0.6.10", "0.10.0.a1780000000", "0.10.0", "1.0.0"]
         keys = list(map(repo.version_key, order))
         self.assertEqual(keys, sorted(set(keys)))
         self.assertEqual(repo.version_key('0.06.05'), repo.version_key('0.6.5'))
+        self.assertEqual(repo.version_key('0.06.09'), repo.version_key('0.6.9'))
+        self.assertGreater(repo.version_key('0.6.9'), repo.version_key('0.6.8'))
         for bad in ('', 'latest', '0.6.5.1', '1.2.3.a100', '0.6.5_1', '0.6.5,1', '1.0.0.rc2', '1.2.3\n'):
             with self.subTest(version=bad), self.assertRaises(ValueError):
                 repo.version_key(bad)
@@ -377,10 +381,18 @@ class Distribution(unittest.TestCase):
         for name in repo.packages(target):
             build(catalogue, target, name)
         repo.run(*builder, "repo", catalogue, self.secret)
-        for previous in ("0.6.3", "0.6.4", "0.6.5", "0.6.6", "0.6.7"):
-            self.assertEqual(repo.run(PKG, "version", "-t", previous, version), "<")
+        predecessors = ("0.6.3", "0.6.4", "0.6.5", "0.6.6", "0.6.7", "0.6.8")
+        self.assertNotIn(version, predecessors)
+        for previous in (*predecessors, version):
+            same_version = previous == version
+            self.assertEqual(repo.run(PKG, "version", "-t", previous, version), "=" if same_version else "<")
             old = repo.identity("stable", previous, "1" * 40, "3" * 40, companion=True)
             archives = {name: build(self.root, old, name) for name in repo.packages(old)}
+            # An equal version does not prove that the installed commit and tree match.
+            mismatch = "annotations mismatch" if same_version else "version or ABI mismatch"
+            for name, archive in archives.items():
+                with self.assertRaisesRegex(ValueError, mismatch):
+                    repo.check_identity(archive, target, name)
             for names in ((repo.PACKAGE,), repo.packages(old)):
                 with self.subTest(previous=previous, requested=names), tempfile.TemporaryDirectory() as tmp:
                     cmd = client(Path(tmp))
@@ -393,14 +405,23 @@ class Distribution(unittest.TestCase):
                         repo.run(*cmd, "register", "-t", "-M", manifest)
                     installed = sorted(name + "|" + previous for name in names)
                     self.assertEqual(sorted(repo.run(*cmd, "query", "%n|%v").splitlines()), installed)
+                    annotations = repo.run(*cmd, "query", "%n|%At=%Av").splitlines()
+                    for name in names:
+                        for tag, value in repo.product(old, name).items():
+                            self.assertIn(f"{name}|{tag}={value}", annotations)
                     repo.run(*cmd, "update", "-f", "-r", repo.NAME)
                     plan = repo.run(*cmd, "upgrade", "-n", "-U", "-r", repo.NAME, *names)
-                    for name in names:
-                        self.assertIn(f"{name}: {previous} -> {version}", plan)
+                    if same_version:
+                        self.assertIn("up to date", plan)
+                        self.assertNotRegex(plan, "UPGRADED| -> ")
+                    else:
+                        for name in names:
+                            self.assertIn(f"{name}: {previous} -> {version}", plan)
                     self.assertNotRegex(plan, "REMOVED|INSTALLED|DOWNGRADED")
                     if repo.PQ not in names:
                         self.assertNotIn(repo.PQ, plan)
                     self.assertEqual(sorted(repo.run(*cmd, "query", "%n|%v").splitlines()), installed)
+                    self.assertCountEqual(repo.run(*cmd, "query", "%n|%At=%Av").splitlines(), annotations)
 
     @unittest.skipUnless(Path(PKG).is_file(), "Optional pkg binary unavailable")
     def test_real_pkg_catalogue_key_and_client(self):
@@ -412,6 +433,8 @@ class Distribution(unittest.TestCase):
                                 ('0.6.5', '0.6.6.a1780000000'), ('0.6.6.a1780000000', '0.6.6'),
                                 ('0.6.6', '0.6.7.a1780000000'), ('0.6.7.a1780000000', '0.6.7'),
                                 ('0.6.7', '0.6.8.a1780000000'), ('0.6.8.a1780000000', '0.6.8'),
+                                ('0.6.8', '0.6.9.a1780000000'), ('0.6.9.a1780000000', '0.6.9'),
+                                ('0.6.9', '0.6.8'), ('0.06.09', '0.6.9'),
                                 ('0.6.8', '0.6.7'), ('0.06.08', '0.6.8'),
                                 ('0.06.07', '0.6.7'), ('0.6.7', '0.6.6'), ('0.6.9', '0.6.10'), ('0.6.05', '0.6.5'),
                                 ('0.6.5.a1780000001', '0.6.5.a1780000000')]:

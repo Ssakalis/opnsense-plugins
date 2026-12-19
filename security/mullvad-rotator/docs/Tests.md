@@ -1,5 +1,24 @@
 # Testbericht für Mullvad Rotator
 
+## 0.6.9 · Wiederanlauf und Teilaktualisierungen
+
+Die unabhängige Prüfung auf CE 26.7.11 und stable/26.7 ergab je Core 85/99 auf `2233710` und 99/99 auf dem Teststand. Die 75 älteren Regressionen bestanden in beiden Läufen. Alle neuen Fälle haben dauerhafte Gegenproben in der regulären Suite. Für die normale Testauswahl sind weder die externe Vergleichssuite noch historische Git-Objekte erforderlich.
+
+| Pfad | 0.6.8 | 0.6.9 | Automatisierte Gegenproben unter `tests/` |
+| --- | ---: | ---: | --- |
+| Clientsperre bei vorbereitetem Ersatz | 2/4 | 4/4 | `test_prepared_gate.py` prüft Filterverlust, Verbindungen, beide Buchungsstände und erneuten Abbruch. |
+| Empfangene Wartefrist | 1/3 | 3/3 | `test_schedule.py` prüft E/A-Fehler, konkurrierende Aufträge und die Grenze vor, bei und nach Ablauf. |
+| HTTP-Datum | 1/2 | 2/2 | `test_schedule.py` prüft historische Formate, UTC und Berlin, Zeitumstellung, Latenz und ungültige Werte. |
+| Bestätigter Filterabschluss | 2/5 | 5/5 | `test_guard_transaction.py` prüft getrennte lokale Fehler, aktuelle Zuordnung und Neustart. |
+| Erstversand | 2/4 | 4/4 | `test_notifications.py` prüft Kanalwahl, Fehlschläge und ungewissen Abschluss ohne erneuten Versand. |
+| Aktive WAN-Werte | 2/6 | 6/6 | `ui.test.cjs` und `mobile.cjs` prüfen Audit und PQ-Paketprüfung mit synthetischen Antworten. |
+
+Mit PHP 8.4 und lokalem pkg bestanden je Core 1.041 reguläre Tests. Die beiden optionalen Live-API-Tests blieben abgeschaltet. Die Python-Fokusgruppe mit `test_prepared_gate` bestand dreimal mit je 266 Tests. Die [reproduzierbaren Daten](Build.md) aus 0.6.8 enthalten beide Buchungsstände eines unterbrochenen Ersatzes für Plugin und Paketpaar.
+
+Die DOM-Tests `ui*.test.cjs` laufen mit gemeinsamen Fixtures in zwei Prozessen. Die bisherigen 134 Namen bleiben je einmal erhalten. 19 weitere Fälle prüfen Teilaktualisierungen und Fokus. Mit Node 24.24.0 und jsdom 26.1.0 bestand der Vorgänger bei Standardgrenze auf beiden Cores, brach jedoch mit 2.048 MiB Old Space nach 132 Fällen ab. Nach Aufteilung und zentraler Fensterbereinigung bestanden je Core alle 153 Fälle mit beiden Grenzen. Das ist eine Messung des Testprozesses. Eine Aussage über den Speicherverbrauch des laufenden Plugins erfordert separate Messungen.
+
+Die zwölf Solver-Pläne verwenden synthetische Pakete. Die zwei zusätzlichen Vergleiche bei gleicher Version prüfen die Herkunft separat. Die [reale Abnahme](Lab.md#abnahme-069) einschließlich echter Hooks, Paketfilter, Kontrollverbindungen und PQ-Sitzung bleibt offen.
+
 ## 0.6.8 · Teststand für die isolierte Abnahme
 
 Auf dem unveränderten Testbranch 0.6.7 (`a73e879`) bestanden sowohl mit CE 26.7.11 als auch mit stable/26.7 jeweils 67 der 75 externen Fälle. Auf dem lokalen 0.6.8-Teststand bestanden auf beiden Core-Ständen jeweils 75. Die 59 bisherigen Fälle blieben grün. Die acht zuvor fehlgeschlagenen Testnamen verteilen sich auf fünf Ursachen.

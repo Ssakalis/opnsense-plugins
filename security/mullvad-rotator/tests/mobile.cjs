@@ -129,7 +129,7 @@ async function run(browser, lang, theme, verified, desktop) {
         api.index.catalog.version = version;
         api.catalog = {...original,version,relays:original.relays.filter(r=>r.hostname!=='test-wg-002')};
     }
-    let changeOnCompletion = false;
+    let changeOnCompletion = false, partial = false;
     page.on('pageerror', e => issues.push(e.message));
     await page.route('**/*', route => {
         const url = new URL(route.request().url()), p = url.pathname;
@@ -146,6 +146,7 @@ async function run(browser, lang, theme, verified, desktop) {
                 result:{'test-wg-002':{ms:30,sent:3,received:3,time:api.index.now}}}});
         }
         if (p === '/api/mullvadrotator/settings/installhelper') {
+            if (partial) return route.fulfill({json:{ok:true,job:uuid(26)}});
             const failed = api.index.quantum_available;
             api.index.quantum_available = !failed;
             api.index.quantum_helper = failed ? 'failed' : 'verified';
@@ -261,6 +262,46 @@ async function run(browser, lang, theme, verified, desktop) {
         issues.push(...(await page.evaluate(inspectLayout,width)).errors.map(e => width+' blocked rotation '+e));
         assert.deepEqual(posts,[request,request]);
         console.log(lang,theme,verified ? 'verified' : 'blocked',width,height,'PQ keyboard');
+
+        // A partial index refresh must clear only the active WAN results.
+        posts.length = 0;
+        partial = true;
+        changeOnCompletion = false;
+        Object.assign(api,responses(true));
+        Object.assign(api.index,{quantum_helper:'verified',quantum_verifiable:true});
+        api.index.profiles[0].state.active_review = api.index.profiles[0].state.audit;
+        await page.reload();
+        await page.locator('#mv_link_rotation').press('Enter');
+        await measure();
+        await sample.waitFor({timeout:4000});
+        const entry = page.locator('#mv_manual_entry');
+        await entry.selectOption('test-wg-004');
+        const action = verified ? check : page.locator('#mv_read_rules');
+        if (verified) {
+            await page.locator('#mv_link_profiles').press('Enter');
+            await name.fill('Still editing');
+            api.index.now = api.index.catalog.fetched + 72*3600 + 1;
+            page.once('dialog',dialog => dialog.accept());
+        } else {
+            await page.locator('#mv_link_routing').press('Enter');
+            api.index.catalog.version = 'b'.repeat(64);
+        }
+        const response = page.waitForResponse(r=>r.url().endsWith('status/index'),{timeout:4000});
+        await action.press('Enter');
+        const fresh = await (await response).json();
+        assert.deepEqual(fresh.catalog,api.index.catalog);
+        assert.equal(fresh.now,api.index.now);
+        await sample.waitFor({state:'detached',timeout:4000});
+        if (!verified) await page.waitForFunction(()=>!document.getElementById('mv_read_rules').disabled,null,{timeout:4000});
+        assert(await action.evaluate(e=>document.activeElement===e),'Partial refresh lost keyboard focus');
+        if (verified) assert.equal(await name.inputValue(),'Still editing');
+        await page.locator('#mv_link_rotation').press('Enter');
+        assert.equal(await entry.inputValue(),'test-wg-004');
+        assert.equal(await page.locator('#mv_entry_samples').count(),0);
+        assert(await page.locator('#mv_rotation').getByText(/19[.,]2 ms/).isVisible());
+        assert.deepEqual(posts,[post,verified ? request : {path:'/api/mullvadrotator/status/audit',
+            body:{id:profile.id,rev:'v1'}}]);
+        console.log(lang,theme,verified ? 'recheck' : 'audit',width,height,'WAN partial');
     } finally {
         await page.close();
     }

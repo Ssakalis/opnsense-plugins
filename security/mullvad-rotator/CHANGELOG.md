@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.9 · client isolation during recovery and reliable retry deadlines
+
+- Verify the original client hold and existing connections before retiring a prepared replacement. Keep the recorded repair budget across interruptions.
+- Retain received catalogue deadlines when a storage path fails. Validate HTTP dates, including the time zone, before accepting an absolute deadline.
+- Restore the previous local alert after a confirmed filter change. Record delivery attempts before contacting selected channels and keep local failures independent.
+- Invalidate stale WAN rows when an audit or helper installation changes the active measurement context.
+
 ## 0.6.8 · interrupted peer rollback and independent catalogue recovery
 
 - Check the saved peer and the running session separately after a rollback. Block the affected client while a return remains unsafe and verify the selected recovery before reopening traffic.

@@ -24,7 +24,7 @@ class UnsignedPair(unittest.TestCase):
     def test_lab_upload_uses_both_verified_filenames_on_the_allowed_push_only(self):
         root = Path(__file__).resolve().parents[1]
         workflow = (root / '.github/workflows/quantum.yml').read_text()
-        branch = "if: github.event_name == 'push' && github.ref == 'refs/heads/test/mullvad-rotator-0.6.8'"
+        branch = "if: github.event_name == 'push' && github.ref == 'refs/heads/test/mullvad-rotator-0.6.9'"
         self.assertEqual(workflow.count(branch), 3)
         steps = workflow.split('      - name: ')[1:]
         lab = [step for step in steps if branch in step]
@@ -37,8 +37,18 @@ class UnsignedPair(unittest.TestCase):
         self.assertIn("Upload the unsigned pair for signing\n        if: inputs.channel != ''\n", workflow)
         for step in lab:
             self.assertEqual([line.strip() for line in step.splitlines() if line.strip().startswith('if:')], [branch])
+            _, event, _, ref, _ = step.splitlines()[1].split("'")
+            allowed = 'refs/heads/test/mullvad-rotator-0.6.9'
+            for trigger in ('push', 'pull_request', 'workflow_dispatch', 'workflow_call'):
+                for source in (allowed, 'refs/heads/test/mullvad-rotator-0.6.8', 'refs/heads/test/other',
+                               'refs/heads/main', 'refs/tags/0.6.9', 'refs/pull/42/merge'):
+                    with self.subTest(step=step.splitlines()[0], event=trigger, ref=source):
+                        self.assertEqual((trigger, source) == (event, ref),
+                                         trigger == 'push' and source == allowed)
         for upload, name in zip(lab[:2], ('lab_plugin', 'lab_pq')):
             self.assertIn('id: ' + name, upload)
+            package = r.PACKAGE if name == 'lab_plugin' else r.PQ
+            self.assertIn('path: out/' + package + '-${{ steps.verify.outputs.version }}.pkg', upload)
             self.assertIn('uses: actions/upload-artifact@', upload)
             self.assertEqual(upload.count('retention-days: 7'), 1)
             self.assertIn('if-no-files-found: error', upload)

@@ -56,6 +56,9 @@ def notify(profile_id, code):
 
 
 class Engine:
+    HELD_PHASES = ('prepared', 'written', 'applied', 'parked', 'resuming', 'verified', 'opening',
+                   'reverted', 'aligning')
+
     def __init__(self, row, store, native, catalog, probes, clock=time.time, audit=routing.audit,
                  alert=notify, rng=None, progress=lambda n: None, job_status=None):
         self.row, self.key = row, identifier(row['id'])
@@ -293,8 +296,9 @@ class Engine:
         if self.held_return(job):
             require(job.get('native_rev') is not None and (job.get('repair_cycle') or job.get('prior_budget')),
                     'invalid_journal')
-        parent = job.get('parent') or {}
-        require(isinstance(parent, dict), 'invalid_journal')
+        parent = job.get('parent', {})
+        require(isinstance(parent, dict) and ('parent' not in job or parent.get('phase') in self.HELD_PHASES),
+                'invalid_journal')
         if self.held_return(parent):
             require(job.get('gate') and job['trigger'] == 'reassign'
                     and parent.get('gate') == job['gate'] and parent.get('id') == job['id']
@@ -1041,29 +1045,71 @@ class Engine:
         actual = fields(inv, self.p)
         require(job['phase'] == 'prepared' and actual == job['old'], 'invalid_journal')
         require(job.get('native_rev', inv['revision']) == inv['revision'], 'revision_conflict')
-        running = self.journal_peer(job, inv)
-        self.guard(inv, job['fingerprint'], actual, recovering=True)
         if job.get('parent'):
-            # No native change. Keep the same protected, unresolved predecessor.
-            previous = job['parent']
-            require(previous['id'] == job['id'] and previous['rev'] == job['rev']
-                    and self.same_guard_owner(previous) and previous['gate'] == job['gate'], 'invalid_journal')
+            return self.restore_parent(job, inv)
+        require('running_before' not in job, 'invalid_journal')
+        self.journal_peer(job, inv)
+        self.guard(inv, job['fingerprint'], actual, recovering=True)
+        if job.get('gate'):
+            self.release_gate(job, actual)
+        self.finish_transaction(job, actual)
+
+    def restore_parent(self, job, inv):
+        """Cancel an unwritten replacement without releasing the original hold."""
+        previous = job['parent']
+        require(job['trigger'] == 'reassign' and job.get('gate') and self.same_guard_owner(job)
+                and previous.get('id') == job['id'] and previous.get('rev') == job['rev']
+                and previous.get('gate') == job['gate'] and previous.get('rollback_policy') == 'hold'
+                and self.same_guard_owner(previous) and previous.get('fingerprint') == job['fingerprint']
+                and REV.fullmatch(previous.get('next_rev') or '') and previous['next_rev'] != job['next_rev']
+                and REV.fullmatch(job.get('repair_cycle') or ''), 'invalid_journal')
+        target = job.get('relay_binding') or {}
+        require(target.get('names') == job['new'] and target.get('scope') == ownership.scope(
+            self.row, self.p, job['target'], job['next_rev']), 'ownership_unknown')
+        # A charge supersedes the parent's budget. Its historical evidence
+        # still has to match the snapshot from which this child started.
+        prior = previous.get('charged_budget' if previous.get('repair_cycle') else 'prior_budget')
+        # Older ordinary holds have no prior_budget. Only a child created
+        # from a held return or a repair necessarily has that earlier proof.
+        if self.held_return(previous) or previous.get('repair_cycle') or 'prior_budget' in previous:
+            require(job.get('prior_budget') and prior == job['prior_budget'], 'invalid_journal')
+
+        def checkpoint():
+            self.reload_state()
+            require(self.read_journal() == job, 'journal_changed')
+            charged = self.journal_budget(job)
+            require(self.state.get('critical') and (charged or self.journal_budget(previous)), 'manual_required')
+            if self.held_return(previous):
+                self.return_owner(previous)
+            inv = self.inspect()
+            require(fields(inv, self.p) == job['old'], 'external_change')
+            running = self.journal_peer(job, inv)
             require(self.journal_peer(previous, inv) == running, 'runtime_peer')
-            ClientGate(self).check(previous, inv)
-            if job['repair_cycle'] == self.state.get('repair_cycle'):
-                # The child can be charged even when the native write never
-                # landed. Bind the resumed hold to that newer budget.
-                previous.update(repair_cycle=job['repair_cycle'], charged_budget=self.budget_digest())
-            # Even before charging, a durably created child consumes the
-            # previous challenge. Bound the evidence to the last attempt.
+            current = previous['new'] if running == previous['target'] else previous['current']
+            require(current == job['current'] and job['target'] not in (running, job['old']), 'invalid_journal')
+            self.guard(inv, job['fingerprint'], job['old'], recovering=True, quarantine=True)
+            return inv, charged
+
+        with self.store.lock('config', wait=True):
+            gate = ClientGate(self)
+            # The PF scan may take time. Revalidate both images, the budget
+            # and the exact marker after it, before allowing a filter write.
+            loaded = gate.status(inv) == 'loaded'
+            inv, charged = checkpoint()
+            require(gate.owned(job['gate'], inv)['phase'] == 'hold', 'gate_unconfirmed')
+            if not loaded:
+                gate.arm(job, inv)
+            gate.check(previous, self.inspect())
+            _, current = checkpoint()
+            require(charged == current, 'invalid_journal')
+            if charged:
+                previous.update(repair_cycle=job['repair_cycle'], charged_budget=job['charged_budget'])
+            # Persist first. If interrupted here journal_budget still accepts
+            # the parent's transaction while the prepared child is on disk.
             previous['abandoned_child'] = job['next_rev']
             self.state.update(critical_tx=previous['next_rev'], critical='reassign_failed')
             self.persist()
             self.stage(previous, previous['phase'])
-            return
-        if job.get('gate'):
-            self.release_gate(job, actual)
-        self.finish_transaction(job, actual)
 
     def adopt_legacy_hold(self, job, inv):
         """Bind only the identifiable 0.6.5 failure, including a partial 0.6.6 adoption."""
@@ -1409,8 +1455,7 @@ class Engine:
         return self.held_images(job, cat)[0]
 
     def held_images(self, job, cat):
-        require(job.get('gate') and job['phase'] in ('prepared', 'written', 'applied', 'parked', 'resuming',
-                                                     'verified', 'opening', 'reverted', 'aligning')
+        require(job.get('gate') and job['phase'] in self.HELD_PHASES
                 and self.state.get('critical') and self.state.get('critical_tx') == job['next_rev']
                 and self.row['active'] and self.p == self.row['active'] and not self.guard_pending(), 'recovery_required')
         # A request to hold does not prove that the loaded gate belongs to

@@ -331,6 +331,7 @@ window.mvUI = (() => {
         b.style.maxWidth = '100%';
         b.addEventListener('click', async () => {
             if (b.disabled || !b.isConnected) return;
+            const focused = document.activeElement === b;
             b.disabled = true;
             try {
                 await fn();
@@ -338,6 +339,10 @@ window.mvUI = (() => {
                 notify(e.message || explain(e.error), true);
             } finally {
                 b.disabled = false;
+                // Disabling a keyboard-activated button moves focus to the body in Chromium.
+                if (focused && b.isConnected && document.activeElement === document.body) {
+                    b.focus({preventScroll:true});
+                }
             }
         });
         return b;
