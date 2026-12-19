@@ -19,6 +19,10 @@ import release as repo
 COMMIT = "4" * 40
 TREE = "2" * 40
 PKG = os.environ.get("PKG_TEST_BINARY", repo.PKG)
+MAKEFILE = Path(__file__).resolve().parents[2] / repo.SOURCE / "Makefile"
+VERSION, = re.findall(r"^PLUGIN_VERSION=\s*(\S+)$", MAKEFILE.read_text(), re.M)
+# The original synthetic comparisons stay pinned to their historical target.
+HISTORICAL_TARGET = "0.6.15"
 PREDECESSORS = ("0.6.3", "0.6.4", "0.6.5", "0.6.6", "0.6.7", "0.6.8", "0.6.9", "0.6.10", "0.6.11", "0.6.12", "0.6.13", "0.6.14")
 
 
@@ -111,6 +115,11 @@ class Distribution(unittest.TestCase):
                 repo.check_pq_archive(self.pq_archive(self.root, release, **bad), release)
 
     def test_previous_helper_under_current_name_rejected(self):
+        target = repo.identity("stable", VERSION, COMMIT, TREE, companion=True)
+        development = repo.identity("development", VERSION + ".a1780000000", COMMIT, TREE, companion=True)
+        helper = self.pq_archive(self.root, development).rename(self.root / repo.filename(target, repo.PQ))
+        with self.assertRaises(ValueError):
+            repo.check_pq_archive(helper, target)
         for previous, version in (("0.6.7", "0.6.8"), ("0.6.8", "0.6.9"), ("0.6.9", "0.6.10"),
                                   ("0.6.10", "0.6.11"), ("0.6.11", "0.6.12"), ("0.6.12", "0.6.13"),
                                   ("0.6.13", "0.6.14"), ("0.6.14", "0.6.15")):
@@ -314,6 +323,8 @@ class Distribution(unittest.TestCase):
             self.assertNotEqual(first, link.resolve())
 
     def test_numeric_version_order_and_prereleases_on_hosts_without_pkg(self):
+        self.assertLess(repo.version_key(VERSION + ".a1780000000"), repo.version_key(VERSION))
+        self.assertEqual(repo.version_key(VERSION.replace(".", ".0", 1)), repo.version_key(VERSION))
         order = ["0.6.4", "0.6.5.a999999999", "0.6.5.a1780000000", "0.6.5.a1780000001", "0.6.5",
                  "0.6.6.a1780000000", "0.6.6", "0.6.7.a1780000000", "0.6.7", "0.6.8.a1780000000", "0.6.8",
                  "0.6.9.a1780000000", "0.6.9", "0.6.10.a1780000000", "0.6.10",
@@ -366,19 +377,16 @@ class Distribution(unittest.TestCase):
                 repo.previous(link, "stable", self.public)
 
     def test_lab_matrix_matches_solver_inputs(self):
-        lab = Path(__file__).resolve().parents[2] / repo.SOURCE / "docs/Lab.md"
-        latest = lab.read_text().rsplit("## Abnahme ", 1)[-1]
-        rows = re.findall(r"^\| (\d+\.\d+\.\d+) \| (\d+) \| (\d+) \|$", latest, re.M)
+        lab = (MAKEFILE.parent / "docs/Lab.md").read_text()
+        historical = lab.split(f"## Abnahme {HISTORICAL_TARGET}\n", 1)[1].split("\n## ", 1)[0]
+        rows = re.findall(r"^\| (\d+\.\d+\.\d+) \| (\d+) \| (\d+) \|$", historical, re.M)
         self.assertEqual(rows, [(v, str(2 * i + 1), str(2 * i + 2)) for i, v in enumerate(PREDECESSORS)])
 
-    def upgrade_plans(self):
+    def package_plans(self, version, predecessors=()):
         """Exercise the real solver with synthetic, hookless FreeBSD package metadata."""
-        makefile = Path(__file__).resolve().parents[2] / repo.SOURCE / "Makefile"
-        version, = [line.split("=", 1)[1].strip() for line in makefile.read_text().splitlines()
-                    if line.startswith("PLUGIN_VERSION=")]
         target = repo.identity("stable", version, COMMIT, TREE, companion=True)
-        catalogue = self.root / "upgrades"
-        catalogue.mkdir()
+        catalogue = self.root / version / "catalogue"
+        catalogue.mkdir(parents=True)
 
         def client(folder):
             repos = folder / "repos"
@@ -391,7 +399,7 @@ class Distribution(unittest.TestCase):
                     "-o", "INSTALL_AS_USER=yes", "-o", "PKG_ENABLE_PLUGINS=false",
                     "-o", "RUN_SCRIPTS=false", "-o", "PKG_AUDIT=no")
 
-        builder = client(self.root)
+        builder = client(catalogue.parent)
 
         def build(folder, metadata, name):
             origin = ("security/" if name == repo.PQ else "opnsense/") + name
@@ -407,8 +415,24 @@ class Distribution(unittest.TestCase):
         for name in repo.packages(target):
             build(catalogue, target, name)
         repo.run(*builder, "repo", catalogue, self.secret)
+        if not predecessors:
+            for names in ((repo.PACKAGE,), repo.packages(target)):
+                with self.subTest(fresh=names), tempfile.TemporaryDirectory() as tmp:
+                    cmd = client(Path(tmp))
+                    # The read-only solver needs an initialized local database.
+                    self.assertIn("Installed packages: 0", repo.run(*cmd, "stats", "-l"))
+                    repo.run(*cmd, "update", "-f", "-r", repo.NAME)
+                    # pkg 2.9 returns a refusal for dry runs without -y.
+                    plan = repo.run(*cmd, "install", "-n", "-y", "-U", "-r", repo.NAME, *names)
+                    self.assertIn(f"Number of packages to be installed: {len(names)}", plan)
+                    for name in names:
+                        self.assertIn(f"{name}: {version}", plan)
+                    self.assertNotRegex(plan, "REMOVED|UPGRADED|DOWNGRADED")
+                    if repo.PQ not in names:
+                        self.assertNotIn(repo.PQ, plan)
+                    self.assertEqual(repo.run(*cmd, "query", "%n|%v"), "")
         self.assertNotIn(version, PREDECESSORS)
-        for previous in (*PREDECESSORS, version):
+        for previous in (*predecessors, version):
             same_version = previous == version
             self.assertEqual(repo.run(PKG, "version", "-t", previous, version), "=" if same_version else "<")
             old = repo.identity("stable", previous, "1" * 40, "3" * 40, companion=True)
@@ -450,9 +474,12 @@ class Distribution(unittest.TestCase):
 
     @unittest.skipUnless(Path(PKG).is_file(), "Optional pkg binary unavailable")
     def test_real_pkg_catalogue_key_and_client(self):
-        """Check the CE upgrade plans and a host-ABI repository. No install or remote feed."""
+        """Check CE install plans and a host-ABI repository. No install or remote feed."""
         with patch.object(repo, "PKG", str(Path(PKG).resolve())):
-            self.upgrade_plans()
+            self.package_plans(VERSION)
+            self.assertEqual(repo.run(PKG, "version", "-t", VERSION + ".a1780000000", VERSION), "<")
+            self.assertEqual(repo.run(PKG, "version", "-t", VERSION.replace(".", ".0", 1), VERSION), "=")
+            self.package_plans(HISTORICAL_TARGET, PREDECESSORS)
             self.assertEqual(repo.run(PKG, "version", "-t", "0.3.0.a1780000000", "0.3.0"), "<")
             for left, right in [('0.6.4', '0.6.5.a1780000000'), ('0.6.5.a1780000000', '0.6.5'),
                                 ('0.6.5', '0.6.6.a1780000000'), ('0.6.6.a1780000000', '0.6.6'),

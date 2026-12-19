@@ -102,13 +102,18 @@ def repair_window(state, now):
     return [t for t in state.get("repairs", []) if now - t < 3600]
 
 
+def check_times(now, interval):
+    """Only a watchdog cycle starts a new interval. Manual probes do not."""
+    return dict(checked_at=int(now), next_check=int(now) + interval * 60)
+
+
 def decide(profile, state, result, now):
     """Update once per completed cycle, never for individual packet retries."""
     p = {**DEFAULTS, **profile}
     repairs = repair_window(state, now)
     status = result["status"]
     output = dict(state, status=status, reason=result["reason"], repair=False,
-                  failures=0, repairs=repairs, next_check=int(now + p["interval"] * 60))
+                  failures=0, repairs=repairs, **check_times(now, p["interval"]))
     if not p["watchdog"]:
         output.update(status="paused", reason="disabled")
     elif status == "healthy":

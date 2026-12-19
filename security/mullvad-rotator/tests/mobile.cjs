@@ -31,9 +31,9 @@ function documentHtml(lang, theme) {
 }
 
 function responses(verified) {
-    const active = {...profile, quantum:true, watchdog:true, ipv6:'ipv4_only', notify_channels:['native'],
+    const active = {...profile, quantum:true, watchdog:true, interval:1, ipv6:'ipv4_only', notify_channels:['native'],
         days:[1,2,3,4,5,6,7], name:'Mullvad Europa · Multihop'};
-    const time = 1700000000, version = 'a'.repeat(64);
+    const time = Date.parse('2026-06-27T18:00:00Z') / 1000, version = 'a'.repeat(64);
     const relays = Array.from({length:53}, (_,n) => ({...relay(n, n%2 ? 'FR' : 'DE'),
         provider:'Example Networks', city_name:n%2 ? 'Paris' : 'Frankfurt am Main'}));
     const current = [relays[0].hostname,relays[1].hostname];
@@ -42,7 +42,8 @@ function responses(verified) {
         findings:[{status:'plausible',id:'17',detail:'WAN2 · IPv4',code:'wan'}], counters:{17:43}};
     const check = {time, status:'failed', reason:'tunnel_unresponsive', exit_status:'unknown'};
     const state = {actions:activeActions,managed:true, guard_loaded:true, current, audit, last_check:check,
-        watchdog:{status:'failed',failures:3}, notifications:{time,event:'problem',delivered:['native'],failed:[]},
+        next_run:time+8*3600,watchdog:{status:'failed',failures:3,next_check:time+60},
+        notifications:{time,event:'problem',delivered:['native'],failed:[]},
         preview:{time, rev:'v1', version, ranked:[{entry:relays[2].hostname,exit:relays[3].hostname,score:23.8,
             estimate_ms:21,entry_ms:19.2,history_days:7,time}]}};
     const row = {id:active.id,rev:'v1',draft:active,active,guard:fullPlan,state};
@@ -172,6 +173,14 @@ async function run(browser, lang, theme, verified, desktop) {
             for (const tab of tabs) {
                 await press(page.locator('#mv_link_' + tab));
                 assert(await page.locator('#mv_'+tab).isVisible(),tab);
+                if (tab === 'overview') {
+                    for (const [label,clock] of [[lang === 'de' ? 'Nächste Rotation' : 'Next rotation','04:00:00'],
+                                                 [lang === 'de' ? 'Nächste Prüfung' : 'Next check','20:01:00']]) {
+                        const value = page.locator('#mv_overview dt').filter({hasText:label}).locator('+ dd');
+                        assert(await value.isVisible());
+                        assert((await value.textContent()).includes(clock),label);
+                    }
+                }
                 if (tab === 'rotation') {
                     const days = page.locator('#mv_days');
                     assert(await days.isVisible());

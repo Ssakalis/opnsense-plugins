@@ -72,7 +72,18 @@ class Engine:
         self.repair_cycle = None
         self.confirmed_down = False
         self.p = row['active'] or row['draft']
+        self.align_watchdog()
         self.reload_state()
+
+    def align_watchdog(self):
+        # A model commit can outlive the process writing the volatile timer.
+        # Both the overview and cron load the same active interval here.
+        watch = self.live.get('watchdog', {})
+        checked = watch.get('checked_at')
+        if type(checked) is int and 0 < checked <= self.now():
+            watch.update(health.check_times(checked, self.p['interval']))
+        elif 'checked_at' in watch:
+            watch.pop('next_check', None)
 
     def reload_state(self):
         self.state = self.store.read(self.key)
@@ -189,24 +200,33 @@ class Engine:
         when = health.retry_time(retry['count'], now, zone) if retryable else None
         self.state['schedule_retry'] = dict(retry, worker=None, error=error, retry_at=when)
 
+    def past_slot(self, now=None, zone=None):
+        """Only a newly enabled or changed plan starts with future slots."""
+        active, draft = self.row['active'], self.row['draft']
+        if not draft['schedule'] or (active and all(active[k] == draft[k] for k in ('schedule', 'at', 'days'))):
+            return None
+        zone = zone or self.native('inventory')['timezone']
+        if now is None:
+            now = self.now()
+        if health.due(draft, self.state.get('day'), now, zone):
+            return dict(at=draft['at'], days=draft['days'], day=health.day(now, zone))
+
     def apply_settings(self):
         """Caller holds profile and config locks and has checked the entire diff."""
         draft = self.row['draft']
-        if draft['schedule'] and any(draft[k] != self.p[k] for k in ('schedule', 'at', 'days')):
-            zone = self.native('inventory')['timezone']
-            now = self.now()
-            if health.due(draft, self.state.get('day'), now, zone):
-                # Persist before the model write so cron cannot catch up a past
-                # slot after a crash. Keep the current slot if the write fails.
-                self.state['skip_slots'] = [
-                    dict(at=self.p['at'], days=self.p['days'], day=self.scheduled_day()),
-                    dict(at=draft['at'], days=draft['days'], day=health.day(now, zone)),
-                ]
-                self.persist()
+        if slot := self.past_slot():
+            # Persist before the model write so cron cannot catch up a past
+            # slot after a crash. Keep the current slot if the write fails.
+            self.state['skip_slots'] = [
+                dict(at=self.p['at'], days=self.p['days'], day=self.scheduled_day()),
+                slot,
+            ]
+            self.persist()
         self._put(active=draft)
         if any(self.p[k] != draft[k] for k in ('watchdog', 'targets', 'threshold')):
             self.live.pop('watchdog', None)
         self.p = draft
+        self.align_watchdog()
         self.live.pop('plan', None)
         self.live.pop('preview', None)
         self.runtime()
@@ -799,6 +819,11 @@ class Engine:
             if replaced:
                 receipt['replaced'] = dict(replaced, target=notifications.relay_identity(self, receipt),
                                            time=replaced.get('time', self.state['changed']))
+        elif (job.get('phase') == 'prepared' and expected == job['old'] == self.state.get('good')
+              and (proof := notifications.confirmed_replacement(self))):
+            # An unwritten attempt kept the verified peer. It can preserve
+            # an earlier replacement, never certify a new one.
+            receipt.update(restored_commit=self.state['commit'], replaced=proof)
         elif (not job.get('gate') and job.get('outcome') in ('exit_confirmed', 'path_only')
               and expected == job['old'] == self.state.get('good') and notifications.relay_identity(self, receipt)):
             # A verified rollback ends a different transaction while keeping
@@ -901,9 +926,7 @@ class Engine:
             if (trigger == 'reassign' and self.state.get('good') != target
                     and (notifications.journal_owners(self, job) or
                          (not job.get('parent') and self.state.get('good') == job['old']))):
-                source = notifications.relay_identity(self, self.state.get('closed'))
-                if source:
-                    replaced = dict(commit=previous_commit, source=source)
+                replaced = notifications.replacement_origin(self)
             elif (trigger not in ('activate', 'baseline', 'release', 'reassign')
                   and self.state.get('good') == job['old']):
                 # Another verified rotation can precede the local cleanup.
@@ -940,6 +963,8 @@ class Engine:
                                                       **job['metrics'], **self.context()))
                     self.state['day'] = max(self.state.get('day') or '', job['day'])
                     self.state.pop('schedule_retry', None)
+                elif trigger == 'activate' and job.get('skip_slot'):
+                    self.state['skip_slots'] = [job['skip_slot']]
             self.event(trigger, 'confirmed', job['current'], job['new'], job['metrics'], save=False)
             if trigger in ('activate', 'baseline', 'release'):
                 self.live.pop('plan', None)
@@ -1621,13 +1646,19 @@ class Engine:
         if not self.row['active'] and not pending:
             self.state['baseline'] = old
         self.persist()
+        now = self.now()
         job = dict(trigger=trigger, id=self.key, rev=self.row['rev'], next_rev=secrets.token_hex(16),
                    old=old, target=target, current=current, new=pair, catalog=cat['version'],
                    native_rev=inv['revision'], owner=digest([self.p, self.row.get('guard')]),
                    prior_budget=self.budget_digest(),
                    protect=bool(trigger == 'activate' and self.p['quantum'] and (not origin['quantum'] or pending)),
                    disable=bool(trigger == 'activate' and not self.p['quantum'] and (origin['quantum'] or pending)),
-                   fingerprint=fingerprint, time=self.now(), day=health.day(self.now(), inv['timezone']))
+                   fingerprint=fingerprint, time=now, day=health.day(now, inv['timezone']))
+        if trigger == 'activate' and old == target:
+            # Recovery may see the new active model and a newly due slot.
+            # Record the decision now but apply it only on verified completion.
+            if slot := self.past_slot(now, inv['timezone']):
+                job['skip_slot'] = slot
         job['relay_binding'] = ownership.binding(self.row, self.p, job, cat['relays'])
         if trigger == 'reassign' and not parent:
             self.started_reassign = job['next_rev']
@@ -2077,13 +2108,6 @@ class Engine:
             require(self.state.get('managed') == values, 'unknown_peer')
             current = ('', '')
 
-        if repair and relays:
-            issue = self.relay_issue(relays, values)
-            if issue:
-                self.watch(dict(status='manual', reason=issue, next_check=self.now() + 60 * self.p['interval']))
-                return self.result(dict(status='unverifiable', reason=issue, verified=False,
-                                        exit_status='unchecked', time=self.now()))
-
         def probe():
             result = self.probes.check(self.p, inv, values, current[1], verify_exit=not repair)
             if (repair and self.p['quantum'] and current[1] and result['reason'] == 'runtime_peer'
@@ -2097,8 +2121,9 @@ class Engine:
                     result = dict(result, status='failed', reason=reason)
             return self.result(result)
 
-        if inv['issues']:
-            check = self.result(dict(status='unverifiable', reason=inv['issues'][0], time=self.now(),
+        issue = self.relay_issue(relays, values) if repair and relays else None
+        if issue or inv['issues']:
+            check = self.result(dict(status='unverifiable', reason=issue or inv['issues'][0], time=self.now(),
                                      verified=False, exit_status='unchecked'))
         else:
             check = probe()
@@ -2107,13 +2132,15 @@ class Engine:
         prev = self.live.get('watchdog', {}) | self.state.get('backoff', {})
         prev['changed'] = max(prev.get('changed', 0), self.state.get('changed', 0))
         status = health.decide(self.p, prev, check, self.now())
-        # A short monitoring interval must not launch a new selection every
-        # minute when no target is eligible. Keep the next probe independent.
-        delay = prev.get('retry_after', 0) - self.now()
-        if status['repair'] and 0 < delay <= max(300, self.p['interval'] * 60):
-            status.update(status='manual', repair=False, reason=prev['reason'])
-        else:
+        if issue:
+            status['status'] = 'manual'
+        # A shorter interval, grace or an inconclusive probe must not end
+        # a selection wait. A healthy probe or its own deadline ends it.
+        if status['status'] == 'healthy' or prev.get('retry_after', 0) <= self.now():
             status.pop('retry_after', None)
+            status.pop('retry_reason', None)
+        elif status['repair']:
+            status.update(status='manual', repair=False, reason=prev.get('retry_reason', prev['reason']))
         self.watch(status)
         if not status['repair']:
             return check
@@ -2317,13 +2344,14 @@ class Engine:
             try:
                 return self.observe(repair=True)
             except Exception as exc:
-                interval = 60 * self.p['interval']
+                timing = health.check_times(self.now(), self.p['interval'])
                 status = dict(self.live.get('watchdog', {}), repair=False, status='manual',
-                              reason=error_code(exc), next_check=self.now() + interval)
+                              reason=error_code(exc), **timing)
                 status.update(self.state.get('backoff', {}))
                 if status['reason'] in ('blocked', 'no_entry', 'no_exit', 'distinct_relays',
                                        'different_countries', 'different_providers'):
-                    status['retry_after'] = self.now() + max(300, interval)
+                    status['retry_after'] = max(timing['checked_at'] + 300, timing['next_check'])
+                    status['retry_reason'] = status['reason']
                 self.watch(status)
                 raise
         if action == 'rekey':

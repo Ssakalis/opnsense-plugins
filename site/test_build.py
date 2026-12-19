@@ -53,6 +53,7 @@ class Documentation(unittest.TestCase):
         self.assertIn('lab.html#abnahme-0613', pages['tests.html'].links)
         self.assertIn('lab.html#abnahme-0614', pages['tests.html'].links)
         self.assertIn('lab.html#abnahme-0615', pages['tests.html'].links)
+        self.assertIn('lab.html#abnahme-0616', pages['tests.html'].links)
         for file in ('automation.html', 'compatibility.html', 'distribution.html'):
             self.assertIn(file, pages)
         for file, page in pages.items():
@@ -138,7 +139,8 @@ class Documentation(unittest.TestCase):
                 build(self.root / 'bad', development_version=bad)
 
     def test_no_retired_platform_in_install_links_or_active_status(self):
-        for version in ('0.6.12.a1780000000', '0.6.13.a1780000000', '0.6.14.a1780000000', '0.6.15.a1780000000'):
+        for version in ('0.6.12.a1780000000', '0.6.13.a1780000000', '0.6.14.a1780000000',
+                        '0.6.15.a1780000000', '0.6.16.a1780000000'):
             output = self.root / version
             build(output, stable_version='', development_version=version)
             for filename in ('en.html', 'index.html'):

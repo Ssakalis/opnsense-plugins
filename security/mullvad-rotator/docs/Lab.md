@@ -598,3 +598,15 @@ Für beide Cores mit temporären Daten, Modellzeit und simulierten Empfängern a
 5. Die direkte Fortsetzung aus 0.6.13 vor dem ersten Abgleich und bei weiter gestörtem Speicher rotieren. PHP-Anzeige, ursprünglichen Zustellstatus und Zahl der Operationen prüfen.
 
 **English.** All 24 appliance upgrades remain open. Record 48 boots with real hooks, independent IPv4, IPv6 and DNS observations and real PQ recovery for each package pair. Keep solver and isolated FreeBSD results separate.
+
+## Abnahme 0.6.16
+
+**Offen auf einer frisch installierten OPNsense CE 26.7 amd64.** Nur in einem ausdrücklich freigegebenen isolierten Labor mit unabhängiger Konsole und geprüftem Snapshot arbeiten. Die früheren Upgradepläne sind historische Belege und gehören nicht zu dieser Abnahme.
+
+1. Das aktuelle Plugin allein und in einer zweiten frischen Umgebung zusammen mit dem optionalen PQ-Helfer installieren. Version, Herkunft, ABI, Commit, Quellbaum und Prüfsummen abgleichen. Installation mit aktiven Hooks, Registrierung, configd und Neustart kontrollieren.
+2. Einen bestehenden Single-Hop-Tunnel und ein Multihop-Paar jeweils unverändert übernehmen. In Europe/Berlin um 20 Uhr einen täglichen Termin um 04 Uhr speichern. Nächsten Morgen in der Übersicht und im Status prüfen. Der erste Tick darf den Katalog abrufen. Den unveränderten Peer und die tatsächliche Rotation in der folgenden Nacht kontrollieren.
+3. Länderfilter und Wochentage im Betrieb prüfen. Bei einem bereits aktiven Profil den heutigen offenen Termin nach spätem Neustart prüfen. Vor einer Neuzuweisung den Bezug der Warnung zum aktuellen Server festhalten. Nach bestätigtem Ersatz Glocke und Meldungsstatus auch während der Pause prüfen.
+4. Bei ausgeschalteter Rotation das Watchdog-Intervall von 60 auf 1 Minute und zurück setzen. Tatsächliche Prüfungen mit der Anzeige vergleichen. Reparaturfristen, unabhängige Meldungen und Sperren kontrollieren.
+5. Bei selektivem Routing die ausgewählten Clients, einen unabhängigen Kontrollclient und alle Uplinks beobachten. IPv4, IPv6 und DNS unabhängig von der PF-Anzeige prüfen. Bei aktivierter Quantenresistenz eine echte PQ-Sitzung wiederherstellen und die Zuordnung zum richtigen Tunnel bestätigen. Bei unerwartetem Verkehr die Clients unabhängig isolieren und den Versuch abbrechen.
+
+**English.** Use a clean installation with active hooks. Verify reboot, first adoption, the overnight schedule, country filters, confirmed reassignment, watchdog timing and independent client traffic. Test a real PQ recovery when enabled.

@@ -25,6 +25,8 @@ CHANNELS = ('native', 'ntfy', 'gotify', 'webhook')
 EVENTS = ('problem', 'recovery', 'rotation')
 GATE_ALERTS = {'gate_unconfirmed', 'gate_states', 'gate_scope'}
 RELAY_ALERTS = {'relay_removed', 'relay_identity_changed'}
+ROTATION_ACTIONS = {'activate', 'rotate', 'scheduled', 'manual', 'restore'}
+TUNNEL_ACTIONS = ROTATION_ACTIONS | {'watchdog', 'recover', 'reassign'}
 JOURNAL_ALERTS = GATE_ALERTS | {'reassign_failed'}
 CONFIG = Path('/conf/mullvadrotator/notifications.json')
 TITLES = {
@@ -845,6 +847,11 @@ _WATCH_FIELDS = ('problem', 'problem_at', 'since', 'local_recovery', 'lineage', 
                  'abandoned_gate', 'relay_warning')
 
 
+def _journal_watch(journal):
+    watch = journal.get('watch', {})
+    return {k: watch[k] for k in _WATCH_FIELDS if k in watch}
+
+
 def _journal_transition(eng, state, reason, now):
     """Keep the original watchdog incident separate while a journal takes precedence."""
     code = reason if reason in REASONS else 'operation_failed'
@@ -901,6 +908,39 @@ def confirmed_replacement(eng):
             and proof.get('target') and proof['target'] == relay_identity(eng, prior)):
         return proof
     return None
+
+
+def replacement_origin(eng):
+    """Keep one proven source while an earlier local relay warning is still open."""
+    receipt = eng.state.get('closed')
+    source = relay_identity(eng, receipt)
+    if not source:
+        return None
+    current = dict(commit=eng.state['commit'], source=source)
+    previous = confirmed_replacement(eng)
+    try:
+        version = _version(eng.store, _key(eng), False)
+        if version:
+            current['notice_version'] = version
+        if previous:
+            # The next reassignment may beat reconciliation. Keep the original
+            # source only across a verified intermediate peer.
+            state = _notification_state(eng)
+            if isinstance(state.get('journal'), dict):
+                # Until local cleanup succeeds the first warning may still
+                # be held behind a resumed journal. Keep its outer commit.
+                state = dict(_journal_watch(state['journal']), commit=state.get('commit'))
+            if state.get('problem') in RELAY_ALERTS:
+                when = _replacement_time(eng, state, receipt)
+                if type(when) is int and when > 0:
+                    return dict(previous, notice_version=version)
+    except (OSError, ValueError, TypeError, KeyError):
+        # An unchanged unreadable record can still need that same source.
+        # Cleanup itself always requires the complete alert stamp.
+        if previous and current.get('notice_version') and current['notice_version'] == previous.get('notice_version'):
+            return previous
+        syslog.syslog(syslog.LOG_WARNING, 'Mullvad Rotator prior relay notice unavailable')
+    return current
 
 
 def _bind_relay(eng, state, action, *, first=False):
@@ -988,8 +1028,7 @@ def _resume_watch(eng, state):
             if previous.get('tx') in owners:
                 alert['tx'] = previous['tx']
     state.pop('since', None)
-    watch = journal.get('watch', {})
-    state.update({k: watch[k] for k in _WATCH_FIELDS if k in watch})
+    state.update(_journal_watch(journal))
     _retire_gate(eng, state)
     # A queued worker can find the journal already gone. Neither the old
     # commit nor a confirmed console replacement is a new recovery event.
@@ -1301,8 +1340,7 @@ def _recovery(since, now):
 
 def _transition(eng, action, error, state, now):
     """Inspect final state only, after commit/rollback. Ignore stale job attempts."""
-    if action not in ('watchdog', 'activate', 'rotate', 'scheduled', 'manual', 'restore', 'recover',
-                      'reassign', 'guard', 'guard_recover'):
+    if action not in TUNNEL_ACTIONS and action not in ('guard', 'guard_recover'):
         return None
     watch = eng.live.get('watchdog', {}) if action == 'watchdog' else {}
     reason = eng.state.get('critical') or error
@@ -1337,7 +1375,7 @@ def _transition(eng, action, error, state, now):
     if reason:
         code = reason if reason in REASONS else 'operation_failed'
         relay = code in RELAY_ALERTS and (
-            action in ('rotate', 'scheduled', 'manual', 'restore') or
+            action in ROTATION_ACTIONS or
             (not error and watch.get('status') == 'manual' and watch.get('reason') == code))
         if code in GATE_ALERTS:
             tx = getattr(eng, 'abandoned_gate', None)
@@ -1458,8 +1496,7 @@ def _dispatch(eng, action, error, zone):
     if (action != 'notify_test' and eng.row['paused']) or validate(p):
         return {}
     state = _notification_state(eng)
-    resumed = state.get('journal') and not eng.state.get('critical') and action in (
-        'watchdog', 'activate', 'rotate', 'scheduled', 'manual', 'restore', 'recover', 'reassign')
+    resumed = state.get('journal') and not eng.state.get('critical') and action in TUNNEL_ACTIONS
     if resumed:
         if eng.guard_pending() or _journal_pending(eng):
             return {}

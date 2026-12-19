@@ -1141,6 +1141,22 @@ test('Switch while an edited draft is loading blocks keyboard save and keeps edi
     assert.match(get('dirty').textContent,/Unsaved/);
 });
 
+test('Overview uses the firewall calendar and the API deadlines, even with an unsaved interval', async () => {
+    const now = Date.parse('2026-06-27T18:00:00Z') / 1000;
+    for (const de of [true,false]) {
+        const active = {...profile,days:[1,2,3,4,5,6,7],watchdog:true,interval:1};
+        const state = {next_run:now+8*3600,watchdog:{status:'healthy',next_check:now+60}};
+        const row = {id:active.id,rev:'v1',active,draft:{...active,interval:60},state};
+        const {get} = await page(de?'de':'en',false,false,'multi',{now,profiles:[row]});
+        const value = label => [...get('overview').querySelectorAll('dt')]
+            .find(item => item.textContent === label).nextElementSibling.textContent;
+        const berlin = new Intl.DateTimeFormat(de?'de-DE':'en-GB',
+            {timeZone:'Europe/Berlin',dateStyle:'medium',timeStyle:'medium'});
+        assert.equal(value(de?'Nächste Rotation':'Next rotation'),berlin.format(Date.parse('2026-06-28T04:00:00+02:00')));
+        assert.equal(value(de?'Nächste Prüfung':'Next check'),berlin.format(Date.parse('2026-06-27T20:01:00+02:00')));
+    }
+});
+
 test('WAN replies, tunnel replies, ages and retry deadline are labelled in both languages', async () => {
     for (const de of [true,false]) {
         const row = {id:profile.id,rev:'v1',draft:profile,active:profile,state:{

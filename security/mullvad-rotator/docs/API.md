@@ -1,4 +1,4 @@
-# HTTP API 0.6.15
+# HTTP API 0.6.16
 
 Alle Pfade beginnen mit `/api/mullvadrotator/`. Der native OPNsense-Controller authentifiziert die Websitzung. POST erfordert im Browser das gültige Sitzungstoken im Header `X-CSRFToken`. Die native Oberfläche setzt es über den OPNsense-AJAX-Hook. Ein bereits eingerichteter externer OPNsense-API-Client kann die native Authentifizierung nutzen. Das Plugin benötigt keinen eigenen API-Schlüssel. Kein Schlüssel gehört in Anfragekörper, Browsercode, Screenshots oder URLs. TLS-Zertifikate prüfen.
 
@@ -150,6 +150,10 @@ Beim Anlegen `status/index.defaults` kopieren. Bei einer Bearbeitung das **volls
 - `schedule`, `days` (ISO 1–7), `at` und `refresh_at` (HH:MM lokal), `attempts` (1–3), `ban_minutes` (5–1440 Minuten), `target_ms` (1–5000), `retention` (1–90 Tage). `watchdog`, `interval` (1–60 min), `threshold` (1–10), `grace` (30–3600 s), `retries` (0–2), `cooldown` (1–120 min), `limit` (1–6 pro Stunde), `targets` (mindestens zwei verschiedene aus cloudflare, quad9, google).
 - `record` enthält `fingerprint` aus dem Audit, `scenario` (normal/silent/down/restored/review), `family` (4/6), `device` (A/B/C oder bei review admin), `result` (untested/passed/failed/leak), `local` und `dns` (bool), `counters` (Zählerstand vor dem Test). Ausschließlich tatsächliche eigene Befunde protokollieren. Die GUI hält ein zehnminütiges Beobachtungsfenster. Der Server prüft den aktuellen Fingerabdruck erneut.
 - `verified` beim Audit bezeichnet die **manuelle Konfigurationsprüfung**. Bei `ipv4_only=true` akzeptiert das Audit nur Nachweise mit `family=4`. Dann genügt für die manuelle Prüfung ein bestandener IPv4-Nachweis mit `scenario=review` und `device=admin`. Praktische Nachweise stehen einzeln in `records`. `verified` beim Tunnelcheck bezeichnet den geprüften Routerpfad.
+
+### Nächste Termine
+
+Bei `status/index` gibt `profiles[].state.next_run` die nächste Rotation als Unix-Zeit an. Bei der erstmaligen Übernahme ohne Serverwechsel zählt der nächste zukünftige Termin. `state.watchdog.checked_at` bezeichnet den letzten Watchdog-Zyklus. Bei einer reinen Intervalländerung ist `next_check` dieser Zeitpunkt plus das neue Intervall in Sekunden. Ein erreichter Termin wird beim nächsten zulässigen Tick verarbeitet. Ohne gültigen Prüfzeitpunkt kann `next_check` fehlen. Bei Pause oder deaktiviertem Watchdog liefert `state.watchdog` den Status `paused` ohne Termin. `retry_after` gilt separat für den nächsten Reparaturversuch.
 
 ### Prüfnachweise je IP-Familie
 

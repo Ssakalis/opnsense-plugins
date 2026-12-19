@@ -1,5 +1,21 @@
 # Testbericht für Mullvad Rotator
 
+## 0.6.16 · Neuinstallation und laufender Betrieb
+
+Die Ausgangsprüfung auf `9a4f579` mit frisch eingerichteten Profilen ergab auf CE 26.7.11 und stable/26.7 je 48 von 53 externen Fällen. Die fünf Fehlschläge betreffen drei Ursachen.
+
+| Gruppe je Core | Ausgangsstand | 0.6.16 | Dauerhafte Gegenprobe |
+| --- | ---: | ---: | --- |
+| Worker, aktive Server, Profilentfernung und Filtermeldungen | 32/32 | 32/32 | Bestehende Tests |
+| Nachtbetrieb, Profillebenszyklus und Speicherung | 10/10 | 10/10 | Mehrtägiger Betrieb und bestehende Tests |
+| A · Erste Übernahme und Termin | 3/5 | 5/5 | `test_activation_schedule.py` |
+| B · Entwurf und aktive Relay-Warnung | 2/4 | 4/4 | `test_notice_draft_relay.py` |
+| C · Intervall und Ausführung | 1/2 | 2/2 | `test_watchdog_interval.py` |
+
+Die Tests vergleichen die tatsächliche Ausführung mit der Status-API und prüfen den PHP-Statusanbieter. Die Anzeigeprüfungen verwenden deutsche und englische Zeitangaben in der Zeitzone der Firewall. Der [Laborplan für 0.6.16](Lab.md#abnahme-0616) beginnt mit einer Neuinstallation. Ältere Testberichte und bereits vorhandene synthetische Vergleiche dokumentieren frühere Stände.
+
+**English.** Each core passed 48 of 53 offline cases before the fixes and all 53 after them. Real appliance testing starts with a fresh installation.
+
 ## 0.6.15 · Auftragsübernahme und lokale Meldungen
 
 Der Ausgangslauf auf 0.6.14 (`062a4ae`) ergab auf CE 26.7.11 und stable/26.7 je 242 von 260 externen Fällen. Die Namen und Ergebnisse aller 260 Fälle stimmten mit den Referenztabellen überein.

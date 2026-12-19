@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.16 · first activation and watchdog timing
+
+- Skip an elapsed rotation slot when adopting an unchanged peer. Keep later slots and the catch-up behavior of an already active plan.
+- Associate an active relay diagnosis during draft activation with the verified peer. Clear the matching warning after confirmed reassignment.
+- Anchor interval changes to the last watchdog cycle and preserve repair waits. Use the same deadline for the overview and scheduler.
+- Test fresh installations of the plugin and its optional companion. Earlier unpublished builds are outside the current acceptance scope.
+
 ## 0.6.15 · worker handoff and notification recovery
 
 - Free a failed worker reservation after verifying that the job never started. Preserve active jobs and catalogue backoff.

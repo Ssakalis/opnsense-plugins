@@ -11,6 +11,12 @@ quantum resistance is off by default and intended for lab use only.
 Plugin Changelog
 ================
 
+0.6.16
+
+* Skip elapsed rotation times when first adopting an unchanged peer.
+* Clear active relay alerts after a verified replacement, even after a draft.
+* Show the next watchdog check using the newly saved interval.
+
 0.6.15
 
 * Recover from a failed job handoff or catalogue queue write.

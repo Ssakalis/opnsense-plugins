@@ -1,6 +1,6 @@
 # Build and test os-mullvad-rotator
 
-Test version 0.6.15 targets **OPNsense Community 26.7 amd64**. For a signed installation follow the [stable channel instructions](../../../distribution/README.md#stable-channel-installation). The procedures below cover isolated lab builds and acceptance tests.
+Test version 0.6.16 targets **OPNsense Community 26.7 amd64**. For a signed installation follow the [stable channel instructions](../../../distribution/README.md#stable-channel-installation). The procedures below cover isolated lab builds and acceptance tests.
 The [release notes](https://github.com/opnsense/changelog/blob/master/community/26.7/26.7)
 and [build settings](https://github.com/opnsense/tools/blob/master/config/26.7/build.conf)
 specify FreeBSD 15.1, PHP 8.5 and Python 3.13. Check the actual patch levels
@@ -32,7 +32,7 @@ The experimental **Quantum resistance** option requires a separate executable. W
 
 ### Manual alternative
 
-Build the 0.6.15 helper on a trusted FreeBSD 15.1 amd64 builder with Go 1.27.5 and the system C compiler. Use the same reviewed commit as the plugin. Go provides `crypto/mlkem` and cgo builds the bundled PQClean HQC-256 code. Start in `security/mullvad-rotator`. The first run downloads Go modules.
+Build the 0.6.16 helper on a trusted FreeBSD 15.1 amd64 builder with Go 1.27.5 and the system C compiler. Use the same reviewed commit as the plugin. Go provides `crypto/mlkem` and cgo builds the bundled PQClean HQC-256 code. Start in `security/mullvad-rotator`. The first run downloads Go modules.
 
 ```sh
 set -eu
@@ -82,7 +82,7 @@ git clone --branch stable/26.7 --single-branch https://github.com/opnsense/plugi
 git -C /usr/plugins-rotator checkout --detach 79dbe8caaa0445850861a360923566638a10ec7f
 python3 -B tests/test_package.py -v
 sh tools/build.sh /usr/plugins-rotator
-pkg info -l -F work/pkg/os-mullvad-rotator-0.6.15.pkg
+pkg info -l -F work/pkg/os-mullvad-rotator-0.6.16.pkg
 ```
 
 The helper stages a copy under the framework's `security` directory,
@@ -99,7 +99,11 @@ and registration hooks. The `install` target alone only copies files and
 skips package registration. For a full distribution build see
 [opnsense/tools](https://github.com/opnsense/tools).
 
-## Reproduce the 0.6.5 upgrade fixture
+## Optional historical fixtures
+
+Current acceptance starts with a [fresh installation](#exercise-the-lifecycle-in-an-isolated-vm). The regular tests read the checked-in JSON. The following commands document how those historical files were created. Only archival reproduction needs older source revisions.
+
+### Reproduce the 0.6.5 upgrade fixture
 
 The regular offline tests use the captured JSON. To reproduce it, start at
 the repository root with the original `0cf0accd75e1bd01a84e1afba276750c680036f9`
@@ -117,7 +121,7 @@ cmp "$capture" security/mullvad-rotator/tests/upgrade-065.json
 Expect identical bytes. Separate the [package solver checks](../../../distribution/README.md)
 and the native installation and network checks below from these state migrations.
 
-## Reproduce recovery and upgrade data through 0.6.8
+### Reproduce recovery and upgrade data through 0.6.8
 
 Use the repository root with `0cf0acc`, `8afa16951a4c8998076900d3c541df083ef5b843`, `a73e879f5f9a21056eab851e3f336781156de31d` and `22337100b69b54961df3ee69481a62de09cc4bc8` in the local object database. CI reads only the captured synthetic data. Generated files must compare byte for byte.
 
@@ -134,7 +138,7 @@ do
 done
 ```
 
-## Reproduce the 0.6.10 notification fixture
+### Reproduce the 0.6.10 notification fixture
 
 Use the repository root with `d1f4a558f04b28012a53b22a0825f54cf10e961e` available locally. Run `capture_upgrade_0610.py` and `capture_journal_0610.py` twice each. The original fixture covers notification records, including a missing local alert for an open timeout. The separate `journal-0610.json` fixture retains an open peer journal. Both use the historical writer. The offline checks in `test_notice_upgrade.py` and `test_notice_legacy.py` read the committed data. Always finish pending operations before an appliance upgrade.
 
@@ -151,7 +155,7 @@ do
 done
 ```
 
-## Reproduce the retained 0.6.11 bell
+### Reproduce the retained 0.6.11 bell
 
 The 0.6.11 writer at `795da9e5b7e0d6c461274b6af8376c6b58153c37` rebuilds the volatile warning from the synthetic `journal-0610.json` in an isolated directory. The durable marker remains a boolean. The bell contains the transaction ID and no later generation stamp. The regular tests read `retained-0611.json` without Git history. With the writer commit available locally, run from the repository root.
 
@@ -166,7 +170,7 @@ cmp "$tmp/bell" "$tmp/repeat"
 cmp "$tmp/bell" "$tests/retained-0611.json"
 ```
 
-## Reproduce the direct resume from 0.6.13
+### Reproduce the direct resume from 0.6.13
 
 Use the original writer at `cee5ba81247c39fc8d02e6cf01f4f38b50ed7eae` with `OPNSENSE_CORE` set as above. The fixture records the result of a direct resume with an interrupted notification update. The tests preserve the volatile files across the upgrade and also exercise their loss.
 
@@ -182,15 +186,15 @@ cmp "$tmp/resume" "$tests/resume-0613.json"
 
 ## Exercise the lifecycle in an isolated VM
 
-Take a VM snapshot and an encrypted configuration backup. Keep console
+Start with a fresh, isolated CE installation. Take a VM snapshot and an encrypted configuration backup. Keep console
 access independent of the test tunnel. Transfer the downloaded or locally built package
 to the VM, compare its digest with the builder output and inspect its contents.
 Local packages are unsigned. Confirm their provenance before installing.
 
 ```sh
-sha256 ./os-mullvad-rotator-0.6.15.pkg
-pkg info -l -F ./os-mullvad-rotator-0.6.15.pkg
-pkg add ./os-mullvad-rotator-0.6.15.pkg &&
+sha256 ./os-mullvad-rotator-0.6.16.pkg
+pkg info -l -F ./os-mullvad-rotator-0.6.16.pkg
+pkg add ./os-mullvad-rotator-0.6.16.pkg &&
     /usr/local/opnsense/scripts/firmware/register.php install os-mullvad-rotator
 pkg info -l os-mullvad-rotator
 configctl configd actions | grep mullvadrotator
@@ -198,6 +202,11 @@ configctl configd actions | grep mullvadrotator
 
 The `register.php` command registers the installed plugin with OPNsense.
 Confirm that **System → Firmware → Plugins** lists it without a misconfiguration warning.
+
+For the optional pair, inspect `mullvad-rotator-pq-0.6.16.pkg` from the same
+verified build. Check its digest and package metadata before installing the
+[matching helper](#optional-freebsd-helper). A different commit or source tree
+means the packages do not belong together, even if both show the same version.
 
 1. On a clean configuration, check **VPN → Mullvad Rotator** and the three
    privileges under **System → Access**. Verify there are no active
@@ -211,48 +220,18 @@ Confirm that **System → Firmware → Plugins** lists it without a misconfigura
    twice and verify no rotation or WireGuard reload. On a configured system
    this command can perform real work. The startup hook invokes
    `configctl mullvadrotator recover` before the core starts cron.
-4. To test an upgrade, start from a separate 0.1.0, 0.2.0, 0.3.0, 0.4.0, 0.4.1, 0.4.2, 0.4.3, 0.4.4, 0.4.5, 0.5.0, 0.5.1, 0.6.0, 0.6.1, 0.6.2, 0.6.3, 0.6.4, 0.6.5, 0.6.6, 0.6.7, 0.6.8, 0.6.9, 0.6.10, 0.6.11, 0.6.12, 0.6.13 or 0.6.14 snapshot. Pause all
-   profiles, confirm there is no pending recovery and install the reviewed
-   standalone package with `pkg add ./os-mullvad-rotator-0.6.15.pkg`. Use a fresh
-   predecessor snapshot for a later signed build. An installed unsigned build
-   with the same version can count as current even if commit and tree differ.
-   Verify the signed source and package identity independently. After a successful
-   upgrade, repeat the registration command above. Verify that
-   legacy drafts and active policies without the `multihop` field still use
-   multihop. A blank GUI draft should default to single-hop on UDP 51820
-   with scheduling off and **Block external IPv6** selected. Check that
-   quantum resistance defaults to off for new profiles and older profiles without
-   this field. Verify that upgrades preserve explicit settings. Before resuming a
-   profile with quantum resistance enabled, confirm that the helper matches the
-   installed plugin version and source revision. For upgrades from 0.5.x,
-   confirm that an older session cannot appear as hybrid. Reapply the
-   profile to negotiate both algorithms and check the new session.
-   Reapplying resumes the profile. Verify that
-   the upgrade preserves existing schedules, IPv6 policies and kill switches.
-   Exercise 0.6.3, 0.6.4, 0.6.5, 0.6.6, 0.6.7, 0.6.8, 0.6.9, 0.6.10, 0.6.11, 0.6.12, 0.6.13 and 0.6.14 snapshots with the plugin alone and then
-   with the matching package pair in separate runs. Record the hooks and two boots per
-   [upgrade path](Lab.md#abnahme-0615). Keep the 24 appliance runs separate from the
-   synthetic solver plans and the hookless FreeBSD installation. For a signed pair,
-   follow the [package pair upgrade procedure](../../../distribution/README.md#5-register-install-and-update-in-opnsense). Verify package versions, ABI, commit and tree. If verification
-   is pending, confirm **VPN → Mullvad Rotator → Profiles → Quantum resistance → Recheck package**
-   with configuration and firmware privileges. Resume PQ only after **Package verified**.
-   Record the original MTU, peer, loaded rules on each uplink,
-   review status, pause state, cooldowns and daily slot before and after.
+4. Follow the [0.6.16 lab procedure](Lab.md#abnahme-0616) on a fresh installation.
+   Test the plugin alone and the matching package pair separately. Compare the
+   package versions, ABI, commit and tree with the approved build. An identical
+   version number alone cannot verify the origin of a package. A blank draft
+   should default to single-hop on UDP 51820 with scheduling and quantum resistance
+   off and **Block external IPv6** selected. Check the first adoption of an unchanged
+   tunnel, its next rotation, replacement of an unavailable active relay and a
+   watchdog interval change. Reboot and compare the profile, peer, MTU, pause state,
+   client protection and schedule. Verify that only one cron entry remains.
+   With the matching helper installed, confirm **Package verified** before enabling
+   PQ and test recovery of a real session. Keep an independent console and control tunnel.
    Check the [isolated recovery plan](Lab.md) for interrupted jobs separately.
-   Preserve an independent console and an untouched control tunnel.
-   For upgrades from 0.6.3, 0.6.4, 0.6.5, 0.6.6, 0.6.7, 0.6.8, 0.6.9, 0.6.10, 0.6.11, 0.6.12, 0.6.13 or 0.6.14, repeat [the review and recovery tests](Lab.md#konfigurationsprüfung-bei-unverändertem-schutz-ab-064).
-   Confirm that manual rotation and the watchdog can use an existing review
-   when protection is unchanged and the saved kill switch is active.
-   For 0.6.2, check that an exact match of the previous policy and loaded
-   rules preserves a valid review. Repeat with a changed protected source
-   and expect the old approval to be rejected. Check each direct uplink
-   during the upgrade with the [outage test](Lab.md#reparatur-bei-aktivem-kill-switch).
-   Compare the live peer with the expected selection and check that one
-   cron entry, the expected actions and all three privileges remain.
-   Repeat the install to check idempotence. Before resuming scheduled changes,
-   [test the MTU](Lab.md#automatische-mtu-ab-061) during a mode change and recovery.
-   A manually configured MTU of 1280 from 0.6.0 must stay at 1280 when
-   leaving quantum-resistant multihop.
 5. Check `/usr/local/etc/inc/plugins.inc.d/mullvadrotator.inc` with `php -l`.
    Use a saved lab draft with one fixed IPv4 source on a single LAN and
    optionally one fixed IPv6 source. In **Routing and kill switch**, review

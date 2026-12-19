@@ -23,6 +23,8 @@ Ab 0.6.6 kann eine fällige, wegen eines unbrauchbaren Katalogs ausgefallene Tag
 
 ## OPNsense-Statusglocke
 
+Ab 0.6.16 gilt die Zuordnung auch beim Übernehmen eines Entwurfs. Meldet die Prüfung einen fehlenden oder geänderten aktiven Peer, kann eine bestätigte Neuzuweisung den Vorfall beim nächsten Abgleich schließen. Eine Fehlermeldung allein zum gewählten Ziel reicht nicht aus. Während einer Pause löst die Bereinigung keine weitere Zustellung aus.
+
 Ab 0.6.15 kann auch eine manuelle oder geplante Aktion einen Fehler des aktiven Servers feststellen. Beim bestätigten Ersatz prüft der Dienst den alten und neuen Peer. Ein Fehler allein am gewählten Ziel reicht dafür nicht aus.
 
 Vor dem atomaren Austausch der Glocke ordnet der Dienst die vorbereitete Datei der Filteränderung zu. Das gilt auch beim Wiederaufbau. So kann er nach einem Prozessabbruch erkennen, ob noch die frühere Warnung oder schon die neue sichtbar ist. Eine fehlende Zustellbestätigung bleibt unbekannt. Die Bereinigung sendet keine zweite Meldung. Bei einem unter 0.6.13 direkt fortgesetzten Vorgang kann die zugehörige alte Warnung auch nach einem weiteren Wechsel verschwinden.
@@ -141,6 +143,8 @@ Die Ereignisse heißen `problem`, `recovery`, `rotation`, `summary` und `test`. 
 ## English quick start
 
 A rebuilt filter warning has a new file identity. A temporary checksum binds the rebuilt file to the original profile, transaction and time without changing the saved delivery result or the public message.
+
+From 0.6.16 an attempt to apply a draft can identify a missing or changed active peer. After a verified reassignment the next reconciliation can clear the matching warning, even while paused. A failure confined to the proposed target cannot authorize cleanup.
 
 From 0.6.15 a manual or scheduled operation can identify a missing or changed active relay. A failed target selection alone cannot authorize cleanup. Before atomically publishing or rebuilding a filter warning, the service binds the prepared file to the filter change. This lets it identify the visible warning after a crash. An unknown delivery result stays unknown. A direct resume on 0.6.13 can still be matched after another rotation without sending again.
 

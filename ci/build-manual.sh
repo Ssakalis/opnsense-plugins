@@ -37,8 +37,10 @@ printf '%s\n' "$base" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
 version=${1-"$base"}
 case "$version" in
     *[!0-9.a]*) exit 1 ;;
-    "$base") ;;
-    "$base".a*) printf '%s\n' "${version#"$base".a}" | grep -Eq '^[1-9][0-9]{8,9}$' ;;
+    "$base") ordering='=' ;;
+    "$base".a*)
+        printf '%s\n' "${version#"$base".a}" | grep -Eq '^[1-9][0-9]{8,9}$'
+        ordering='<' ;;
     *) exit 1 ;;
 esac
 /usr/bin/make -C "$plugin" PLUGIN_ABI=26.7 PLUGIN_ARCH=amd64 \
@@ -71,7 +73,7 @@ prefix=$stage/unpacked/usr/local
 manifest="$prefix/opnsense/version/mullvad-rotator"
 grep -F "\"product_version\": \"$version\"" "$manifest"
 grep -F "\"product_fingerprint\": \"$commit:$tree\"" "$manifest"
-test "$("$pkg" version -t "$version" 0.6.14)" = ">"
+test "$("$pkg" version -t "$version" "$base")" = "$ordering"
 test -x "$prefix/etc/rc.syshook.d/start/70-mullvadrotator"
 test -z "$(find "$prefix" \( ! -user root -o ! -group wheel -o -perm -0020 -o -perm -0002 \) -print)"
 (cd "$plugin/src" && find . -type f) > "$stage/sources"

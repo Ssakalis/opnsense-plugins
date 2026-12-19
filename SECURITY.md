@@ -10,7 +10,7 @@ Never attach firewall backups, `config.xml`, WireGuard dumps, private or preshar
 
 ## Deployment status
 
-Mullvad Rotator test version 0.6.15 targets OPNsense CE 26.7 amd64. Confirm availability in the verified channel before planning an upgrade. For the [stable channel](distribution/README.md#stable-channel-installation), independently authenticate the SHA-256 fingerprint of the public PEM before registration. A key and fingerprint obtained from the same download source cannot establish trust. Stop if the fingerprint, release commit, signature or expected package version differs. Report suspected key compromise privately.
+Mullvad Rotator test version 0.6.16 targets OPNsense CE 26.7 amd64. Use a fresh, isolated installation for this test build. Check the verified channel for the currently published version. For the [stable channel](distribution/README.md#stable-channel-installation), independently authenticate the SHA-256 fingerprint of the public PEM before registration. A key and fingerprint obtained from the same download source cannot establish trust. Stop if the fingerprint, release commit, signature or expected package version differs. Report suspected key compromise privately.
 
 Open client failures survive history cleanup from 0.6.6. An upgrade cannot recover evidence discarded by earlier versions. Repeat uncertain tests on an isolated client. Keep safety records and journals intact. Earlier code cannot interpret new client blocks or recovery phases. Avoid downgrading with pending work.
 
@@ -20,4 +20,4 @@ The stable channel identifies the package stream. The [0.6.0 live test](security
 
 See [data storage and recovery](security/mullvad-rotator/docs/Operations.md) and the [lab acceptance procedure](security/mullvad-rotator/docs/Lab.md). A successful router probe alone cannot establish that a client is protected.
 
-For 0.6.15 isolate affected clients before any ambiguous removal or interrupted recovery. Compare saved and running peers separately. Verify loaded rules and affected states independently. A missing alert or a stopped worker cannot establish client isolation. Use the independent console and the [maintenance procedure](security/mullvad-rotator/docs/Operations.md#package-maintenance). Never post raw client evidence or package recovery state in a public report.
+For 0.6.16 isolate affected clients before any ambiguous removal or interrupted recovery. Compare saved and running peers separately. Verify loaded rules and affected states independently. A missing alert or a stopped worker cannot establish client isolation. Use the independent console and the [maintenance procedure](security/mullvad-rotator/docs/Operations.md#package-maintenance). Never post raw client evidence or package recovery state in a public report.

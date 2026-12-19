@@ -153,6 +153,10 @@ Gespeicherte Profile aus Version 0.1.0 ohne Schalterwert behalten Multihop.
 
 ## Zeitplan ohne Serverwechsel ändern
 
+Bei der ersten Übernahme eines unveränderten Peers gilt der nächste zukünftige Termin. Übernimmst du den Tunnel um 20 Uhr mit täglicher Rotation um 04 Uhr, steht unter **Übersicht → Nächste Rotation** der folgende Morgen. Bei einer Umstellung auf 21 Uhr kann die Rotation noch am selben Abend stattfinden, sofern für den Tag noch kein Wechsel gebucht wurde.
+
+**Übersicht → Nächste Prüfung** folgt dem letzten Watchdog-Zyklus. Nach einer Prüfung um 20 Uhr und einer Änderung von 60 auf 1 Minute ist der nächste Termin 20:01 Uhr. Die Uhrzeiten gelten in der Zeitzone der Firewall.
+
 Ab 0.6.2 lässt sich der Zeitplan eines bereits aktivierten Profils direkt ändern.
 
 1. Unter **Rotation** den Haken bei **Rotationen planen** entfernen oder die Wochentage und Uhrzeit anpassen.
