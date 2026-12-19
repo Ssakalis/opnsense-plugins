@@ -19,7 +19,7 @@ import release as repo
 COMMIT = "4" * 40
 TREE = "2" * 40
 PKG = os.environ.get("PKG_TEST_BINARY", repo.PKG)
-PREDECESSORS = ("0.6.3", "0.6.4", "0.6.5", "0.6.6", "0.6.7", "0.6.8", "0.6.9", "0.6.10", "0.6.11")
+PREDECESSORS = ("0.6.3", "0.6.4", "0.6.5", "0.6.6", "0.6.7", "0.6.8", "0.6.9", "0.6.10", "0.6.11", "0.6.12")
 
 
 class Distribution(unittest.TestCase):
@@ -112,7 +112,7 @@ class Distribution(unittest.TestCase):
 
     def test_previous_helper_under_current_name_rejected(self):
         for previous, version in (("0.6.7", "0.6.8"), ("0.6.8", "0.6.9"), ("0.6.9", "0.6.10"),
-                                  ("0.6.10", "0.6.11"), ("0.6.11", "0.6.12")):
+                                  ("0.6.10", "0.6.11"), ("0.6.11", "0.6.12"), ("0.6.12", "0.6.13")):
             with self.subTest(previous=previous, version=version):
                 target = repo.identity("stable", version, COMMIT, TREE, companion=True)
                 old = repo.identity("stable", previous, COMMIT, TREE, companion=True)
@@ -317,7 +317,7 @@ class Distribution(unittest.TestCase):
                  "0.6.6.a1780000000", "0.6.6", "0.6.7.a1780000000", "0.6.7", "0.6.8.a1780000000", "0.6.8",
                  "0.6.9.a1780000000", "0.6.9", "0.6.10.a1780000000", "0.6.10",
                  "0.6.11.a1780000000", "0.6.11", "0.6.12.a1780000000", "0.6.12",
-                 "0.10.0.a1780000000", "0.10.0", "1.0.0"]
+                 "0.6.13.a1780000000", "0.6.13", "0.10.0.a1780000000", "0.10.0", "1.0.0"]
         keys = list(map(repo.version_key, order))
         self.assertEqual(keys, sorted(set(keys)))
         self.assertEqual(repo.version_key('0.06.05'), repo.version_key('0.6.5'))
@@ -329,6 +329,8 @@ class Distribution(unittest.TestCase):
         self.assertGreater(repo.version_key('0.6.11'), repo.version_key('0.6.10'))
         self.assertEqual(repo.version_key('0.06.12'), repo.version_key('0.6.12'))
         self.assertGreater(repo.version_key('0.6.12'), repo.version_key('0.6.11'))
+        self.assertEqual(repo.version_key('0.06.13'), repo.version_key('0.6.13'))
+        self.assertGreater(repo.version_key('0.6.13'), repo.version_key('0.6.12'))
         for bad in ('', 'latest', '0.6.5.1', '1.2.3.a100', '0.6.5_1', '0.6.5,1', '1.0.0.rc2', '1.2.3\n'):
             with self.subTest(version=bad), self.assertRaises(ValueError):
                 repo.version_key(bad)
@@ -453,6 +455,8 @@ class Distribution(unittest.TestCase):
                                 ('0.6.9', '0.6.10.a1780000000'), ('0.6.10.a1780000000', '0.6.10'),
                                 ('0.6.10', '0.6.11.a1780000000'), ('0.6.11.a1780000000', '0.6.11'),
                                 ('0.6.11', '0.6.12.a1780000000'), ('0.6.12.a1780000000', '0.6.12'),
+                                ('0.6.12', '0.6.13.a1780000000'), ('0.6.13.a1780000000', '0.6.13'),
+                                ('0.6.13', '0.6.12'), ('0.06.13', '0.6.13'),
                                 ('0.6.12', '0.6.11'), ('0.06.12', '0.6.12'),
                                 ('0.6.11', '0.6.10'), ('0.06.11', '0.6.11'),
                                 ('0.6.10', '0.6.9'), ('0.06.10', '0.6.10'),

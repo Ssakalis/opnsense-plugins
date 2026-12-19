@@ -36,21 +36,21 @@ The workflow uses a disposable FreeBSD 15.1 amd64 guest with native `make`, `pkg
 
 The FreeBSD guest installs both packages from its temporary test feed into a minimal root with `pkg -r`. It copies only the base libraries declared by the helper and allowed by the archive check (`libc.so.7` and `libthr.so.3`) from the guest. Dependency checks remain active. The test checks both registrations, the installed plugin entry point and the helper digest. Package scripts and plugins stay disabled in this root. Separately, the guest exercises the helper installer, its interrupted state and verification against the plugin archive. Appliance hooks, upgrades and reboots require the [OPNsense lab](../security/mullvad-rotator/docs/Lab.md#abnahme-068).
 
-The 0.6.12 source is a test build. The two seven-day lab artifacts in `quantum.yml` use the version of the verified package pair. The three upload and summary conditions remain restricted to pushes to `test/mullvad-rotator-0.6.12`. A source version change alone does not authorize an upload from another branch. Moving this permission requires a separate review of all three conditions.
+The 0.6.13 source is a test build. The two seven-day lab artifacts in `quantum.yml` use the version of the verified package pair. The three upload and summary conditions remain restricted to pushes to `test/mullvad-rotator-0.6.13`. A source version change alone does not authorize an upload from another branch. Moving this permission requires a separate review of all three conditions.
 
-Take a snapshot and an encrypted backup of an isolated CE test machine with independent console access. Transfer the downloaded file to `/tmp` using SCP or SFTP. In the OPNsense root shell, check the following for a 0.6.12 test build.
+Take a snapshot and an encrypted backup of an isolated CE test machine with independent console access. Transfer the downloaded file to `/tmp` using SCP or SFTP. In the OPNsense root shell, check the following for a 0.6.13 test build.
 
 ```sh
 opnsense-version -a
 uname -m
-sha256 -q /tmp/os-mullvad-rotator-0.6.12.pkg
-pkg info -l -F /tmp/os-mullvad-rotator-0.6.12.pkg
+sha256 -q /tmp/os-mullvad-rotator-0.6.13.pkg
+pkg info -l -F /tmp/os-mullvad-rotator-0.6.13.pkg
 ```
 
 Proceed only for CE `26.7`, `amd64`, the exact digest in the successful run summary and a trusted source. A checksum cannot authenticate an unsigned package. Use a clean test installation. For upgrades follow the [lifecycle procedure](../security/mullvad-rotator/docs/Build.md).
 
 ```sh
-pkg add /tmp/os-mullvad-rotator-0.6.12.pkg &&
+pkg add /tmp/os-mullvad-rotator-0.6.13.pkg &&
     /usr/local/opnsense/scripts/firmware/register.php install os-mullvad-rotator
 pkg info os-mullvad-rotator
 ```
@@ -80,7 +80,7 @@ Artifacts in a public repository may be downloadable even when publication is di
 
 ### Signed downloads on GitHub Releases
 
-1. Confirm the expected version in the plugin Makefile and review the exact main commit. Enable `OPNSENSE_SIGN` and `OPNSENSE_RELEASES`. For a reviewed 0.6.12 candidate select **Native packages → main → stable → github-release** and check **Publish verified packages to GitHub Releases**. Both the original actor and anyone retrying must have [administrator permissions](https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user).
+1. Confirm the expected version in the plugin Makefile and review the exact main commit. Enable `OPNSENSE_SIGN` and `OPNSENSE_RELEASES`. For a reviewed 0.6.13 candidate select **Native packages → main → stable → github-release** and check **Publish verified packages to GitHub Releases**. Both the original actor and anyone retrying must have [administrator permissions](https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user).
 2. Before approving signing, inspect the checks, source commit, package names, version and unsigned manifest digest. The signer checks the approved build, prepares the signed native catalogue and signs the manifest. The runner verifies the result against the channel key and unsigned package bytes.
 3. Review the signed artifact before approving the separate release job. The publisher verifies the signed feed again, reserves a new tag `opnsense-<channel>-<40-character-commit>` and [creates a release](https://cli.github.com/manual/gh_release_create) with both packages, catalogues, public key and signed manifest. Development builds are prereleases. Publishing downloads leaves Pages unchanged.
 
@@ -99,7 +99,7 @@ Choose **GitHub Actions** as the Pages source. Protect the `github-pages` enviro
 
 **For documentation only, set both values to `off`.** Missing or malformed values abort generation. Setting a previously enabled channel to `off` removes it at the next deployment. For ordinary documentation updates keep both selections unchanged. The job checks both enabled channels before uploading a single artifact. The reviewed commit may be newer than the packages it documents.
 
-To promote 0.6.12 after a successful stable release, set [the repository variable](https://github.com/Ssakalis/opnsense-plugins/settings/variables/actions) `OPNSENSE_PAGES_STABLE` to the full commit from the published `opnsense-stable-<commit>` tag. A later documentation commit can have a different SHA. Retain the current development channel selection unless you intend to change it. For a stable-only site the development selection is `off`. Confirm the public key fingerprint above. Enable `OPNSENSE_PAGES` and manually confirm **Publish documentation** on main. The job downloads assets from the pinned release in this repository. It checks the tag, signing key, signature, channel, commit and complete file set again. A failure prevents upload of the entire site.
+To promote 0.6.13 after a successful stable release, set [the repository variable](https://github.com/Ssakalis/opnsense-plugins/settings/variables/actions) `OPNSENSE_PAGES_STABLE` to the full commit from the published `opnsense-stable-<commit>` tag. A later documentation commit can have a different SHA. Retain the current development channel selection unless you intend to change it. For a stable-only site the development selection is `off`. Confirm the public key fingerprint above. Enable `OPNSENSE_PAGES` and manually confirm **Publish documentation** on main. The job downloads assets from the pinned release in this repository. It checks the tag, signing key, signature, channel, commit and complete file set again. A failure prevents upload of the entire site.
 
 #### Record and verify the last deployment
 

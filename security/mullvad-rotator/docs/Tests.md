@@ -1,5 +1,25 @@
 # Testbericht für Mullvad Rotator
 
+## 0.6.13 · Auftragsstatus und lokale Warnungen
+
+Auf CE 26.7.11 und stable/26.7 ergab der unveränderte Vergleich mit 0.6.12 (`96b1078`) je Core 151 bestandene bisherige und 16 bestandene zusätzliche Fälle. Die 14 Fehler betreffen fünf Abläufe. Der Nachtest auf 0.6.13 verwendet dieselben 181 Fälle. Der PHP-Statusanbieter liest lokale Testdaten. Die Empfänger sind simuliert.
+
+| Gruppe je Core | 0.6.12 | 0.6.13 | Dauerhafte Gegenprobe |
+| --- | ---: | ---: | --- |
+| Bisherige Tests | 151/151 | 151/151 | Bestehende Suite |
+| R1 · Ergebnis und Warteschlange | 4/10 | 10/10 | `test_worker_alert.py` |
+| R2 · Serverwechsel nach Zwischenprüfung | 3/6 | 6/6 | `test_notice_relay.py` |
+| R3 · Löschen und Wiederaktivieren | 2/4 | 4/4 | `test_notice_reenable.py` |
+| R4 · Uhrkorrektur beim Filterabschluss | 4/6 | 6/6 | `test_notice_clock.py` |
+| R5 · Erhaltene Warnung aus 0.6.11 | 3/4 | 4/4 | `test_notice_retained.py` |
+| Gesamt | 167/181 | 181/181 | |
+
+Bei einem Minutenintervall stand die nächste Watchdog-Prüfung in drei Fehlerfällen erst nach 660 Sekunden in der Warteschlange. Nach der Korrektur waren es 60 Sekunden. Die internen Tests führen auch den Folgeauftrag aus. Beim bestätigten Filterabschluss mit offenem Timeout zeigte PHP wieder den ursprünglichen Störungszeitpunkt. Für die [erhaltene Journalwarnung](Build.md#reproduce-the-retained-0611-bell) genügte der erste Versand.
+
+Die [Abnahme auf OPNsense](Lab.md#abnahme-0613) mit echten Hooks, je zwei Starts, unabhängiger PF-Verkehrsprüfung und PQ-Wiederherstellung bleibt offen. Der native Solver prüft 20 synthetische Upgradepläne und zwei getrennte Herkunftskontrollen. Die isolierte Paketinstallation unter FreeBSD ohne Hooks hat einen eigenen Prüfablauf.
+
+**English.** Each core passed 167 of 181 external checks on 0.6.12 and all 181 on 0.6.13. The next watchdog job was queued after 60 seconds in all six watchdog cases. Offline checks and package selection leave appliance acceptance open.
+
 ## 0.6.12 · Watchdog und Statusglocke
 
 Auf dem unveränderten Stand 0.6.11 (`795da9e`) bestanden auf CE 26.7.11 und stable/26.7 jeweils alle 125 bisherigen und 12 der 26 zusätzlichen externen Fälle. Der Vorherlauf zeigt 14 Fehlschläge in fünf Gruppen. Bei den Watchdog-Fällen fehlte der Auftrag in der Warteschlange. Der Test misst keinen Tunnelausfall. Im Nachherlauf bestanden auf beiden Cores alle 151 Fälle mit unveränderter Testauswahl.

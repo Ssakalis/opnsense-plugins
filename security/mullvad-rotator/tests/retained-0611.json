@@ -1,0 +1,26 @@
+{
+  "bell": {
+    "event": "problem",
+    "message": "Attention required (reassign_failed)",
+    "profile": "00000000",
+    "reason": "reassign_failed",
+    "time": 1782583800,
+    "tx": "0000000000000000000000000000002e"
+  },
+  "changed": {
+    "event": "problem",
+    "message": "Attention required (manual_required)",
+    "profile": "00000000",
+    "reason": "manual_required",
+    "time": 1782583800,
+    "tx": "0000000000000000000000000000002e"
+  },
+  "commit": "795da9e5b7e0d6c461274b6af8376c6b58153c37",
+  "local": {
+    "lineage": "00000000000000000000000000000031",
+    "reason": "manual_required",
+    "time": 1782583800,
+    "tx": "0000000000000000000000000000002e"
+  },
+  "source": "d1f4a558f04b28012a53b22a0825f54cf10e961e"
+}

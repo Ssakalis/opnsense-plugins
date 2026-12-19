@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.13 · worker results and local alerts
+
+- Preserve worker results and the next watchdog check when the temporary alarm cache fails. A failed cache cleanup also leaves a completed profile removal intact.
+- Clear an intervening relay warning only after confirming that the affected peer was replaced.
+- Retain cleanup requests across profile removal and prevent retired alerts from returning when notifications are enabled again.
+- Reconcile confirmed filter changes after a backward clock adjustment. Keep the original time of an outstanding watchdog warning.
+- Identify a journal warning restored by 0.6.11 before a confirmed console replacement supersedes the original transaction. Local reconciliation does not repeat external delivery.
+
 ## 0.6.12 · watchdog scheduling and local warnings
 
 - Keep a due watchdog check from waiting behind repeated failures to record a catalogue warning or daily summary.

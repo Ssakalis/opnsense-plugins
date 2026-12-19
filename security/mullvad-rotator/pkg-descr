@@ -11,6 +11,12 @@ quantum resistance is off by default and intended for lab use only.
 Plugin Changelog
 ================
 
+0.6.13
+
+* Preserve worker results and watchdog timing when the alarm cache fails.
+* Retire resolved relay and journal warnings after a verified replacement.
+* Reconcile alerts after profile removal, opt-in and clock corrections.
+
 0.6.12
 
 * Keep due watchdog checks running when notification storage fails.

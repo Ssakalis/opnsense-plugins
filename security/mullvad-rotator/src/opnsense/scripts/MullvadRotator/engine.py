@@ -19,7 +19,7 @@ from probes import ProbeBatch, sample
 import quantum
 import routing
 import selection
-from storage import error_code, identifier, require, REV
+from storage import Deadline, error_code, identifier, require, REV
 
 
 class TargetFailure(ValueError):
@@ -778,10 +778,23 @@ class Engine:
         job['phase'] = phase
         self.store.write(self.journal, {'payload': job, 'digest': digest(job)})
 
-    def finish_transaction(self, job, expected):
+    def finish_transaction(self, job, expected, *, replaced=None):
         """Durable terminal receipt first. Only the matching journal may be unlinked."""
         receipt = dict(tx=job['next_rev'], image=digest(job), peer=digest(expected),
                        budget=self.budget_digest(), revision=self.row['rev'])
+        if (job['trigger'] == 'reassign' and self.state.get('commit') == receipt['tx']
+                and expected == job['target']):
+            # Keep the predecessor across a crash between the terminal write
+            # and unlink. Notification reconciliation never reads the journal
+            # to infer which peer was displaced after that point.
+            prior = self.state.get('closed')
+            if isinstance(prior, dict) and prior.get('tx') == receipt['tx'] and 'replaced' in prior:
+                receipt['replaced'] = prior['replaced']
+            if owners := notifications.journal_owners(self, job):
+                receipt['notice_owners'] = owners
+            if replaced:
+                receipt['replaced'] = dict(replaced, target=notifications.relay_identity(self, receipt),
+                                           time=self.state['changed'])
         require(not self.state.get('critical') or self.state.get('critical_tx') == job['next_rev'], 'manual_required')
         self.state.pop('critical_tx', None)
         self.state.pop('critical', None)
@@ -862,7 +875,18 @@ class Engine:
                 self.change(active=self.row['draft'], paused=False, next_rev=job['next_rev'])
             else:
                 self.change(active=None, paused=True, next_rev=job['next_rev'])
-        if self.state.get('commit') != job['next_rev']:
+        previous_commit = self.state.get('commit')
+        replaced = None
+        if previous_commit != job['next_rev']:
+            # A console child, including one restored after a cancellation,
+            # can replace an unverified intermediate peer.
+            # Capture the last verified owner before committing the new one.
+            if (trigger == 'reassign' and self.state.get('good') != target
+                    and (notifications.journal_owners(self, job) or
+                         (not job.get('parent') and self.state.get('good') == job['old']))):
+                source = notifications.relay_identity(self, self.state.get('closed'))
+                if source:
+                    replaced = dict(commit=previous_commit, source=source)
             self.state.update(commit=job['next_rev'], error='')
             self.state.pop('quantum_pending', None)
             if job.get('mtu'):
@@ -899,7 +923,7 @@ class Engine:
                 self.live.pop('plan', None)
                 self.live.pop('preview', None)
                 self.runtime()
-        self.finish_transaction(job, target)
+        self.finish_transaction(job, target, replaced=replaced)
 
     def rearm(self, inv, target, job):
         # configure skips unchanged template hashes. A targeted start forces
@@ -1603,6 +1627,10 @@ class Engine:
             if parent:
                 # Bound journal size even when multiple explicit attempts fail.
                 job['parent'] = {k: v for k, v in parent.items() if k != 'parent'}
+                # The flattened parent may itself be restored if this attempt
+                # stops before the write. Keep its original alert owner there.
+                if owners := notifications.journal_owners(self, parent):
+                    job['parent']['notice_owners'] = owners
                 if source:
                     # Preserve just the proven runtime binding when a later
                     # child replaces this parent or is canceled before write.
@@ -2234,7 +2262,10 @@ class Engine:
                 self.native('remove', id=self.key, rev=self.row['rev'])
             for volatile in (False, True):
                 self.store.write(self.key, None, volatile)
-            self.store.write('alert-' + self.key, None, True)
+            try:
+                self.store.write('alert-' + self.key, None, True)
+            except (OSError, ValueError, Deadline):
+                self.alert(self.key, 'alert_cache_failed')
             return {}
         if action == 'check':
             return self.observe()

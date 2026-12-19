@@ -50,6 +50,7 @@ class Documentation(unittest.TestCase):
         self.assertEqual(len(pages), len(PAGES) + 2)
         self.assertIn('lab.html#abnahme-0611', pages['tests.html'].links)
         self.assertIn('lab.html#abnahme-0612', pages['tests.html'].links)
+        self.assertIn('lab.html#abnahme-0613', pages['tests.html'].links)
         for file in ('automation.html', 'compatibility.html', 'distribution.html'):
             self.assertIn(file, pages)
         for file, page in pages.items():
@@ -135,13 +136,15 @@ class Documentation(unittest.TestCase):
                 build(self.root / 'bad', development_version=bad)
 
     def test_no_retired_platform_in_install_links_or_active_status(self):
-        build(self.output, stable_version='', development_version='0.6.12.a1780000000')
-        for filename in ('en.html', 'index.html'):
-            page = Page(self.output / filename)
-            self.assertNotIn('feed-history/', ' '.join(page.links))
-            self.assertNotIn('27.1/amd64', ' '.join(page.links))
-            self.assertIn('0.6.12.a1780000000', ' '.join(page.content))
-        self.assertFalse((self.output / 'feed-history').exists())
+        for version in ('0.6.12.a1780000000', '0.6.13.a1780000000'):
+            output = self.root / version
+            build(output, stable_version='', development_version=version)
+            for filename in ('en.html', 'index.html'):
+                page = Page(output / filename)
+                self.assertNotIn('feed-history/', ' '.join(page.links))
+                self.assertNotIn('27.1/amd64', ' '.join(page.links))
+                self.assertIn(version, ' '.join(page.content))
+            self.assertFalse((output / 'feed-history').exists())
 
     def test_untrusted_markup_is_text(self):
         paths = {'docs/a.md': 'a.html', 'README.md': 'collection.html'}

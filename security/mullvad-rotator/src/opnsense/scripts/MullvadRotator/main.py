@@ -687,9 +687,31 @@ class Service:
             # a verified peer or turn its job into a failure.
             if action not in ('preview', 'measure', 'record', 'audit') and failure not in DEFERRED:
                 try:
-                    notifications.dispatch(eng, 'notifyapply' if settings else action, error=failure)
+                    # Confirm absence under the profile lock even on the first
+                    # attempt. An unreadable model leaves the receipt for cron.
+                    if action != 'remove' or failure or eng.key not in self.rows():
+                        notifications.dispatch(eng, 'notifyapply' if settings else action, error=failure)
                 except Exception:
                     notify(eng.key, 'notification_failed')
+
+    def worker_alert(self, profile, action, code):
+        """A missing or unreadable cache cannot prove a duplicate."""
+        key = 'alert-' + profile
+        failed = False
+        if code:
+            try:
+                if self.store.read(key, True).get('code') == code:
+                    return
+            except (OSError, ValueError, Deadline):
+                failed = True
+            if action == 'scheduled':
+                notify(profile, code)
+        try:
+            self.store.write(key, {'code': code} if code else None, True)
+        except (OSError, ValueError, Deadline):
+            failed = True
+        if failed:
+            notify(profile, 'alert_cache_failed')
 
     def worker(self, job):
         def update(progress):
@@ -704,6 +726,7 @@ class Service:
             key = 'job-' + job
             args, action = info.pop('args'), info.pop('action')
             update(5)
+        profile = None
         try:
             if action == 'refresh':
                 # This lock is never held by other jobs, even during HTTP.
@@ -724,34 +747,34 @@ class Service:
                         companion.install(self.store)
                     result = {'quantum_available': True}
             else:
-                with self.store.lock(identifier(args['id'])):
-                    eng = self.engine(self.row(args['id']), update)
+                profile = identifier(args.get('id'))
+                with self.store.lock(profile):
+                    eng = self.engine(self.row(profile), update)
                     if action == 'scheduled':
                         args.update(worker=job, deadline=info['created'] + TIMEOUT + 60)
                     result = self.run_profile(eng, action, args)
-            if action in ('scheduled', 'watchdog', 'recover'):
-                self.store.write('alert-' + args['id'], None, True)
             info.update(status='done', progress=100, result=result)
         except Exception as exc:
             info.update(status='error', error=error_code(exc))
-            if action in ('scheduled', 'watchdog', 'recover') and info['error'] not in DEFERRED:
-                code = info['error']
-                last = self.store.read('alert-' + args['id'], True)
-                if last.get('code') != code:
-                    if action == 'scheduled':
-                        notify(args['id'], code)
-                    self.store.write('alert-' + args['id'], {'code': code}, True)
-        self.store.write(key, info, True)
+        # Finish deduplication before the terminal write frees this profile's
+        # slot. A newer worker must not have its alarm cleared by this one.
+        try:
+            if profile and action in ('scheduled', 'watchdog', 'recover') and info.get('error') not in DEFERRED:
+                self.worker_alert(profile, action, info.get('error'))
+        finally:
+            self.store.write(key, info, True)
+        if not profile and action != 'refresh':
+            return  # Only a catalogue refresh may offer slots to all profiles.
         if ((action in ('refresh', 'watchdog', 'summary', 'catalog_warning') and info.get('error') != 'job_state')
                 or (action == 'scheduled' and info.get('error') == 'catalog_waiting')):
             # A common refresh and an independent health/summary job may
             # finish in either order. The last finisher offers the due slot
             # after dropping all locks, without waiting for the next minute.
             try:
-                self.after_refresh(args.get('id'), action, info.get('result'))
+                self.after_refresh(profile, action, info.get('result'))
             except Exception:
                 # The completed worker result stands. Cron will reconcile.
-                notify(args.get('id', 'catalog'), 'schedule_recheck_failed')
+                notify(profile or 'catalog', 'schedule_recheck_failed')
 
     def console_engine(self, key, revision):
         eng = self.engine(self.row(key))

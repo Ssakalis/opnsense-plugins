@@ -23,6 +23,12 @@ Ab 0.6.6 kann eine fällige, wegen eines unbrauchbaren Katalogs ausgefallene Tag
 
 ## OPNsense-Statusglocke
 
+Ab 0.6.13 ordnet der Dienst die zwischen zwei Wechselversuchen gemeldete Relay-Störung dem bisherigen Peer zu. Erst wenn Profil, Vorgang, bisheriger Peer und bestätigter Ersatz zusammenpassen, kann er die lokale Warnung auch bei Pause entfernen. Der Abschlussbeleg behält die Zuordnung, wenn ältere Verlaufseinträge ablaufen. Ein unabhängiger Timeout bleibt sichtbar. Ein lokaler Abgleich löst keine weitere externe Entwarnung aus.
+
+Stellt sich die Uhr während einer Filteränderung zurück, kann die Bereinigung bis zur ursprünglichen Ereigniszeit warten. Der Dienst verarbeitet ältere Belege mit umgekehrter Zeitfolge nur bei passender Prüfsumme, Profilkennung, Transaktion, Ereigniszeit und separat vermerkter Dateiversion. Ohne eindeutige Zuordnung bleibt die Warnung bestehen. Ein zuvor offener Timeout behält seinen ursprünglichen Zeitpunkt.
+
+Bei einem bestätigten Konsolenersatz vor dem ersten Tick merkt sich der Dienst die ursprüngliche Journalkennung auch über mehrere Versuche hinweg. Damit kann er eine [erhaltene Glocke aus 0.6.11](Build.md#reproduce-the-retained-0611-bell) zuordnen. Scheitert der Ersatz, bleibt die Warnung aktiv. Die Übernahme ändert den ersten Zustellbefund nicht.
+
 Beim Wiederaufbau einer offenen Filterwarnung erhält die Glocke eine neue Dateiversion. Ab 0.6.12 speichert der Dienst dazu unter `/var/run/mullvadrotator/rebuilt-guard-<Profil-UUID>.json` eine flüchtige Prüfsumme über Profil, Filtervorgang, Zeitpunkt und Dateiversion. Sie ermöglicht die spätere Zuordnung bei einem vorübergehend unlesbaren Abschlussbeleg. Der ursprüngliche Zustellvermerk und der Meldungstext bleiben unverändert. Der Dienst entfernt die Prüfsumme beim Abschluss der Bereinigung oder beim Leeren des Verlaufs.
 
 Ab 0.6.12 behält ein ausführbarer, fälliger Zeitwechsel Vorrang. Sonst erhält der fällige Watchdog vor Kataloghinweisen und Zusammenfassungen den ersten freien Profiltakt. Bei minütlicher Ausführung von Cron sind das höchstens 60 Sekunden ab Fälligkeit oder Freigabe. Die Grenze gilt für das Einreihen bei gültiger Profilrevision und freien Sperren. Laufende Aufträge, offene Schutzvorgänge und die Dauer der Prüfung kommen gegebenenfalls hinzu. Nach der Prüfung kann der Dienst eine noch fällige Meldung separat einreihen. So erhalten auch Profile mit einminütigem Prüfintervall ihre Zusammenfassungen.
@@ -127,6 +133,8 @@ Die Ereignisse heißen `problem`, `recovery`, `rotation`, `summary` und `test`. 
 ## English quick start
 
 A rebuilt filter warning has a new file identity. A temporary checksum binds the rebuilt file to the original profile, transaction and time without changing the saved delivery result or the public message.
+
+From 0.6.13 the service matches an intervening relay alert to the old peer and the verified replacement before clearing it locally. A retained 0.6.11 journal alert can also be matched before the first tick. After a clock correction, deferred filter cleanup can wait for the original event time. An inverted older receipt requires independent evidence of the matching file version. Ambiguous warnings stay visible. Local cleanup preserves the original delivery result.
 
 From 0.6.12 a due watchdog gets the first available profile slot ahead of optional notices unless a scheduled rotation is ready to run. With a one-minute cron interval, allow up to 60 seconds for queueing once eligible and unlocked. A worker can offer a pending summary afterwards. An unreadable delivery record blocks the send. A persistent failure to identify an alert file stops a history reset before the change is saved.
 

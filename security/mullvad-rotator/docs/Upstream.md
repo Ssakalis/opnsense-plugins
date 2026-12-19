@@ -1,7 +1,7 @@
 # Preparing an OPNsense contribution
 
 The independent project uses the repository name `Ssakalis/opnsense-plugins`.
-No issue or pull request has been submitted to OPNsense. Test version 0.6.12
+No issue or pull request has been submitted to OPNsense. Test version 0.6.13
 targets Community 26.7. A future proposal
 needs a fresh review against the latest `opnsense/plugins` **master** branch
 and its matching core.
