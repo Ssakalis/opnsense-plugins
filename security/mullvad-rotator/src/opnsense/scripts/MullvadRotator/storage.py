@@ -44,6 +44,13 @@ def native(op, **payload):
     return data
 
 
+class BoundRecord(dict):
+    """A JSON record with a one-use binding to its first prepared file."""
+    def __init__(self, value, before_replace):
+        super().__init__(value)
+        self.before_replace = before_replace
+
+
 class Store:
     def __init__(self, durable='/conf/mullvadrotator', run='/var/run/mullvadrotator'):
         self.durable, self.run = Path(durable), Path(run)
@@ -77,7 +84,7 @@ class Store:
         except (ValueError, RecursionError):
             raise ValueError('corrupt_record') from None
 
-    def write(self, key, value, volatile=False, *, before_replace=None):
+    def write(self, key, value, volatile=False):
         path = self.path(key, volatile)
         if value is None:
             path.unlink(missing_ok=True)
@@ -89,8 +96,10 @@ class Store:
                     if not volatile:
                         stream.flush()
                         os.fsync(stream.fileno())
-                if before_replace is not None:
-                    before_replace(Path(tmp))
+                if isinstance(value, BoundRecord) and value.before_replace is not None:
+                    # Rewriting the same data must not transfer file ownership.
+                    bind, value.before_replace = value.before_replace, None
+                    bind(Path(tmp))
                 os.replace(tmp, path)
             finally:
                 Path(tmp).unlink(missing_ok=True)

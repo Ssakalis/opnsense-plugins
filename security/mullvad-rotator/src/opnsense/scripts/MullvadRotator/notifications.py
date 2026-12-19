@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 import health
 import ownership
-from storage import Deadline, identifier, require, REV
+from storage import BoundRecord, Deadline, identifier, require, REV
 
 DEFAULTS = {'notify_channels': [], 'notify_events': ['problem', 'recovery'], 'notify_summary': 'off'}
 CHANNELS = ('native', 'ntfy', 'gotify', 'webhook')
@@ -519,7 +519,7 @@ def _write_bell(eng, key, data, state):
         proof['candidate'] = _guard_candidate(eng, state['guard'], path.lstat())
         eng.store.write(name, proof, True)
 
-    eng.store.write(key, data, True, before_replace=bind)
+    eng.store.write(key, BoundRecord(data, bind), True)
 
 
 def _remember_guard(eng, guard, *, rebuilt=False):
