@@ -1,5 +1,27 @@
 # Testbericht für Mullvad Rotator
 
+## 0.6.15 · Auftragsübernahme und lokale Meldungen
+
+Der Ausgangslauf auf 0.6.14 (`062a4ae`) ergab auf CE 26.7.11 und stable/26.7 je 242 von 260 externen Fällen. Die Namen und Ergebnisse aller 260 Fälle stimmten mit den Referenztabellen überein.
+
+| Gruppe je Core | 0.6.14 | 0.6.15 | Automatisierte Gegenprobe |
+| --- | ---: | ---: | --- |
+| Bisherige Tests | 221/221 | 221/221 | Bestehende Suite |
+| R1 · Übernahme und Katalogslot | 5/10 | 10/10 | `test_worker_claim.py` |
+| R2 · Bedienaktion vor Watchdog | 4/8 | 8/8 | `test_notice_active_relay.py` |
+| R2 · Geplante Rotation vor Watchdog | 2/4 | 4/4 | `test_notice_active_relay.py` |
+| R3 · Profilentfernung nach Verlaufslöschung | 2/4 | 4/4 | `test_notice_remove_reply.py` |
+| R4 · Zweite Filterwarnung | 4/6 | 6/6 | `test_notice_guard_publication.py` |
+| R5 · Direkte Fortsetzung auf 0.6.13 | 4/7 | 7/7 | `test_notice_resume_upgrade.py` |
+
+Im Modell lief der Folgeauftrag für Watchdog, geplante Rotation und Wiederherstellung nach 60 statt 660 Sekunden. Der erste Katalogabruf erfolgte nach 300 statt 960 Sekunden. Der abgebrochene Auftrag meldete `worker_start_failed` bei 0 %. Der Folgeauftrag erreichte 100 %. Der Test prüft die tatsächliche Ausführung und die Anzahl der Aktionen.
+
+Die sechs Filterfälle bestanden auf 0.6.13. Die beiden Fehler auf 0.6.14 betrafen die Kombination einer aufgeschobenen Bereinigung mit einer verlorenen Zustellbestätigung. Zur Gegenprobe dienen der PHP-Statusanbieter und die Dateiversion. Die [direkte Fortsetzung aus 0.6.13](Build.md#reproduce-the-direct-resume-from-0613) wird mit dem damaligen Schreiber nachgestellt.
+
+Die 24 simulierten Upgradepläne und die zwei zusätzlichen Herkunftskontrollen sind von der [offenen Abnahme auf 24 OPNsense-Kopien](Lab.md#abnahme-0615) getrennt.
+
+**English.** Each core passed 242 of 260 external tests on 0.6.14 and all 260 on 0.6.15. The 24 appliance upgrades remain open.
+
 ## 0.6.14 · Prozessstart und lokale Bereinigung
 
 Für den Vorherlauf auf 0.6.13 (`cee5ba8`) wurden die 221 Fälle je Core einzeln mit den Referenztabellen verglichen. Die 181 bisherigen Fälle bestanden auf CE 26.7.11 und stable/26.7. Von 40 weiteren Fällen bestanden jeweils 18. Die dauerhaften Tests prüfen die Abläufe mit dem Worker, temporären Dateien, dem PHP-Statusanbieter und simulierten Empfängern.

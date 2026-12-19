@@ -562,3 +562,39 @@ Für beide Cores mit temporären Daten, Modellzeit und simulierten Empfängern a
 5. Mit einem übernommenen Journalhinweis fortsetzen oder einen Ersatz bestätigen und danach erneut rotieren. Die Störung über beide Vorgänge halten. Nach der Wiederherstellung genau einen externen Versand und den zuletzt bestätigten Peer nachweisen.
 
 **English.** All 22 appliance upgrades remain open. Record 44 boots, real hooks, independent traffic measurements and PQ recovery separately from the solver, two extra provenance controls and the FreeBSD installation without hooks.
+
+## Abnahme 0.6.15
+
+**Alle 24 Upgrades auf OPNsense stehen aus.** Jeder Versuch erfordert ein ausdrücklich freigegebenes isoliertes Labor.
+
+| Ausgangsversion | Nur Plugin | Plugin mit PQ-Helfer |
+| --- | ---: | ---: |
+| 0.6.3 | 1 | 2 |
+| 0.6.4 | 3 | 4 |
+| 0.6.5 | 5 | 6 |
+| 0.6.6 | 7 | 8 |
+| 0.6.7 | 9 | 10 |
+| 0.6.8 | 11 | 12 |
+| 0.6.9 | 13 | 14 |
+| 0.6.10 | 15 | 16 |
+| 0.6.11 | 17 | 18 |
+| 0.6.12 | 19 | 20 |
+| 0.6.13 | 21 | 22 |
+| 0.6.14 | 23 | 24 |
+
+### Paketprüfung und Betrieb auf 0.6.15
+
+1. Die [24 simulierten Upgradepläne](../../../distribution/README.md#test-the-trust-chain) und die zwei zusätzlichen Herkunftskontrollen mit gleicher Versionsnummer getrennt protokollieren. Die Pakete anhand von Herkunft, Version, ABI, Commit und Quellbaum prüfen.
+2. Unter FreeBSD die Installation und Registrierung des Paars in einem isolierten Dateisystem ohne OPNsense-Hooks prüfen.
+3. Je Tabellenfeld eine frische OPNsense-Kopie mit Konsolenzugriff, verschlüsselter Sicherung und geprüftem Snapshot verwenden. Offene Vorgänge abschließen und Zeitpläne pausieren. Den Kill Switch eingeschaltet lassen. Das [Upgrade mit echten Hooks](Build.md#exercise-the-lifecycle-in-an-isolated-vm) ausführen. Beim Paar denselben Quellstand beider Pakete nachweisen.
+4. **Zwei getrennte Starts je Upgrade** dokumentieren, insgesamt 48 Starts. Registrierung, configd, Starthook, Profile, Zeitpläne, Peer, MTU, Sperren und Schutzregeln prüfen. Unabhängig von der PF-Anzeige IPv4-, IPv6- und DNS-Verkehr auf allen Uplinks messen. Den Kontrollclient, zweiten Tunnel und Verwaltungszugang beobachten. Beim Paar eine echte PQ-Sitzung wiederherstellen. Bei unklarer Isolation oder unerwartetem Verkehr sofort abbrechen und die betroffenen Clients unabhängig isolieren.
+
+### Offline-Gegenproben für 0.6.15
+
+1. Die Übernahme eines Jobs und das Schreiben des Katalogslots getrennt stören. Die Zeit bis zur tatsächlichen Folgeausführung messen. Einen laufenden Auftrag schützen.
+2. Den aktiven Server vor der nächsten Watchdog-Prüfung als entfernt oder geändert erkennen, pausieren und ersetzen. Einen Fehler nur am gewählten Ziel getrennt prüfen.
+3. Bei ausstehender Verlaufsbereinigung die Antwort auf die Profilentfernung verlieren. Vor und nach Neustart jeden Pfad sowie eine wiederverwendete Profilkennung kontrollieren.
+4. Die erste Filterwarnung zurückstellen und die Zustellbestätigung der zweiten verlieren. Eine neu geschriebene Glocke mit identischem Inhalt schützen.
+5. Die direkte Fortsetzung aus 0.6.13 vor dem ersten Abgleich und bei weiter gestörtem Speicher rotieren. PHP-Anzeige, ursprünglichen Zustellstatus und Zahl der Operationen prüfen.
+
+**English.** All 24 appliance upgrades remain open. Record 48 boots with real hooks, independent IPv4, IPv6 and DNS observations and real PQ recovery for each package pair. Keep solver and isolated FreeBSD results separate.

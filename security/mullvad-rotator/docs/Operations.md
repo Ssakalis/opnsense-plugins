@@ -32,6 +32,10 @@ Bei älteren Profilen sind die neuen Optionen ausgeschaltet. Die [Statusglocke u
 
 ## Daten und Berechtigungen
 
+Ab 0.6.15 gilt `worker_start_failed` auch für eine nachweislich gescheiterte Übernahme aus der Warteschlange. Bei `error` und 0 % hat die Arbeit noch nicht begonnen. Fehlt bei der Katalogaktualisierung die Zuordnung zum Auftrag, gelten die bisherigen Wartezeiten und Tagesgrenzen. Bei wiederholten Fehlern Schreibrechte, freien Speicher und Systemprotokoll prüfen. Einen unklaren oder laufenden Auftrag abwarten.
+
+Bei einem Timeout während der Profilentfernung zuerst die Liste neu laden. Fehlt das Profil, prüft der Dienst die gespeicherte Dateizuordnung und holt die Bereinigung bei Bedarf nach. Der Timeout bleibt im Auftrag sichtbar. Bei unlesbarem Modell zuerst den Speicherzugriff wiederherstellen.
+
 Ab 0.6.14 zeigt `worker_start_failed` an, dass der lokale Worker nachweislich nicht starten konnte. Den Auftrag über seine ID prüfen. Bei wiederholten Fehlern Speicher, Prozessgrenzen und Systemprotokoll kontrollieren. Die nächste fällige Prüfung kann beim nächsten Minutentakt laufen. Der Katalog behält seine eigenen Wartezeiten und Tagesgrenzen. Bei unklarem Startausgang den laufenden Auftrag abwarten. Eine Auftrags-ID allein bestätigt weder eine Installation noch einen Serverwechsel.
 
 Nach dem Entfernen prüft der Dienst bei Bedarf erneut, ob das Profil im Modell fehlt und die verbliebenen Dateien zum entfernten Stand gehören. Bei Lesefehlern zuerst den Speicherzugriff wiederherstellen und den nächsten Abgleich abwarten. Bei wiederverwendeter Profilkennung oder offenen Vorgängen keine Dateien von Hand löschen.
@@ -195,7 +199,7 @@ Nach jedem Schritt das JSON-Ergebnis lesen, Übersicht neu laden und Kontrolltun
 Die Vorab-Hooks sperren neue Aufträge und warten auf laufende Worker. Bei offener Clientsperre warnt der Ausbau. Der Paketmanager kann trotz dieser Warnung fortfahren. Solange der Ausgang unklar ist, bleiben Tick, Startwiederherstellung und Schreibvorgänge blockiert. Die Wartungsmarke überdauert den Verlust flüchtiger Daten. Sie hat keine Zeitfreigabe und beweist keine Paketfilterwirkung. Ein erfolgreicher Ersatz schließt seine eigene Wartung ab. Ein fehlgeschlagener Nachlauf muss zuerst geklärt werden.
 
 1. Unabhängige Konsole verwenden und betroffene Clients außerhalb der Firewall isolieren. Die Anzeige des Paketmanagers, Protokoll und laufende Prozesse prüfen. Bei laufendem, teilweise abgeschlossenem oder unbekanntem Ausbau gesperrt bleiben. Bei fehlenden Dateien zum vollständigen gesicherten VM-Stand zurückkehren. Bei entferntem Plugin fehlt dessen Schutz beim nächsten Filteraufbau.
-2. Nur wenn der Ausbau nachweislich abgebrochen wurde und das bisherige Paket vollständig installiert blieb, als root die ursprüngliche Version, Herkunft und Integrität prüfen. Das Beispiel gilt exakt für den Teststand 0.6.14. Bei anderer Version deren Verfahren verwenden.
+2. Nur wenn der Ausbau nachweislich abgebrochen wurde und das bisherige Paket vollständig installiert blieb, als root die ursprüngliche Version, Herkunft und Integrität prüfen. Das Beispiel gilt exakt für den Teststand 0.6.15. Bei anderer Version deren Verfahren verwenden.
 
 ```sh
 pkg info os-mullvad-rotator
@@ -205,7 +209,7 @@ pkg check -s os-mullvad-rotator
 3. Bei passendem Ergebnis und administrativ bestätigtem Abbruch den folgenden Befehl einzeln ausführen. Er verlangt exklusiven Zugang, eine eigene Ausbaumarke, einen ruhenden Paketmanager und ein unverändertes geprüftes Paket. Er protokolliert die Bestätigung lokal. Beim Fehlschlag gesperrt bleiben. Weder fremde Marken noch Journale bearbeiten.
 
 ```sh
-/usr/local/bin/python3 -B /usr/local/opnsense/scripts/MullvadRotator/main.py resume-package 0.6.14 --confirm-aborted
+/usr/local/bin/python3 -B /usr/local/opnsense/scripts/MullvadRotator/main.py resume-package 0.6.15 --confirm-aborted
 ```
 
    Gab es schon vor dem Ausbau eine Wartungsmarke, bleibt auch nach Verlust des Laufzeitverzeichnisses eine eigene Sperre bestehen. Der obige Befehl reicht dafür nicht. Den ursprünglichen Besitzer und den Abschluss seines Vorgangs unabhängig nachweisen. Nur wenn auch dessen Marke nicht mehr vorhanden ist, bei belegtem Abbruch und intaktem Paket zusätzlich `--confirm-prior-ended` an den Befehl anhängen. Ohne diesen Nachweis zum zusammengehörigen Snapshot zurückkehren.
@@ -230,11 +234,13 @@ If the worker stopped before writing C while A is saved and B is running, use `r
 
 Isolate clients separately and use an independent console. A failed pre-removal hook may be ignored. Never infer filtering from a paused worker or remove a maintenance marker. Keep clients offline during removal, replacement, reboot or an uncertain transaction. If files are missing, recover the complete snapshot with its matching configuration and private state. Removal can disable client protection at the next filter reload.
 
+From 0.6.15, `worker_start_failed` also covers a confirmed failure to take a queued job. At 0% with this error, the requested action has not started. Catalogue limits still apply. If the error recurs, check disk space, permissions and logs. After a removal timeout, reload the profile list. A missing profile can have a pending cleanup even when the job reports a timeout. Restore storage access before retrying.
+
 From 0.6.14, `worker_start_failed` means that the worker could not start. Check the job by ID, system resources and process limits. The next due task can run on the next tick. Catalogue backoff still applies. Wait for the existing job if its launch outcome is uncertain. After profile removal, restore storage access and allow cleanup to retry. Keep files intact if the profile ID has returned or recovery is pending.
 
 From 0.6.13, `alert_cache_failed` signals a local alarm cache failure. Check the actual job outcome and the next due time. Removal requires a durable cleanup request and cleanup requires a confirmed absent profile. After disabling all channels, restore storage access and retry activation if the previous record could neither be identified nor removed.
 
-Only after independent evidence of an aborted removal with the original package intact, check the package history, running processes, origin, version and checksums as root. The `pkg info`, `pkg check` and explicit `resume-package` commands above apply to the 0.6.14 test build. Read each result before continuing. If another owner had already started maintenance, confirm the prior operation ended independently. Only after its marker has gone and the aborted package change is verified, append `--confirm-prior-ended`. Otherwise keep clients isolated and restore the complete snapshot. A successful confirmation is logged and allows future scheduled work. It leaves peer journals and client protection unchanged. Check every uplink, both IP families and the actual running peer. Resolve pending recovery with the current profile revision from the local console. Recheck the authorized PQ package separately. Repeat each requested client test on the affected path before enabling automation. Restore a consistent backup for corrupt evidence.
+Only after independent evidence of an aborted removal with the original package intact, check the package history, running processes, origin, version and checksums as root. The `pkg info`, `pkg check` and explicit `resume-package` commands above apply to the 0.6.15 test build. Read each result before continuing. If another owner had already started maintenance, confirm the prior operation ended independently. Only after its marker has gone and the aborted package change is verified, append `--confirm-prior-ended`. Otherwise keep clients isolated and restore the complete snapshot. A successful confirmation is logged and allows future scheduled work. It leaves peer journals and client protection unchanged. Check every uplink, both IP families and the actual running peer. Resolve pending recovery with the current profile revision from the local console. Recheck the authorized PQ package separately. Repeat each requested client test on the affected path before enabling automation. Restore a consistent backup for corrupt evidence.
 
 If an outstanding client test blocks a pending peer journal, the worker also refuses new audit and record actions. Keep clients independently isolated. Recover a verified full snapshot from before the operation or escalate to the responsible administrator. Never forge a retest or delete the journal. Repeat client checks after the journal is resolved.
 

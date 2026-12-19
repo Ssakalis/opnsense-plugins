@@ -1,0 +1,23 @@
+{
+  "closed": {
+    "budget": "75402d77ebf79d92fd263187ac1806a178ccfdd37e3c67b79180f19238313e73",
+    "image": "65109104563171cf17b8e0fa823b24b15abec5a29853fc6ff7d8c13648b638e9",
+    "peer": "85287906fd44d6f8812485d4a5e871d1531cf31a496137c6c7a6093f65487a99",
+    "replaced": {
+      "commit": "0000000000000000000000000000002b",
+      "source": "1d8a0c60d4e72c3e658e48b630cb205339d08c1f9cfcce47a6523577395a7904",
+      "target": "342f311803dfadc1c67e8fbd36b09d4e21314062ca65ded83a8894b05ac3024d",
+      "time": 1782587401
+    },
+    "revision": "0000000000000000000000000000002b",
+    "tx": "0000000000000000000000000000002e"
+  },
+  "commit": "cee5ba81247c39fc8d02e6cf01f4f38b50ed7eae",
+  "local": {
+    "legacy": true,
+    "lineage": null,
+    "reason": "reassign_failed",
+    "time": 1782583800,
+    "tx": null
+  }
+}

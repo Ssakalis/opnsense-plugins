@@ -77,7 +77,7 @@ class Store:
         except (ValueError, RecursionError):
             raise ValueError('corrupt_record') from None
 
-    def write(self, key, value, volatile=False):
+    def write(self, key, value, volatile=False, *, before_replace=None):
         path = self.path(key, volatile)
         if value is None:
             path.unlink(missing_ok=True)
@@ -89,6 +89,8 @@ class Store:
                     if not volatile:
                         stream.flush()
                         os.fsync(stream.fileno())
+                if before_replace is not None:
+                    before_replace(Path(tmp))
                 os.replace(tmp, path)
             finally:
                 Path(tmp).unlink(missing_ok=True)

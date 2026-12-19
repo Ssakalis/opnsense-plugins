@@ -42,6 +42,12 @@ def pick(row, keys):
     return {k: row[k] for k in keys.split() if k in row}
 
 
+def queue_request(action, args):
+    key = ('catalog' if action == 'refresh' else 'helper' if action == 'installhelper'
+           else identifier(args.get('id')))
+    return 'queue-' + key, hashlib.sha256(json.dumps([action, args], sort_keys=True).encode()).hexdigest()
+
+
 def public_inventory(inv, relays=()):
     result = pick(inv, 'timezone version supported enabled ha skip_rules nat_mode gateway_groups gateway_switching')
     for section, keys in {
@@ -263,10 +269,12 @@ class Service:
             warning.unlink(missing_ok=True)
         return True
 
-    def refresh_state(self, zone, *, reconcile=False):
+    def refresh_state(self, zone, *, reconcile=False, failed_start=None):
         """One persistent lease for all profiles, independent of volatile jobs."""
         now = self.now()
         marker = self.read_refresh()
+        if failed_start and (marker.get('job') != failed_start or marker.get('status') != 'queued'):
+            return marker
         # 0.6.5 counted starts, including successes. Keep only the bounded
         # suffix after its recorded success. The pending start isn't a failure.
         if 'attempts' in marker:
@@ -295,7 +303,7 @@ class Service:
             marker.pop('repair_at')
             update = True
         if marker.get('status') in ('queued', 'running'):
-            failure = 'timeout'
+            failure = 'worker_start_failed' if failed_start else 'timeout'
             if marker['status'] == 'running':
                 pending = self.refresh_owned()
             else:
@@ -576,10 +584,17 @@ class Service:
                 info.update(status='error', error='timeout')
         return info
 
+    def failed_start(self, slot, job, request):
+        """The caller verified the original waiting request under queue lock."""
+        failed = dict(pick(request, 'created progress start refresh'),
+                      status='error', error='worker_start_failed')
+        notify(slot.removeprefix('queue-'), 'worker_start_failed')
+        self.store.write('job-' + job, failed, True)
+        if request.get('refresh'):
+            self.refresh_state(None, reconcile=True, failed_start=job)
+
     def enqueue(self, action, args, *, expected_refresh=None):
-        slot = 'queue-' + (identifier(args['id']) if 'id' in args else
-                           'helper' if action == 'installhelper' else 'catalog')
-        signature = hashlib.sha256(json.dumps([action, args], sort_keys=True).encode()).hexdigest()
+        slot, signature = queue_request(action, args)
         with self.store.lock('queue', wait=True):
             prev = self.store.read(slot, True)
             if action == 'refresh':
@@ -610,12 +625,28 @@ class Service:
                               last_success=marker.get('last_success'))
                 if 'repair_at' in marker:
                     queued['repair_at'] = marker['backoff']
-                require(self.write_refresh(queued), 'internal_error')
+                if not self.write_refresh(queued):
+                    # The replacement may have succeeded before fsync failed.
+                    self.refresh_state(None, reconcile=True, failed_start=job)
+                    raise ValueError('internal_error')
             request = dict(created=self.now(), status='queued', progress=0, start=self.monotonic(),
                            refresh=action == 'refresh', action=action, args=args)
             owner = dict(id=job, signature=signature)
-            self.store.write('job-' + job, request, True)
-            self.store.write(slot, owner, True)
+            try:
+                self.store.write('job-' + job, request, True)
+                self.store.write(slot, owner, True)
+            except OSError:
+                # Only launch if both records were published. Before the
+                # slot changed, no worker could have been started by us.
+                current = self.store.read(slot, True)
+                record = self.store.read('job-' + job, True)
+                if current == prev and record == request:
+                    self.failed_start(slot, job, request)
+                    return job
+                if current != owner or record != request:
+                    if current == prev and not record and action == 'refresh':
+                        self.refresh_state(None, reconcile=True, failed_start=job)
+                    raise
         try:
             self.spawn(job)
         except LaunchRejected:
@@ -624,16 +655,7 @@ class Service:
             with self.store.lock('queue', wait=True):
                 if self.store.read(slot, True) != owner or self.job(job) != request:
                     return job
-                failed = dict(pick(request, 'created progress start refresh'),
-                              status='error', error='worker_start_failed')
-                self.store.write('job-' + job, failed, True)
-                if action == 'refresh':
-                    # The normal reconciliation also repairs a crash between
-                    # the job and lease writes, preserving all retry limits.
-                    marker = self.read_refresh()
-                    if marker.get('job') == job and marker['status'] == 'queued':
-                        self.refresh_state(None, reconcile=True)
-            notify(slot.removeprefix('queue-'), 'worker_start_failed')
+                self.failed_start(slot, job, request)
         return job
 
     def refresh(self, job):
@@ -730,9 +752,13 @@ class Service:
             # a verified peer or turn its job into a failure.
             if action not in ('preview', 'measure', 'record', 'audit') and failure not in DEFERRED:
                 try:
-                    # Confirm absence under the profile lock even on the first
-                    # attempt. An unreadable model leaves the receipt for cron.
-                    if action != 'remove' or failure or eng.key not in self.rows():
+                    # A lost remove reply can follow a committed model change.
+                    # Never let a pending history reset rewrite the captured
+                    # profile. An unreadable model leaves the receipt for cron.
+                    if action == 'remove':
+                        if eng.key not in self.rows():
+                            notifications.dispatch(eng, 'removed')
+                    else:
                         notifications.dispatch(eng, 'notifyapply' if settings else action, error=failure)
                 except Exception:
                     notify(eng.key, 'notification_failed')
@@ -756,6 +782,25 @@ class Service:
         if failed:
             notify(profile, 'alert_cache_failed')
 
+    def pending_request(self, job):
+        # A single failed read is safe to retry before any write. Read both
+        # records again under the same queue lock, never just the missing half.
+        for attempt in range(2):
+            try:
+                request = self.job(job)
+                require(request['status'] == 'queued', 'job_state')
+                try:
+                    slot, signature = queue_request(request['action'], request['args'])
+                except ValueError:
+                    return request, None, None  # Invalid profile, no action may run.
+                owner = dict(id=job, signature=signature)
+                require(self.store.read(slot, True) == owner, 'job_state')
+                return request, slot, owner
+            except OSError:
+                if attempt:
+                    notify('queue', 'worker_start_failed')
+                    raise
+
     def worker(self, job):
         def update(progress):
             info.update(status='running', progress=progress)
@@ -764,11 +809,26 @@ class Service:
         # A duplicate worker cannot claim the same request or overwrite the
         # first worker's status. Release the queue before acquiring other locks.
         with self.store.lock('queue', wait=True):
-            info = self.job(job)
-            require(info['status'] == 'queued', 'job_state')
+            request, slot, owner = self.pending_request(job)
             key = 'job-' + job
+            info = request.copy()
             args, action = info.pop('args'), info.pop('action')
-            update(5)
+            if slot is None:
+                self.store.write(key, dict(info, status='error', error='invalid_id'), True)
+                return
+            try:
+                update(5)
+            except OSError:
+                # An atomic replacement can lose its acknowledgement. Only
+                # our exact running record authorizes any work in that case.
+                if self.store.read(slot, True) != owner:
+                    raise
+                current = self.job(job)
+                if current == request:
+                    self.failed_start(slot, job, request)
+                    return
+                if current != info:
+                    raise
         profile = None
         try:
             if action == 'refresh':
@@ -882,7 +942,9 @@ class Service:
         # A concurrent activation may have replaced the scheduler snapshot
         # before this lock was acquired. Recheck both opt-out and rebuilding.
         try:
-            if notifications.has_notices(self.store, row['id']):
+            # A remove may already have consumed every notice file.
+            # Reset and retention can still write either profile file.
+            if notifications.has_profile_records(self.store, row['id']):
                 return self.row(row['id'])
         except (OSError, subprocess.SubprocessError):
             raise ValueError('invalid_model') from None

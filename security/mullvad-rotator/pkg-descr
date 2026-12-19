@@ -11,6 +11,12 @@ quantum resistance is off by default and intended for lab use only.
 Plugin Changelog
 ================
 
+0.6.15
+
+* Recover from a failed job handoff or catalogue queue write.
+* Reconcile relay and filter warnings, including a direct resume on 0.6.13.
+* Check the model before cleanup after an interrupted removal.
+
 0.6.14
 
 * Report failed worker starts and free the affected queue slot.

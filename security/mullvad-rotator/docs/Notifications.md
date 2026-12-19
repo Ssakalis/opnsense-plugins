@@ -23,6 +23,10 @@ Ab 0.6.6 kann eine fällige, wegen eines unbrauchbaren Katalogs ausgefallene Tag
 
 ## OPNsense-Statusglocke
 
+Ab 0.6.15 kann auch eine manuelle oder geplante Aktion einen Fehler des aktiven Servers feststellen. Beim bestätigten Ersatz prüft der Dienst den alten und neuen Peer. Ein Fehler allein am gewählten Ziel reicht dafür nicht aus.
+
+Vor dem atomaren Austausch der Glocke ordnet der Dienst die vorbereitete Datei der Filteränderung zu. Das gilt auch beim Wiederaufbau. So kann er nach einem Prozessabbruch erkennen, ob noch die frühere Warnung oder schon die neue sichtbar ist. Eine fehlende Zustellbestätigung bleibt unbekannt. Die Bereinigung sendet keine zweite Meldung. Bei einem unter 0.6.13 direkt fortgesetzten Vorgang kann die zugehörige alte Warnung auch nach einem weiteren Wechsel verschwinden.
+
 Ab 0.6.14 bindet der Watchdog bereits die erste Relay-Warnung an das Profil und den bestätigten Peer. Beim Abgleich müssen der alte und der neue Peer zum bestätigten Wechsel passen. Bei einer Pause oder einer nachgeholten Bereinigung erfolgt kein zusätzlicher externer Versand. Ein neuer Vorfall erhält seine eigene Zuordnung.
 
 Fehlt beim Filterabschluss die Dateiversion, zählt der Nachweis vom Schreiben oder Wiederaufbau der Glocke. Gleicher Meldungstext und gleiche Uhrzeit reichen dafür nicht. Ohne eindeutige Zuordnung kann die Warnung sichtbar bleiben. Eine übernommene Journalwarnung bleibt auch nach einer weiteren Rotation dem ursprünglichen Vorgang zugeordnet, bis die lokale Bereinigung gelingt.
@@ -137,6 +141,8 @@ Die Ereignisse heißen `problem`, `recovery`, `rotation`, `summary` und `test`. 
 ## English quick start
 
 A rebuilt filter warning has a new file identity. A temporary checksum binds the rebuilt file to the original profile, transaction and time without changing the saved delivery result or the public message.
+
+From 0.6.15 a manual or scheduled operation can identify a missing or changed active relay. A failed target selection alone cannot authorize cleanup. Before atomically publishing or rebuilding a filter warning, the service binds the prepared file to the filter change. This lets it identify the visible warning after a crash. An unknown delivery result stays unknown. A direct resume on 0.6.13 can still be matched after another rotation without sending again.
 
 From 0.6.14 the first relay diagnosis records the confirmed peer. Cleanup checks both peers and the completed replacement. Deferred cleanup does not send an extra recovery. If file metadata is unavailable at filter confirmation, cleanup requires evidence of the original publication or rebuild. An identical new file is protected. An inherited journal warning keeps its transaction identity across later rotations.
 

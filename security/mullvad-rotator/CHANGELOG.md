@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.15 · worker handoff and notification recovery
+
+- Free a failed worker reservation after verifying that the job never started. Preserve active jobs and catalogue backoff.
+- Recognize a replaced active relay even when a manual or scheduled operation detected the problem before the watchdog.
+- Recheck profile removal after a lost reply. Finish only the recorded cleanup when the model confirms removal.
+- Track a second local filter warning independently of its external delivery result.
+- Retain the identity of a warning from a direct resume on 0.6.13 through later rotations.
+
 ## 0.6.14 · worker startup and local cleanup
 
 - Report a failed worker launch as a job error. Let the next due check run without waiting for the normal worker timeout. Keep catalogue retry limits and genuine reservations.

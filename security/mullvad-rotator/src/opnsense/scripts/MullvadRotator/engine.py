@@ -778,11 +778,12 @@ class Engine:
         job['phase'] = phase
         self.store.write(self.journal, {'payload': job, 'digest': digest(job)})
 
-    def finish_transaction(self, job, expected, *, replaced=None, previous_commit=None):
+    def finish_transaction(self, job, expected, *, replaced=None, owners=None):
         """Durable terminal receipt first. Only the matching journal may be unlinked."""
         receipt = dict(tx=job['next_rev'], image=digest(job), peer=digest(expected),
                        budget=self.budget_digest(), revision=self.row['rev'])
-        owners = notifications.legacy_journal_owners(self, previous_commit or self.state.get('commit'))
+        if owners is None:
+            owners = notifications.legacy_journal_owners(self)
         if self.state.get('commit') == receipt['tx'] and expected == job['target']:
             # Keep the predecessor across a crash between the terminal write
             # and unlink. Notification reconciliation never reads the journal
@@ -890,6 +891,8 @@ class Engine:
             else:
                 self.change(active=None, paused=True, next_rev=job['next_rev'])
         previous_commit = self.state.get('commit')
+        # A direct 0.6.13 resume needs the previous peer binding as proof.
+        owners = notifications.legacy_journal_owners(self)
         replaced = None
         if previous_commit != job['next_rev']:
             # A console child, including one restored after a cancellation,
@@ -942,7 +945,7 @@ class Engine:
                 self.live.pop('plan', None)
                 self.live.pop('preview', None)
                 self.runtime()
-        self.finish_transaction(job, target, replaced=replaced, previous_commit=previous_commit)
+        self.finish_transaction(job, target, replaced=replaced, owners=owners)
 
     def rearm(self, inv, target, job):
         # configure skips unchanged template hashes. A targeted start forces
@@ -1946,6 +1949,10 @@ class Engine:
         relays = cat['relays']
         old = fields(inv, self.p)
         issue = self.relay_issue(relays, old)
+        if issue in notifications.RELAY_ALERTS:
+            # Only this check concerns the active peer. Target selection
+            # can fail independently with the same error.
+            self.relay_diagnosis = (trigger, issue, notifications.relay_identity(self, self.state.get('closed')))
         require(not issue, issue)
         current = selection.identify(relays, old)
         if trigger == 'activate':
@@ -2209,6 +2216,7 @@ class Engine:
     def run(self, action, args):
         self.abandoned_gate = None
         self.started_reassign = None
+        self.relay_diagnosis = None
         require(not self.store.path(self.journal, False).exists(), 'recovery_required')
         require(not self.store.path('gate-' + self.key, False).exists() or action == 'audit', 'gate_unconfirmed')
         require(self.row['rev'] == args.get('rev'), 'revision_changed')

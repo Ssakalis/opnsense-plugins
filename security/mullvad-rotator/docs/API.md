@@ -1,4 +1,4 @@
-# HTTP API 0.6.14
+# HTTP API 0.6.15
 
 Alle Pfade beginnen mit `/api/mullvadrotator/`. Der native OPNsense-Controller authentifiziert die Websitzung. POST erfordert im Browser das gültige Sitzungstoken im Header `X-CSRFToken`. Die native Oberfläche setzt es über den OPNsense-AJAX-Hook. Ein bereits eingerichteter externer OPNsense-API-Client kann die native Authentifizierung nutzen. Das Plugin benötigt keinen eigenen API-Schlüssel. Kein Schlüssel gehört in Anfragekörper, Browsercode, Screenshots oder URLs. TLS-Zertifikate prüfen.
 
@@ -275,7 +275,7 @@ Die native Authentifizierung kann HTTP 401 oder 403 zurückgeben. Fachliche Able
 | invalid_request, invalid_id, post_required, get_required, validation | Typen, vollständige Daten, UUID und Verb korrigieren |
 | revision_changed, revision_conflict, catalog_changed, preview_required | Neu laden, Änderungen anderer prüfen und Vorschau wiederholen |
 | audit_required, manual_review_required, routing_conflict, source_conflict, probe_path | [Regeln](Routing.md), erforderliche IP-Familien und [Routerpfad](Health.md) prüfen |
-| worker_start_failed | Lokaler Start fehlgeschlagen. Die Auftrags-ID bleibt abfragbar. Bei `status=error` und `progress=0` wurde die angeforderte Aktion nicht ausgeführt. Vor einem erneuten manuellen Versuch die Ursache prüfen. |
+| worker_start_failed | Lokaler Start oder Übernahme des Auftrags nachweislich fehlgeschlagen. Eine gespeicherte Auftrags-ID bleibt abfragbar. Bei `status=error` und `progress=0` wurde die angeforderte Aktion nicht ausgeführt. Vor einem erneuten manuellen Versuch die Ursache prüfen. |
 | busy, maintenance, job_missing, timeout | Jobstatus, Update und Verlauf prüfen |
 | activation_required, paused, release_first | Entwurf kontrolliert aktivieren, wiederaufnehmen oder zuerst zurückgeben |
 | catalog_missing, catalog_stale, catalog_rate_limit, catalog_network | Katalog abrufen oder Backoff abwarten |
