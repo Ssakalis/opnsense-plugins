@@ -22,6 +22,7 @@ class GuardChange:
         self.eng = eng
         self.key = 'guard-' + eng.key
         self.job = None
+        self.started_here = False
 
     def pending(self):
         return self.eng.store.path(self.key, False).exists()
@@ -51,6 +52,15 @@ class GuardChange:
     def stage(self, phase):
         self.job['phase'] = phase
         self.eng.store.write(self.key, dict(payload=self.job, digest=checksum(self.job)))
+
+    def warning(self):
+        """A blocked action may report a crash between confirmation and unlink."""
+        job = self.read()
+        if job['phase'] == 'confirmed' and job.pop('uninterrupted', False):
+            # Retain the verified phase and all operational evidence. Mark
+            # local cleanup due before dispatch can publish this warning.
+            self.stage('confirmed')
+        return job
 
     def current(self):
         e = self.eng
@@ -116,6 +126,10 @@ class GuardChange:
         self.eng.state['guard_status'] = 'restored' if restored else 'confirmed'
         self.eng.persist()
         self.job.update(final_rev=self.eng.row['rev'], final_plan=self.eng.row.get('guard'))
+        if self.started_here:
+            # Keep this fact across a crash before unlink. An uninterrupted
+            # change cannot have published a warning of its own.
+            self.job['uninterrupted'] = True
         self.stage('confirmed')
         self.close()
         return {'enabled': bool(self.eng.row.get('guard')), 'restored': restored}
@@ -123,10 +137,13 @@ class GuardChange:
     def close(self):
         # Clear the matching incident while we still hold the verified receipt.
         # A crash before unlink repeats this step only after fresh PF checks.
-        notifications.guard_confirmed(self.eng, self.job)
+        if self.job.get('uninterrupted') is not True:
+            notifications.guard_confirmed(self.eng, self.job)
         self.eng.store.write(self.key, None)
 
     def uncertain(self):
+        self.started_here = False
+        self.job.pop('uninterrupted', None)
         try:
             self.eng.alert(self.eng.key, 'guard_unconfirmed')
         except OSError:
@@ -178,6 +195,7 @@ class GuardChange:
 
     def apply(self, inv, target):
         e = self.eng
+        self.started_here = True
         previous = e.row.get('guard')
         report = e.audit(e.row['draft'], inv)
         rev = e.row['rev']

@@ -104,6 +104,7 @@ test('Install helper confirms a fixed request, preserves unsaved fields and neve
 
 test('Install helper reports job failures and verifies availability before declaring success',async t => {
     for (const [failure,expected] of [['quantum_repo',/SsakalisPlugins/],['quantum_conflict',/existing file/],
+        ['worker_start_failed',/could not start the job/i],
         ['quantum_install',/installation failed/i],['forbidden',/Permission denied/],[null,/could not confirm/i]]) {
         const {get,w,button,requests} = await page('en',true,false,'single',{quantum_available:false,quantum_installable:true});
         const ajax = w.$.ajax;

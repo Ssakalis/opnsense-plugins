@@ -525,3 +525,40 @@ Nur temporäre Daten, Modellzeit und simulierte Empfänger verwenden. Jeden Abla
 Beim Nachholen einer lokalen Bereinigung darf der Dienst keine erneute Zustellung, Filteränderung oder Tunnelaktion auslösen.
 
 **English.** All 20 appliance upgrades remain open. Record real hooks, two boots per upgrade, independent traffic checks on every uplink and actual PQ session recovery for each package pair. Keep these records separate from the 20 solver plans, two same-version provenance checks and the FreeBSD installation without hooks.
+
+## Abnahme 0.6.14
+
+**Alle 22 Upgrades auf OPNsense stehen aus.** Jede Nummer erfordert einen eigenen, ausdrücklich autorisierten Lauf im isolierten Labor. Die [Offline-Prüfungen](Tests.md), die beiden Herkunftskontrollen und die FreeBSD-Installation ohne Hooks getrennt protokollieren.
+
+| Ausgangsversion | Nur Plugin | Plugin mit PQ-Helfer |
+| --- | ---: | ---: |
+| 0.6.3 | 1 | 2 |
+| 0.6.4 | 3 | 4 |
+| 0.6.5 | 5 | 6 |
+| 0.6.6 | 7 | 8 |
+| 0.6.7 | 9 | 10 |
+| 0.6.8 | 11 | 12 |
+| 0.6.9 | 13 | 14 |
+| 0.6.10 | 15 | 16 |
+| 0.6.11 | 17 | 18 |
+| 0.6.12 | 19 | 20 |
+| 0.6.13 | 21 | 22 |
+
+### Paketprüfung und Betrieb auf 0.6.14
+
+1. Für jede Nummer im [Solver-Test](../../../distribution/README.md#test-the-trust-chain) mit synthetischen Paketen die Ausgabe von `pkg upgrade -n -U` prüfen. Nur die angefragten Pakete dürfen auf 0.6.14 wechseln. Die registrierten Versionen und ihre Herkunft müssen unverändert bleiben. Zusätzlich bei gleicher Version 0.6.14 und abweichendem Commit und Quellbaum beide Varianten prüfen. Die Identitätsprüfung muss abweichende Archive auch dann ablehnen, wenn der Solver die Pakete für aktuell hält.
+2. Unter FreeBSD die Installation und Registrierung des gebauten Paketpaars mit `ci/companion-freebsd.py` ohne OPNsense-Hooks separat prüfen.
+3. Je Nummer auf einer frischen OPNsense-Kopie die unabhängige Konsole, verschlüsselte Sicherung und Rückkehr zum Snapshot prüfen. Profile pausieren, offene Vorgänge abschließen und den Kill Switch eingeschaltet lassen. Vor und nach dem [Upgrade mit echten Hooks](Build.md#exercise-the-lifecycle-in-an-isolated-vm) Quelle, Prüfsummen, ABI, Version, Commit und Quellbaum vergleichen. Beim Paar müssen Plugin und Helfer aus demselben Quellstand stammen. Beim Plugin allein muss der Helfer fehlen.
+4. **Zwei getrennte Starts je Upgrade** protokollieren. Registrierung, configd, Starthook, Profile, Zeitpläne, Peer, MTU, Sperren, Clientbefunde und Schutzregeln bei jedem Start prüfen. IPv4-, IPv6- und DNS-Verkehr des betroffenen Clients unabhängig von der PF-Anzeige auf allen Uplinks messen. Den Kontrollclient, zweiten Tunnel und Verwaltungszugang beobachten. Beim Paar die Paketprüfung und eine tatsächlich wiederhergestellte PQ-Sitzung nachweisen. Bei unklarer Isolation oder unerwartetem Verkehr sofort abbrechen und betroffene Clients unabhängig isolieren.
+
+### Offline-Prüfungen für Startfehler und Bereinigung
+
+Für beide Cores mit temporären Daten, Modellzeit und simulierten Empfängern arbeiten. Zu jedem Fehler den erfolgreichen Pfad prüfen und die PHP-Anzeige, Auftragsnummer, Zustellversuche und operativen Änderungen protokollieren.
+
+1. Den lokalen Prozessstart für genau einen Auftrag scheitern lassen. Fehlerstatus und Folgeausführung nach einer Minute prüfen. Eine verzögerte Ausführung darf keinen zweiten Worker zulassen. Katalogbeleg, Tagesgrenze, manuellen Auftrag und Helferinstallation getrennt prüfen.
+2. Nach der ersten Relay-Diagnose den Ersatz bestätigen. In der Pause oder nach Ausfall des Meldungsspeichers muss die zugehörige lokale Warnung ohne neuen Versand verschwinden. Fremde Peers und offene Vorgänge schützen.
+3. Das letzte Profil nach Freigabe entfernen. Abbruch nach der Modelländerung und Löschfehler je Datei prüfen. Nach Neustart, drei Ticks und einem Tag auf Rückstände kontrollieren. Die gleiche UUID neu anlegen und den Schutz der neuen Daten prüfen.
+4. Bei Filterbestätigung Inhalt und Dateiversion der Statusglocke unzugänglich machen. Mit und ohne Uhrkorrektur das Original und eine gleichlautende neue Datei vergleichen. Nur beim Original darf ein verdrängter Timeout mit seiner ursprünglichen Zeit zurückkehren.
+5. Mit einem übernommenen Journalhinweis fortsetzen oder einen Ersatz bestätigen und danach erneut rotieren. Die Störung über beide Vorgänge halten. Nach der Wiederherstellung genau einen externen Versand und den zuletzt bestätigten Peer nachweisen.
+
+**English.** All 22 appliance upgrades remain open. Record 44 boots, real hooks, independent traffic measurements and PQ recovery separately from the solver, two extra provenance controls and the FreeBSD installation without hooks.

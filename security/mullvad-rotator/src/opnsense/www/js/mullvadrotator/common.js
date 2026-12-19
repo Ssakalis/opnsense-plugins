@@ -258,6 +258,8 @@ window.mvUI = (() => {
         forbidden: ['Permission denied', 'Zugriff verweigert'],
         stale: ['Out of date. Refresh first.', 'Veraltet. Zuerst aktualisieren.'],
         timeout: ['Time limit reached', 'Zeitlimit erreicht'],
+        worker_start_failed: ['Could not start the job. Try again later.',
+                              'Auftrag konnte nicht gestartet werden. Später erneut versuchen.'],
         queued: ['Queued', 'Eingereiht'],
         running: ['Running', 'Läuft'],
         done: ['Finished', 'Abgeschlossen'],

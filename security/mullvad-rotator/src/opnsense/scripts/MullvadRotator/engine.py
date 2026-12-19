@@ -19,7 +19,7 @@ from probes import ProbeBatch, sample
 import quantum
 import routing
 import selection
-from storage import Deadline, error_code, identifier, require, REV
+from storage import error_code, identifier, require, REV
 
 
 class TargetFailure(ValueError):
@@ -778,24 +778,38 @@ class Engine:
         job['phase'] = phase
         self.store.write(self.journal, {'payload': job, 'digest': digest(job)})
 
-    def finish_transaction(self, job, expected, *, replaced=None):
+    def finish_transaction(self, job, expected, *, replaced=None, previous_commit=None):
         """Durable terminal receipt first. Only the matching journal may be unlinked."""
         receipt = dict(tx=job['next_rev'], image=digest(job), peer=digest(expected),
                        budget=self.budget_digest(), revision=self.row['rev'])
-        if (job['trigger'] == 'reassign' and self.state.get('commit') == receipt['tx']
-                and expected == job['target']):
+        owners = notifications.legacy_journal_owners(self, previous_commit or self.state.get('commit'))
+        if self.state.get('commit') == receipt['tx'] and expected == job['target']:
             # Keep the predecessor across a crash between the terminal write
             # and unlink. Notification reconciliation never reads the journal
             # to infer which peer was displaced after that point.
             prior = self.state.get('closed')
             if isinstance(prior, dict) and prior.get('tx') == receipt['tx'] and 'replaced' in prior:
                 receipt['replaced'] = prior['replaced']
-            if owners := notifications.journal_owners(self, job):
-                receipt['notice_owners'] = owners
+            if job['trigger'] == 'reassign' and not owners:
+                owners = notifications.journal_owners(self, job)
+                if job.get('gate') and self.state.get('critical_tx') == receipt['tx'] and receipt['tx'] not in owners:
+                    # A resume can close the original journal or its held child.
+                    owners = (owners + [receipt['tx']])[:2]
             if replaced:
                 receipt['replaced'] = dict(replaced, target=notifications.relay_identity(self, receipt),
-                                           time=self.state['changed'])
+                                           time=replaced.get('time', self.state['changed']))
+        elif (not job.get('gate') and job.get('outcome') in ('exit_confirmed', 'path_only')
+              and expected == job['old'] == self.state.get('good') and notifications.relay_identity(self, receipt)):
+            # A verified rollback ends a different transaction while keeping
+            # the confirmed commit. Never treat a failed reassignment this way.
+            receipt['restored_commit'] = self.state['commit']
+            if proof := notifications.confirmed_replacement(self):
+                receipt['replaced'] = proof
         require(not self.state.get('critical') or self.state.get('critical_tx') == job['next_rev'], 'manual_required')
+        if owners:
+            # Later rotations and rollbacks replace the terminal receipt.
+            # The outstanding local warning keeps only its original owners.
+            self.state.setdefault('pending_notice_owners', owners)
         self.state.pop('critical_tx', None)
         self.state.pop('critical', None)
         self.state['closed'] = receipt
@@ -887,6 +901,11 @@ class Engine:
                 source = notifications.relay_identity(self, self.state.get('closed'))
                 if source:
                     replaced = dict(commit=previous_commit, source=source)
+            elif (trigger not in ('activate', 'baseline', 'release', 'reassign')
+                  and self.state.get('good') == job['old']):
+                # Another verified rotation can precede the local cleanup.
+                # Carry only one source, and only across an exact peer match.
+                replaced = notifications.confirmed_replacement(self)
             self.state.update(commit=job['next_rev'], error='')
             self.state.pop('quantum_pending', None)
             if job.get('mtu'):
@@ -923,7 +942,7 @@ class Engine:
                 self.live.pop('plan', None)
                 self.live.pop('preview', None)
                 self.runtime()
-        self.finish_transaction(job, target, replaced=replaced)
+        self.finish_transaction(job, target, replaced=replaced, previous_commit=previous_commit)
 
     def rearm(self, inv, target, job):
         # configure skips unchanged template hashes. A targeted start forces
@@ -2260,12 +2279,8 @@ class Engine:
             notifications.prepare_remove(self)
             with self.store.lock('config', wait=True):
                 self.native('remove', id=self.key, rev=self.row['rev'])
-            for volatile in (False, True):
-                self.store.write(self.key, None, volatile)
-            try:
-                self.store.write('alert-' + self.key, None, True)
-            except (OSError, ValueError, Deadline):
-                self.alert(self.key, 'alert_cache_failed')
+            # Service.run_profile verifies absence under the profile lock
+            # before using the same cleanup receipt as the scheduler.
             return {}
         if action == 'check':
             return self.observe()

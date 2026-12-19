@@ -1,5 +1,26 @@
 # Testbericht für Mullvad Rotator
 
+## 0.6.14 · Prozessstart und lokale Bereinigung
+
+Für den Vorherlauf auf 0.6.13 (`cee5ba8`) wurden die 221 Fälle je Core einzeln mit den Referenztabellen verglichen. Die 181 bisherigen Fälle bestanden auf CE 26.7.11 und stable/26.7. Von 40 weiteren Fällen bestanden jeweils 18. Die dauerhaften Tests prüfen die Abläufe mit dem Worker, temporären Dateien, dem PHP-Statusanbieter und simulierten Empfängern.
+
+| Gruppe je Core | 0.6.13 | 0.6.14 | Dauerhafte Gegenprobe |
+| --- | ---: | ---: | --- |
+| Bisherige Tests | 181/181 | 181/181 | Bestehende Suite |
+| R1 · Lokaler Start | 5/10 | 10/10 | `test_worker_launch.py` |
+| R2 · Erste Neuzuweisung | 2/8 | 8/8 | `test_notice_first_relay.py` |
+| R3 · Entfernte Profile | 2/6 | 6/6 | `test_notice_removed_data.py` |
+| R4 · Ersetzte Statusdatei | 4/6 | 6/6 | `test_notice_guard_version.py` |
+| R5 · Weitere Rotation | 5/10 | 10/10 | `test_notice_retained_rotation.py` |
+
+Im Modell endet ein abgewiesener Start mit `error` und `worker_start_failed`. Bei Minutenintervall lief der nächste Worker für Watchdog, fällige Prüfung nach einer Zusammenfassung, Rotation und Wiederherstellung nach 60 statt 660 Sekunden. Die Katalogaktualisierung wartete im Testfall 300 statt 960 Sekunden. Die Tests messen keine Ausfallzeit einer realen Verbindung.
+
+Der Nachtest bestand auf jedem Core mit 221 von 221 Fällen. Die fünf neuen internen Module prüfen zusätzlich aufeinanderfolgende Vorgänge bei gestörtem Speicher. Dazu gehören die erste Watchdog-Diagnose nach einem manuellen Fehler, eine weitere Rotation vor dem Abgleich und zwei Filterbestätigungen mit einer noch ausstehenden Bereinigung. Bei einer wiederverwendeten Profilkennung bleiben die Daten erhalten. Eine neue Statusdatei mit identischem Inhalt und Zeitstempel bleibt unverändert.
+
+Die 22 Solver-Pläne und zwei zusätzlichen Herkunftskontrollen arbeiten mit synthetischen Daten. Die [22 Upgrades im isolierten Labor](Lab.md#abnahme-0614) mit Hooks, je zwei Starts, unabhängiger Verkehrsmessung und echter PQ-Wiederherstellung stehen aus.
+
+**English.** Each core passed 199 of 221 external tests on 0.6.13 and all 221 on 0.6.14. The 22 appliance upgrades remain open.
+
 ## 0.6.13 · Auftragsstatus und lokale Warnungen
 
 Auf CE 26.7.11 und stable/26.7 ergab der unveränderte Vergleich mit 0.6.12 (`96b1078`) je Core 151 bestandene bisherige und 16 bestandene zusätzliche Fälle. Die 14 Fehler betreffen fünf Abläufe. Der Nachtest auf 0.6.13 verwendet dieselben 181 Fälle. Der PHP-Statusanbieter liest lokale Testdaten. Die Empfänger sind simuliert.

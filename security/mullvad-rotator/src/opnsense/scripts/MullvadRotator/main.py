@@ -1,5 +1,6 @@
 """Fixed configd entry points, synchronous read API and bounded worker jobs."""
 from contextlib import contextmanager, nullcontext, suppress
+import errno
 import fcntl
 import hashlib
 import ipaddress
@@ -66,15 +67,35 @@ def public_inventory(inv, relays=()):
     return result
 
 
+class LaunchRejected(Exception):
+    """Local setup, fork or exec failed before a worker could run."""
+
+
 def launch(job):
-    subprocess.Popen([sys.executable, '-B', str(Path(__file__).resolve()), 'worker', job],
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     start_new_session=True, close_fds=True)
+    command = [sys.executable, '-B', str(Path(__file__).resolve()), 'worker', job]
+    try:
+        subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+    except OSError as exc:
+        # A timeout, interrupted wait or unknown outcome must keep the lease.
+        if exc.errno not in (errno.EAGAIN, errno.ENOMEM, errno.EMFILE, errno.ENFILE, errno.EACCES,
+                             errno.EPERM, errno.ENOENT, errno.ENOEXEC, errno.ENOTDIR, errno.ETXTBSY,
+                             errno.E2BIG, errno.ELOOP, errno.ENAMETOOLONG):
+            raise
+        raise LaunchRejected from None
 
 
 def expire(*_):
     # Avoid an OSError subclass swallowed by network error handling.
     raise Deadline()
+
+
+def schedule_error(profile, exc):
+    """Keep local I/O failures visible without starving independent profiles."""
+    if isinstance(exc, OSError):
+        notify(profile, 'schedule_recheck_failed')
+    elif str(exc) != 'busy':
+        notify(profile, error_code(exc))
 
 
 class Service:
@@ -274,17 +295,21 @@ class Service:
             marker.pop('repair_at')
             update = True
         if marker.get('status') in ('queued', 'running'):
+            failure = 'timeout'
             if marker['status'] == 'running':
                 pending = self.refresh_owned()
             else:
                 try:
-                    pending = self.job(marker['job'])['status'] in ('queued', 'running')
+                    info = self.job(marker['job'])
+                    pending = info['status'] in ('queued', 'running')
+                    if info.get('refresh') and info.get('error') == 'worker_start_failed':
+                        failure = 'worker_start_failed'
                 except ValueError as exc:
                     if str(exc) != 'job_missing':
                         raise
                     pending = False
             if not pending:
-                marker.update(status='failed', error='timeout', finished=now,
+                marker.update(status='failed', error=failure, finished=now,
                               failures=(marker.get('failures', []) + [now])[-3:])
                 update = True
         if update and reconcile and not self.write_refresh(marker):
@@ -586,11 +611,29 @@ class Service:
                 if 'repair_at' in marker:
                     queued['repair_at'] = marker['backoff']
                 require(self.write_refresh(queued), 'internal_error')
-            self.store.write('job-' + job, dict(created=self.now(), status='queued', progress=0,
-                                                start=self.monotonic(), refresh=action == 'refresh',
-                                                action=action, args=args), True)
-            self.store.write(slot, dict(id=job, signature=signature), True)
-        self.spawn(job)
+            request = dict(created=self.now(), status='queued', progress=0, start=self.monotonic(),
+                           refresh=action == 'refresh', action=action, args=args)
+            owner = dict(id=job, signature=signature)
+            self.store.write('job-' + job, request, True)
+            self.store.write(slot, owner, True)
+        try:
+            self.spawn(job)
+        except LaunchRejected:
+            # A concurrent worker may have claimed this job or another
+            # request may have replaced the slot while we were unlocked.
+            with self.store.lock('queue', wait=True):
+                if self.store.read(slot, True) != owner or self.job(job) != request:
+                    return job
+                failed = dict(pick(request, 'created progress start refresh'),
+                              status='error', error='worker_start_failed')
+                self.store.write('job-' + job, failed, True)
+                if action == 'refresh':
+                    # The normal reconciliation also repairs a crash between
+                    # the job and lease writes, preserving all retry limits.
+                    marker = self.read_refresh()
+                    if marker.get('job') == job and marker['status'] == 'queued':
+                        self.refresh_state(None, reconcile=True)
+            notify(slot.removeprefix('queue-'), 'worker_start_failed')
         return job
 
     def refresh(self, job):
@@ -931,16 +974,14 @@ class Service:
                     if boot:
                         continue
                     active.append(eng)
-                except ValueError as exc:
-                    if str(exc) != 'busy':
-                        notify(row['id'], error_code(exc))
+                except (OSError, ValueError) as exc:
+                    schedule_error(row['id'], exc)
             for args in interrupted:
                 # The worker must be able to acquire the profile lock immediately.
                 try:
                     self.enqueue('guard_recover', args)
-                except ValueError as exc:
-                    if str(exc) != 'busy':
-                        notify(args['id'], error_code(exc))
+                except (OSError, ValueError) as exc:
+                    schedule_error(args['id'], exc)
             if active:
                 self.dispatch(active, zone, calendar)
 
@@ -990,9 +1031,8 @@ class Service:
                         or self.store.path(eng.journal, False).exists()):
                     continue
                 self.offer_slot(eng, zone, ready, completed=completed, digest=digest)
-            except ValueError as exc:
-                if str(exc) != 'busy':
-                    notify(row['id'], error_code(exc))
+            except (OSError, ValueError) as exc:
+                schedule_error(row['id'], exc)
 
     def offer_slot(self, eng, zone, ready, *, completed=None, digest=True):
         """Only cron starts health checks. Completions can offer lower-priority notices once."""
@@ -1075,11 +1115,8 @@ class Service:
         for eng in active:
             try:
                 self.offer_slot(eng, zone, ready)
-            except OSError:
-                notify(eng.key, 'schedule_recheck_failed')
-            except ValueError as exc:
-                if str(exc) != 'busy':
-                    notify(eng.key, error_code(exc))
+            except (OSError, ValueError) as exc:
+                schedule_error(eng.key, exc)
 
 
 def read_request(ref):

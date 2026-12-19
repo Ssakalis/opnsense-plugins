@@ -8,15 +8,17 @@ Diese Sammlung enthält unabhängige Plugins für OPNsense. Jedes Plugin hat ein
 
 | Plugin | Funktion | Ziel und Quellstand |
 | --- | --- | --- |
-| [os-mullvad-rotator](security/mullvad-rotator/README.md) | Serverwechsel für bestehende Mullvad-WireGuard-Tunnel, Zeitplan, Watchdog und ein Assistent für selektives Routing | OPNsense CE 26.7 amd64 · [0.6.13](security/mullvad-rotator/CHANGELOG.md) |
+| [os-mullvad-rotator](security/mullvad-rotator/README.md) | Serverwechsel für bestehende Mullvad-WireGuard-Tunnel, Zeitplan, Watchdog und ein Assistent für selektives Routing | OPNsense CE 26.7 amd64 · [0.6.14](security/mullvad-rotator/CHANGELOG.md) |
 
 [Über den signierten Stable-Kanal installieren](security/mullvad-rotator/README.md#installation-aus-dem-stable-kanal) · [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releases) · [Schnellstart für ein Gerät](security/mullvad-rotator/docs/Schnellstart.md)
 
 Vor der ersten Installation den Fingerabdruck des öffentlichen Schlüssels über einen unabhängigen, vertrauenswürdigen Kontakt bestätigen. Der [Live-Test mit 0.6.0](security/mullvad-rotator/docs/Tests.md) dokumentiert Single-Hop und Multihop mit ML-KEM-1024 und HQC-256 und den IPv4-Ausfalltest für einen Client.
 
-### Teststand 0.6.13
+### Teststand 0.6.14
 
-Ein Fehler am lokalen Alarmvermerk blockiert die nächste Watchdog-Prüfung nicht mehr. Die Statusglocke berücksichtigt auch eine Zwischenprüfung vor dem Serverwechsel, eine zurückgestellte Uhr und übernommene Warnungen. Der [Testbericht](security/mullvad-rotator/docs/Tests.md) trennt die Offline-Prüfungen von der offenen Laborabnahme.
+Scheitert der lokale Start eines Auftrags, zeigt die Oberfläche den Fehler an. Bei einem Prüfintervall von einer Minute kann der Watchdog nach 60 Sekunden erneut prüfen. Bereits laufende Aufträge behalten ihre Frist. Bei wiederholten Fehlern die verfügbaren Systemressourcen und das Systemprotokoll prüfen.
+
+Seit 0.6.13 blockiert ein Fehler am lokalen Alarmvermerk die nächste Watchdog-Prüfung nicht mehr. Die Statusglocke berücksichtigt auch eine Zwischenprüfung vor dem Serverwechsel, eine zurückgestellte Uhr und übernommene Warnungen. Der [Testbericht](security/mullvad-rotator/docs/Tests.md) trennt die Offline-Prüfungen von der offenen Laborabnahme.
 
 Seit 0.6.12 prüft der Watchdog den Tunnel auch dann, wenn der Dienst den Zustellversuch für einen Kataloghinweis oder eine Tageszusammenfassung nicht speichern kann. Gelingt ein erneut bestätigter Serverwechsel, verschwindet die Warnung des abgebrochenen Versuchs. Offene Probleme bleiben sichtbar.
 
@@ -107,7 +109,7 @@ This collection hosts independent community plugins for OPNsense. Each category 
 
 | Plugin | Purpose | Target and source version |
 | --- | --- | --- |
-| [os-mullvad-rotator](security/mullvad-rotator/README.en.md) | Rotate an existing Mullvad WireGuard peer, schedule checks and review selective routing | OPNsense CE 26.7 amd64 · [0.6.13](security/mullvad-rotator/CHANGELOG.md) |
+| [os-mullvad-rotator](security/mullvad-rotator/README.en.md) | Rotate an existing Mullvad WireGuard peer, schedule checks and review selective routing | OPNsense CE 26.7 amd64 · [0.6.14](security/mullvad-rotator/CHANGELOG.md) |
 
 [Install from the signed stable channel](distribution/README.md#stable-channel-installation) · [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releases)
 
@@ -123,7 +125,9 @@ The optional [kill switch](security/mullvad-rotator/docs/Routing.md) blocks dire
 
 The experimental [Quantum resistance](security/mullvad-rotator/README.en.md#experimental-quantum-resistance) switch enables ML-KEM-1024 and HQC-256 together on each hop. It defaults to off and requires a matching FreeBSD helper and full IPv4 kill switch protection. Use a dedicated test tunnel. If you used this feature in 0.5.x, upgrade both packages together and negotiate a new session.
 
-**Test version 0.6.13.** A failure in the local alarm cache no longer delays the next watchdog check. The status bell accounts for intervening checks before a relay change, clock corrections and warnings carried over from earlier versions. The [test report](security/mullvad-rotator/docs/Tests.md) lists offline checks and outstanding lab work.
+**Test version 0.6.14.** The interface reports a failed worker start. With a one-minute interval, the watchdog can run again after 60 seconds. Running jobs keep their original deadline. If the error recurs, check system resources and the system log.
+
+**Since 0.6.13.** A failure in the local alarm cache no longer delays the next watchdog check. The status bell accounts for intervening checks before a relay change, clock corrections and warnings carried over from earlier versions. The [test report](security/mullvad-rotator/docs/Tests.md) lists offline checks and outstanding lab work.
 
 **Since 0.6.12.** A due watchdog check can run even when the service cannot record an attempt to send a catalogue warning or daily summary. A successful, confirmed relay replacement clears the warning from the aborted attempt. Unresolved problems remain visible.
 

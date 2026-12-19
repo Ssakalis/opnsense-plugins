@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.14 · worker startup and local cleanup
+
+- Report a failed worker launch as a job error. Let the next due check run without waiting for the normal worker timeout. Keep catalogue retry limits and genuine reservations.
+- Retire the warning for the first replaced relay after verifying the old and new peers, including while paused.
+- Retry cleanup of recorded local files after profile removal and a restart. Preserve new owners, ongoing transactions and job results.
+- Protect newer status files when file metadata is unavailable during filter confirmation.
+- Keep the evidence for an inherited journal warning across further rotations without repeating delivery.
+
 ## 0.6.13 · worker results and local alerts
 
 - Preserve worker results and the next watchdog check when the temporary alarm cache fails. A failed cache cleanup also leaves a completed profile removal intact.
