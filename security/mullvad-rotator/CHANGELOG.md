@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.10 · watchdog recovery in the OPNsense status bell
+
+- Retry a failed local update or removal after the watchdog confirms recovery. Preserve newer warnings and avoid repeating external notifications.
+
 ## 0.6.9 · client isolation during recovery and reliable retry deadlines
 
 - Verify the original client hold and existing connections before retiring a prepared replacement. Keep the recorded repair budget across interruptions.

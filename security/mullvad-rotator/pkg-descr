@@ -11,6 +11,10 @@ quantum resistance is off by default and intended for lab use only.
 Plugin Changelog
 ================
 
+0.6.10
+
+* Retry local watchdog alert cleanup after recovery without resending externally.
+
 0.6.9
 
 * Recheck the client hold before cancelling a prepared replacement.

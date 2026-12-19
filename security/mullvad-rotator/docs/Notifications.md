@@ -23,6 +23,10 @@ Ab 0.6.6 kann eine fällige, wegen eines unbrauchbaren Katalogs ausgefallene Tag
 
 ## OPNsense-Statusglocke
 
+Ab 0.6.10 speichert der Dienst beim bestätigten Ende einer Störung die noch ausstehende Änderung der lokalen Glocke mit dem Abschluss in `notified-<Profil-UUID>.json`. Scheitert das Schreiben oder Löschen, gleicht der Dienst die Warnung beim nächsten Zeittakt erneut mit dem abgeschlossenen Vorfall ab. Bei aktivierter Entwarnung erscheint der ursprüngliche Erholungszeitpunkt. Bei abgewählter Entwarnung verschwindet die betroffene Warnung. Eine neuere Störung hat Vorrang.
+
+Der Abgleich versendet nichts extern und erhält das Ergebnis des ersten Zustellversuchs. Ist die flüchtige Glocke nach einem Neustart bereits verschwunden, entfällt die ausstehende Bereinigung. Meldungen über offene Probleme verfallen weiterhin nicht nach 24 Stunden. Für eine bereits vor dem Update verwaiste Warnung fehlt unter Umständen der Abschlussbeleg. In diesem Fall den tatsächlichen Profilzustand prüfen.
+
 Ab 0.6.9 trennt der Dienst den bestätigten Filterabschluss von der lokalen Bereinigung. Bei einem Fehler hält `/conf/mullvadrotator/closed-guard-<Profil-UUID>.json` Profil, Wiederherstellungskennung und Zeitpunkte mit Prüfsumme fest. Beim nächsten Abgleich oder Start prüft der Dienst diesen Beleg unter der Profilsperre. Er lässt einen offenen Filtervorgang und andere Transaktionen unangetastet. Eine noch offene Watchdog-Störung erscheint wieder zur ursprünglichen Zeit, wenn lokale Störungsmeldungen weiter aktiv sind und das Profil läuft. Der Abgleich ändert keine Filter und versendet keine Nachrichten. Scheitern Bereinigung und Belegspeicherung zugleich, kann ein falscher Hinweis verbleiben. Ohne Zuordnung lässt sich der Abschluss nachträglich nicht sicher ableiten. Speicher und tatsächlichen Schutz prüfen.
 
 Nach gespeicherter Versuchsmarkierung kann ein Fehler an der Glocke die gewählten externen Kanäle im selben Aufruf nicht mehr verhindern. Die Anzeige nennt nur die Ergebnisse angeforderter Kanäle. Scheitert die Markierung, unterbleibt der externe Aufruf. Scheitert die abschließende Speicherung, bleibt die Zustellung ungewiss. Ein unabhängiger neuer Vorfall erhält einen eigenen Versuch.
@@ -105,6 +109,8 @@ Die Ereignisse heißen `problem`, `recovery`, `rotation`, `summary` und `test`. 
 - `/conf/mullvadrotator/notified-<Profil-UUID>.json` enthält nur Zustandsmarker, Zeitgrenzen und den letzten Zustellbefund. Die Glocke nutzt `/var/run/mullvadrotator/bell-<Profil-UUID>.json` und für Katalogstörungen separat `bell-catalog-<Profil-UUID>.json`. Löschen des Verlaufs, Rückgabe und Entfernen des Profils löschen dessen Meldedaten. Beim Abschalten aller Kanäle werden diese ebenfalls nach Aktivierung entfernt. Die getrennten offenen Client-Befunde und Sicherheitsjournale bleiben davon unabhängig.
 
 ## English quick start
+
+From 0.6.10 a confirmed recovery records any pending local bell update with the incident closure. The next reconciliation retries a failed update or removal for that incident. It preserves newer warnings and the original delivery result without contacting external channels. If enabled, the recovery notice uses the original recovery time. If the volatile bell disappeared on reboot, only the pending cleanup record needs clearing. Open problems do not expire after 24 hours. An older stale warning may lack a matching closure record. Check the actual profile state in that case.
 
 From 0.6.9 a failed local cleanup can leave a small checksummed receipt with the profile, transaction and timestamps. On reconciliation the service checks for a newer incident before restoring a still-open local alert at its original time. A new filter operation takes precedence. If cleanup and receipt storage both fail, the service may lack the evidence to clear a stale warning. Check the actual protection and repair storage. The cleanup neither changes filter rules nor resends notifications.
 

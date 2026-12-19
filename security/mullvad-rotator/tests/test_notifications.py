@@ -1,5 +1,6 @@
 """Notification checks with local fixtures only. No token, socket or appliance required."""
 import datetime
+import errno
 import json
 import os
 from pathlib import Path
@@ -533,8 +534,9 @@ class NotificationFlow(unittest.TestCase):
         self.assertEqual(service.job(jobs[-1])['error'], 'notify_cooldown')
         self.assertFalse(lab.attempts)
 
-    @unittest.skipUnless(os.environ.get('OPNSENSE_CORE') and shutil.which('php'), 'requires core checkout and PHP')
-    def test_native_bell_core_collection_acl_location_and_escaping(self):
+    def native_collector(self):
+        if not (os.environ.get('OPNSENSE_CORE') and shutil.which('php')):
+            self.skipTest('requires core checkout and PHP')
         source = Path(os.environ['OPNSENSE_CORE']) / 'src/opnsense/mvc/app/library/OPNsense/System'
         target = self.path / 'System'
         status = target / 'Status'
@@ -553,6 +555,10 @@ class NotificationFlow(unittest.TestCase):
         def collect():
             result = subprocess.run(['php', '-r', script], capture_output=True, check=True, cwd=target)
             return json.loads(result.stdout)
+        return collect
+
+    def test_native_bell_core_collection_acl_location_and_escaping(self):
+        collect = self.native_collector()
         self.assertFalse(collect())
         n.dispatch(self.eng, 'scheduled', 'exit_mismatch')
         result = collect()['mullvadrotator']
@@ -567,6 +573,77 @@ class NotificationFlow(unittest.TestCase):
         result = collect()['mullvadrotator']
         self.assertEqual(result['statusCode'], 1)
         self.assertNotIn('<script>', result['message'])
+
+    def check_watchdog_recovery(self, *, recovery, fault):
+        collect = self.native_collector()
+        eng = self.eng
+        eng.guard_pending = lambda: False
+        eng.journal = 'journal-' + eng.key
+        self.p['notify_events'] = ['problem', 'recovery'] if recovery else ['problem']
+        eng.live['watchdog'] = dict(status='failed', reason='timeout')
+        initial = n.dispatch(eng, 'watchdog')
+        self.assertEqual(initial, dict(event='problem', time=self.now, delivered=['native', 'ntfy'], failed=[]))
+        warning = collect()['mullvadrotator']
+        self.assertEqual((warning['statusCode'], warning['timestamp']), (0, self.now))
+
+        self.now += 60
+        restored = self.now
+        eng.live['watchdog'] = dict(status='healthy', reason='ok')
+        bell = n._bell(eng)
+        write = eng.store.write
+        failures = []
+
+        def once(key, data, volatile=False):
+            if fault and not failures and key == bell and volatile:
+                failures.append(data and data['event'])
+                raise OSError(errno.EIO, 'local bell unavailable')
+            write(key, data, volatile)
+
+        with patch.object(eng.store, 'write', once):
+            result = n.dispatch(eng, 'watchdog')
+        self.assertEqual(failures, ['recovery' if recovery else None] if fault else [])
+        self.assertNotIn('problem', eng.store.read(n._key(eng)))
+        if recovery:
+            self.assertEqual(result, dict(event='recovery', time=restored,
+                                          delivered=['ntfy'] if fault else ['native', 'ntfy'],
+                                          failed=['native'] if fault else []))
+        else:
+            self.assertEqual(result, {})
+        self.assertEqual([call.args[1]['event'] for call in self.external.call_args_list], self.p['notify_events'])
+        snapshots = []
+        if fault:
+            self.assertEqual(collect()['mullvadrotator'], warning)
+        else:
+            snapshots.append(collect())
+        for _ in range(3):
+            self.now += 60
+            n.reconcile(eng)
+            self.assertEqual(n.dispatch(eng, 'watchdog'), {})
+            snapshots.append(collect())
+            self.assertEqual(n.status(eng), result or initial)
+            self.assertEqual(self.external.call_count, 1 + int(recovery))
+        for snapshot in snapshots:
+            if recovery:
+                notice = snapshot['mullvadrotator']
+                self.assertEqual((notice['statusCode'], notice['timestamp']), (1, restored))
+            else:
+                self.assertFalse(snapshot)
+        if recovery:
+            self.assertEqual(eng.store.read(bell, True), self.external.call_args.args[1])
+        else:
+            self.assertFalse(eng.store.path(bell, True).exists())
+
+    def test_watchdog_recovery_replaces_native_warning(self):
+        self.check_watchdog_recovery(recovery=True, fault=False)
+
+    def test_watchdog_recovery_removes_native_warning_when_deselected(self):
+        self.check_watchdog_recovery(recovery=False, fault=False)
+
+    def test_watchdog_recovery_retries_failed_native_update(self):
+        self.check_watchdog_recovery(recovery=True, fault=True)
+
+    def test_watchdog_recovery_retries_failed_native_unlink_when_deselected(self):
+        self.check_watchdog_recovery(recovery=False, fault=True)
 
 
 class ExternalSafety(unittest.TestCase):

@@ -109,7 +109,7 @@ jobs:
           test "$(sha256sum mullvad-rotator-pq | cut -d' ' -f1)" = "$(cat SHA256)"
           python3 -I -B ci/unsigned.py verify "$PACKAGE_CHANNEL" >> "$GITHUB_OUTPUT"
       - name: Upload the tested plugin for seven days
-        if: github.event_name == 'push' && github.ref == 'refs/heads/test/mullvad-rotator-0.6.9'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/test/mullvad-rotator-0.6.10'
         id: lab_plugin
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -118,7 +118,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
       - name: Upload the matching optional PQ package for seven days
-        if: github.event_name == 'push' && github.ref == 'refs/heads/test/mullvad-rotator-0.6.9'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/test/mullvad-rotator-0.6.10'
         id: lab_pq
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -127,7 +127,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
       - name: Verify the two lab downloads against the tested packages
-        if: github.event_name == 'push' && github.ref == 'refs/heads/test/mullvad-rotator-0.6.9'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/test/mullvad-rotator-0.6.10'
         env:
           LAB_VERSION: ${{ steps.verify.outputs.version }}
           PLUGIN_HASH: ${{ steps.lab_plugin.outputs.artifact-digest }}

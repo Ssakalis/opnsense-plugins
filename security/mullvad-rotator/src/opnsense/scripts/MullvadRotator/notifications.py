@@ -37,7 +37,7 @@ REASONS = {
     'catalog_network', 'catalog_rate_limit', 'catalog_retry_invalid', 'catalog_http', 'catalog_schema', 'catalog_unusable',
     'catalog_changed', 'catalog_shrunk', 'catalog_corrupt', 'catalog_empty', 'catalog_size',
     'catalog_encoding', 'catalog_invalid_rows', 'catalog_missing',
-    'manual', 'failed', 'degraded', 'unverifiable', 'cooldown', 'repair_limit', 'repair_cooldown',
+    'manual', 'failed', 'operation_failed', 'degraded', 'unverifiable', 'cooldown', 'repair_limit', 'repair_cooldown',
     'tunnel_unresponsive', 'interface_down', 'inert_peer', 'probe_path', 'entry_route', 'wan_unknown',
     'handshake_stale', 'targets_unreachable', 'family_unreachable', 'runtime_peer',
     'wan_down', 'counter_reset', 'probe_error', 'partial_loss', 'slow', 'icmp_filtered', 'runtime_changed',
@@ -210,13 +210,16 @@ def catalog_due(eng, day):
 
 def _rebuild(eng, key, reason, when):
     """Reconstruct only the native warning. Never repeat an external delivery."""
+    if reason not in REASONS or type(when) is not int:
+        return False
     old = eng.store.read(key, True)
-    if reason in REASONS and type(when) is int and (old.get('reason'), old.get('time')) != (reason, when):
+    if (old.get('reason'), old.get('time')) != (reason, when):
         alert = dict(event='problem', reason=reason, time=when, profile=eng.key[:8],
                      message=TITLES['problem'] + ' (' + reason + ')')
         if old.get('event') in ('test', 'summary'):
             alert['notice'] = old
         eng.store.write(key, alert, True)
+    return True
 
 
 def _guard_incident(state, job, now):
@@ -248,7 +251,8 @@ def _restore_problem(eng, state, alarm):
             return
         if type(alarm.get('time')) is not int or alarm['time'] > when:
             return
-    _rebuild(eng, _bell(eng), reason, when)
+    if _rebuild(eng, _bell(eng), reason, when) and state.pop('prior_warnings', None):
+        eng.store.write(_key(eng), state)
 
 
 def _close_guard(eng, job):
@@ -304,6 +308,64 @@ def _finish_guard_notice(eng):
     eng.store.write(key, None)
 
 
+def _ordinary_problem(reason):
+    return reason in REASONS and reason not in JOURNAL_ALERTS and reason != 'guard_unconfirmed'
+
+
+def _prior_warnings(eng, state):
+    """Keep exact predecessors until the next problem replaces the bell."""
+    pending = state.get('local_recovery', {})
+    if not isinstance(pending, dict) or (pending and pending.get('id') != eng.key):
+        return []
+    reason = pending.get('reason', state.get('problem'))
+    when = pending.get('problem_at', state.get('problem_at', state.get('since')))
+    if state.get('journal') or not _ordinary_problem(reason) or type(when) is not int:
+        return []
+    current = dict(id=eng.key, reason=reason, time=when)
+    prior = state.get('prior_warnings', [])
+    if not prior:
+        return [current]
+    try:
+        alarm = eng.store.read(_bell(eng), True)
+    except (OSError, ValueError):
+        # A rebuild may have succeeded without a durable acknowledgement.
+        # Keep both candidates. While unreadable, _notice cannot replace it.
+        return (prior + [current])[:2]
+    observed = dict(id=eng.key, reason=alarm.get('reason'), time=alarm.get('time'))
+    return [observed] if observed in prior or observed == current else []
+
+
+def _finish_recovery(eng, state, alarm):
+    """Finish only the local half of an already committed recovery."""
+    pending = state['local_recovery']
+    reason, when = pending['reason'], pending['problem_at']
+    closed, since = pending['closed'], pending['since']
+    require(pending['id'] == eng.key and _ordinary_problem(reason) and type(pending['announce']) is bool
+            and all(type(t) is int and t > 0 for t in (when, closed, since)), 'corrupt_record')
+    # A failed update may leave an older cause or even the preceding
+    # incident visible. Never infer ownership from a time range.
+    cause, at = alarm.get('reason'), alarm.get('time')
+    prior = state.get('prior_warnings', [])
+    if (alarm.get('event') == 'problem' and alarm.get('profile') == eng.key[:8]
+            and _ordinary_problem(cause) and type(at) is int
+            and ((cause, at) == (reason, when) or dict(id=eng.key, reason=cause, time=at) in prior)):
+        p = eng.row['active']
+        replacement = None
+        if not eng.row['paused'] and 'native' in p['notify_channels']:
+            secondary = alarm.get('notice') or {}
+            if (secondary.get('event') in ('test', 'summary') and type(secondary.get('time')) is int
+                    and secondary['time'] >= closed):
+                replacement = secondary
+            elif pending['announce'] and 'recovery' in p['notify_events']:
+                replacement = _message(eng, _recovery(since, closed), closed)
+        eng.store.write(_bell(eng), replacement, True)
+    # A missing bell or a different incident needs no further work. If this
+    # acknowledgement fails, the next pass cannot overwrite a later notice.
+    state.pop('local_recovery')
+    state.pop('prior_warnings', None)
+    eng.store.write(_key(eng), state)
+
+
 def _journal_notice(eng, state, local):
     reason = eng.state.get('critical')
     if reason:
@@ -325,6 +387,8 @@ def _journal_notice(eng, state, local):
         for field in ('problem', 'journal', 'since', 'problem_at'):
             state.pop(field, None)
         eng.store.write(_key(eng), state)
+    elif not state.get('problem') and 'local_recovery' in state:
+        _finish_recovery(eng, state, alarm)
     elif not state.get('problem') and alarm.get('reason') in JOURNAL_ALERTS:
         eng.store.write(_bell(eng), None, True)
     elif local:
@@ -434,6 +498,13 @@ def _summary(eng, zone, state, p):
     return dict(event='summary', start=start, end=end, **counts)
 
 
+def _recovery(since, now):
+    event = dict(event='recovery')
+    if type(since) is int and since < now:
+        event['incident_seconds'] = now - since
+    return event
+
+
 def _transition(eng, action, error, state, now):
     """Inspect final state only, after commit/rollback. Ignore stale job attempts."""
     if action not in ('watchdog', 'activate', 'rotate', 'scheduled', 'manual', 'restore', 'recover',
@@ -462,6 +533,12 @@ def _transition(eng, action, error, state, now):
             reason = watch.get('reason') or watch['status']
     if reason:
         code = reason if reason in REASONS else 'operation_failed'
+        if state.get('problem') != code:
+            prior = _prior_warnings(eng, state) if 'native' in eng.row['active']['notify_channels'] else []
+            state.pop('local_recovery', None)
+            state.pop('prior_warnings', None)
+            if prior and _ordinary_problem(code) and not eng.state.get('critical'):
+                state['prior_warnings'] = prior
         if eng.state.get('critical'):
             state['journal'] = True
         else:
@@ -470,7 +547,8 @@ def _transition(eng, action, error, state, now):
             # Rebuild the local bell after /var loss without resending externally.
             p = eng.row['active']
             if 'native' in p['notify_channels'] and 'problem' in p['notify_events']:
-                _rebuild(eng, _bell(eng), code, state.get('problem_at', state.get('since')))
+                if _rebuild(eng, _bell(eng), code, state.get('problem_at', state.get('since'))):
+                    state.pop('prior_warnings', None)
             return None
         state.setdefault('since', now)
         state['problem_at'] = now
@@ -487,14 +565,22 @@ def _transition(eng, action, error, state, now):
     if verified and (state.pop('problem', None) or repaired):
         state.pop('journal', None)
         state.pop('problem_at', None)
-        event = dict(event='recovery')
-        since = state.pop('since', None)
-        if type(since) is int and since < now:
-            event['incident_seconds'] = now - since
-        return event
+        return _recovery(state.pop('since', None), now)
     if new and action != 'watchdog' and latest.get('old') != latest.get('new'):
         return dict(event='rotation')
     return None
+
+
+def _message(eng, data, now):
+    event = data['event']
+    data.update(time=now, profile=identifier(eng.key)[:8], message=TITLES[event])
+    if event == 'problem':
+        data['message'] += ' (' + data['reason'] + ')'
+    if 'incident_seconds' in data:
+        data['message'] += ' ({} s since first alert)'.format(data['incident_seconds'])
+    if event == 'summary':
+        data['message'] += ' — changes {changes}, repairs {repairs}, error records {errors}'.format(**data)
+    return data
 
 
 def _notice(eng, data, selected):
@@ -550,6 +636,14 @@ def _dispatch(eng, action, error, zone):
     else:
         data = _transition(eng, action, error, state, now)
     selected = bool(data and (data['event'] in ('test', 'summary') or data['event'] in p['notify_events']))
+    reason = before.get('problem')
+    if (data and data['event'] == 'recovery' and 'native' in channels and not before.get('journal')
+            and _ordinary_problem(reason)):
+        # Commit the cleanup together with removal of the incident, even
+        # when recovery messages are disabled and the bell must be deleted.
+        when = before.get('problem_at', before.get('since'))
+        state['local_recovery'] = dict(id=eng.key, reason=reason, problem_at=when,
+                                       since=before.get('since', when), closed=now, announce=selected)
     if selected:
         # A crash during this attempt must not report an older success as its result.
         state.pop('last', None)
@@ -559,13 +653,7 @@ def _dispatch(eng, action, error, zone):
     if not data:
         return {}
     event = data['event']
-    data.update(time=now, profile=identifier(eng.key)[:8], message=TITLES[event])
-    if event == 'problem':
-        data['message'] += ' (' + data['reason'] + ')'
-    if 'incident_seconds' in data:
-        data['message'] += ' ({} s since first alert)'.format(data['incident_seconds'])
-    if event == 'summary':
-        data['message'] += ' — changes {changes}, repairs {repairs}, error records {errors}'.format(**data)
+    _message(eng, data, now)
     delivered = []
     if 'native' in channels:
         try:
@@ -573,6 +661,12 @@ def _dispatch(eng, action, error, zone):
                 eng.store.write(_catalog_bell(eng), data, True)
             else:
                 _notice(eng, data, selected)
+                if event in ('problem', 'recovery'):
+                    state.pop('prior_warnings', None)
+            if event == 'recovery' and 'local_recovery' in state:
+                state.pop('local_recovery')
+                if not selected:
+                    eng.store.write(_key(eng), state)
             if selected:
                 delivered.append('native')
         except (OSError, ValueError, TypeError):

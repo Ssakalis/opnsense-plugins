@@ -8,15 +8,15 @@ Diese Sammlung enthält unabhängige Plugins für OPNsense. Jedes Plugin hat ein
 
 | Plugin | Funktion | Ziel und Quellstand |
 | --- | --- | --- |
-| [os-mullvad-rotator](security/mullvad-rotator/README.md) | Serverwechsel für bestehende Mullvad-WireGuard-Tunnel, Zeitplan, Watchdog und ein Assistent für selektives Routing | OPNsense CE 26.7 amd64 · [0.6.9](security/mullvad-rotator/CHANGELOG.md) |
+| [os-mullvad-rotator](security/mullvad-rotator/README.md) | Serverwechsel für bestehende Mullvad-WireGuard-Tunnel, Zeitplan, Watchdog und ein Assistent für selektives Routing | OPNsense CE 26.7 amd64 · [0.6.10](security/mullvad-rotator/CHANGELOG.md) |
 
 [Über den signierten Stable-Kanal installieren](security/mullvad-rotator/README.md#installation-aus-dem-stable-kanal) · [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releases) · [Schnellstart für ein Gerät](security/mullvad-rotator/docs/Schnellstart.md)
 
 Vor der ersten Installation den Fingerabdruck des öffentlichen Schlüssels über einen unabhängigen, vertrauenswürdigen Kontakt bestätigen. Der [Live-Test mit 0.6.0](security/mullvad-rotator/docs/Tests.md) dokumentiert Single-Hop und Multihop mit ML-KEM-1024 und HQC-256 und den IPv4-Ausfalltest für einen Client.
 
-### Teststand 0.6.9
+### Teststand 0.6.10
 
-Der Dienst prüft die Clientsperre vor der Rückkehr zum offenen Vorgang erneut. Er gleicht lokale Warnungen ohne erneuten Versand ab. Auch nach Regel- und Paketprüfungen zeigt die Oberfläche nur noch gültige aktive Messungen.
+Der Dienst prüft die Clientsperre vor der Rückkehr zum offenen Vorgang erneut. Wenn die Statusglocke nach einer bestätigten Erholung wegen eines Schreibfehlers weiter warnt, holt der Dienst die lokale Aktualisierung ohne erneuten externen Versand nach. Auch nach Regel- und Paketprüfungen zeigt die Oberfläche nur noch gültige aktive Messungen.
 
 Bei einer unterbrochenen Rücknahme können der gespeicherte und der laufende Peer voneinander abweichen. Die [Betriebsanleitung](security/mullvad-rotator/docs/Operations.md) erklärt, wie sich die temporäre Clientsperre und der weitere Rückweg prüfen lassen. Ohne bestätigte Sperre die betroffenen Geräte unabhängig isolieren. Der Watchdog kann auch bei einem Schreibfehler am Katalogstatus weiterlaufen. Relative HTTP-Wartezeiten gelten ab Antwortempfang. Nach dem Neustart werden lokale Warnungen getrennt wiederhergestellt. Ein Katalogwechsel entfernt veraltete WAN-Messwerte aus der aktiven Ansicht.
 
@@ -103,7 +103,7 @@ This collection hosts independent community plugins for OPNsense. Each category 
 
 | Plugin | Purpose | Target and source version |
 | --- | --- | --- |
-| [os-mullvad-rotator](security/mullvad-rotator/README.en.md) | Rotate an existing Mullvad WireGuard peer, schedule checks and review selective routing | OPNsense CE 26.7 amd64 · [0.6.9](security/mullvad-rotator/CHANGELOG.md) |
+| [os-mullvad-rotator](security/mullvad-rotator/README.en.md) | Rotate an existing Mullvad WireGuard peer, schedule checks and review selective routing | OPNsense CE 26.7 amd64 · [0.6.10](security/mullvad-rotator/CHANGELOG.md) |
 
 [Install from the signed stable channel](distribution/README.md#stable-channel-installation) · [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releases)
 
@@ -119,7 +119,7 @@ The optional [kill switch](security/mullvad-rotator/docs/Routing.md) blocks dire
 
 The experimental [Quantum resistance](security/mullvad-rotator/README.en.md#experimental-quantum-resistance) switch enables ML-KEM-1024 and HQC-256 together on each hop. It defaults to off and requires a matching FreeBSD helper and full IPv4 kill switch protection. Use a dedicated test tunnel. If you used this feature in 0.5.x, upgrade both packages together and negotiate a new session.
 
-**Test version 0.6.9.** The service rechecks the client hold before cancelling a prepared replacement and restores local alerts without resending them. After an interrupted rollback the saved and running peers can differ. Follow the [recovery procedure](security/mullvad-rotator/docs/Operations.md) to check the temporary client block and verify the return path. Keep affected clients independently isolated if the block is unconfirmed. The watchdog can keep running when catalogue status cannot be saved. Relative retry delays start on response receipt. Local alerts recover independently after reboot. Changing the catalogue clears stale WAN results from the active view.
+**Test version 0.6.10.** If the status bell still shows a watchdog warning after recovery because of a write error, the service retries the local update without resending external notifications. It rechecks the client hold before cancelling a prepared replacement. After an interrupted rollback the saved and running peers can differ. Follow the [recovery procedure](security/mullvad-rotator/docs/Operations.md) to check the temporary client block and verify the return path. Keep affected clients independently isolated if the block is unconfirmed. The watchdog can keep running when catalogue status cannot be saved. Relative retry delays start on response receipt. Local alerts recover independently after reboot. Changing the catalogue clears stale WAN results from the active view.
 
 Source version 0.6.7 retains unresolved client failures across rule renames and WAN lease changes. Uncertain matches require a new targeted test. Repeat the indicated test on the affected device. Inspect blocked operations and client protection separately. After a paired update with the optional PQ helper, use **VPN → Mullvad Rotator → Profiles → Quantum resistance → Recheck package** if verification is pending before resuming.
 
