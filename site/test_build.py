@@ -48,6 +48,7 @@ class Documentation(unittest.TestCase):
         build(self.output)
         pages = {file.name: Page(file) for file in self.output.glob('*.html')}
         self.assertEqual(len(pages), len(PAGES) + 2)
+        self.assertIn('lab.html#abnahme-0611', pages['tests.html'].links)
         for file in ('automation.html', 'compatibility.html', 'distribution.html'):
             self.assertIn(file, pages)
         for file, page in pages.items():
@@ -133,12 +134,12 @@ class Documentation(unittest.TestCase):
                 build(self.root / 'bad', development_version=bad)
 
     def test_no_retired_platform_in_install_links_or_active_status(self):
-        build(self.output, stable_version='', development_version='0.6.10.a1780000000')
+        build(self.output, stable_version='', development_version='0.6.11.a1780000000')
         for filename in ('en.html', 'index.html'):
             page = Page(self.output / filename)
             self.assertNotIn('feed-history/', ' '.join(page.links))
             self.assertNotIn('27.1/amd64', ' '.join(page.links))
-            self.assertIn('0.6.10.a1780000000', ' '.join(page.content))
+            self.assertIn('0.6.11.a1780000000', ' '.join(page.content))
         self.assertFalse((self.output / 'feed-history').exists())
 
     def test_untrusted_markup_is_text(self):

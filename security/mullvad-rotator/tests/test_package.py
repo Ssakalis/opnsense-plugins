@@ -29,13 +29,23 @@ class SchedulerFiles(unittest.TestCase):
         firmware = re.findall(r'^\d+\.\d+\.\d+$', (PLUGIN / 'pkg-descr').read_text(), re.M)
         self.assertEqual(changes[0], version)
         self.assertEqual(changes[:len(firmware)], firmware)
-        for previous in ('0.6.3', '0.6.4', '0.6.5', '0.6.6', '0.6.7', '0.6.8', '0.6.9'):
+        for previous in ('0.6.3', '0.6.4', '0.6.5', '0.6.6', '0.6.7', '0.6.8', '0.6.9', '0.6.10'):
             self.assertIn(previous, firmware[1:])
             self.assertGreater(tuple(map(int, version.split('.'))), tuple(map(int, previous.split('.'))))
         expected = f'os-{PLUGIN.name}-{version}.pkg'
         for document in ('README.md', 'README.en.md', 'docs/Build.md'):
             examples = re.findall(r'os-mullvad-rotator-[\d.]+\.pkg', (PLUGIN / document).read_text())
             self.assertEqual(set(examples), {expected}, document)
+
+    def test_acceptance_docs_follow_package_version(self):
+        version, = re.findall(r'^PLUGIN_VERSION=\s*(\S+)$', (PLUGIN / 'Makefile').read_text(), re.M)
+        reports = re.findall(r'^## (\d+\.\d+\.\d+) ·', (PLUGIN / 'docs/Tests.md').read_text(), re.M)
+        plans = re.findall(r'^## Abnahme (\d+\.\d+\.\d+)$', (PLUGIN / 'docs/Lab.md').read_text(), re.M)
+        self.assertEqual(reports[0], version)
+        self.assertEqual(plans[-1], version)
+        for previous in ('0.6.9', '0.6.10'):
+            self.assertIn(previous, reports[1:])
+            self.assertIn(previous, plans[:-1])
 
     def test_one_tick_and_boot_recovery(self):
         jobs = [
@@ -186,11 +196,11 @@ class PackageLifecycle(unittest.TestCase):
         import main
         store = main.Store(self.root / 'durable', self.runtime)
         self.assertEqual(self.marker.read_bytes(), b'')
-        command = ['resume-package', '0.6.10', '--confirm-aborted']
+        command = ['resume-package', '0.6.11', '--confirm-aborted']
         resolved = command + ['--confirm-prior-ended']
         with patch.object(main, 'Store', return_value=store), patch.object(main, 'Service') as service, \
                 patch.object(main.os, 'geteuid', return_value=0), patch.object(main.subprocess, 'run') as running, \
-                patch.object(main.companion, 'identity', return_value=('0.6.10', 'commit', 'tree')), \
+                patch.object(main.companion, 'identity', return_value=('0.6.11', 'commit', 'tree')), \
                 patch.object(main.companion, 'pkg'), patch.object(main.syslog, 'syslog') as audit:
             running.return_value.returncode = 1
             shutil.rmtree(self.runtime)
@@ -214,13 +224,13 @@ class PackageLifecycle(unittest.TestCase):
         durable = self.root / 'durable'
         store = main.Store(durable, self.runtime)
         marker = durable / 'package-maintenance'
-        command = ['resume-package', '0.6.10', '--confirm-aborted']
+        command = ['resume-package', '0.6.11', '--confirm-aborted']
         previous = os.umask(0o077)
         self.addCleanup(os.umask, previous)
         with patch.object(main, 'Store', return_value=store), patch.object(main, 'Service') as service, \
                 patch.object(main.os, 'geteuid', return_value=0) as uid, \
                 patch.object(main.subprocess, 'run') as running, patch.object(main.companion, 'pkg') as pkg, \
-                patch.object(main.companion, 'identity', return_value=('0.6.10', 'commit', 'tree')) as identity, \
+                patch.object(main.companion, 'identity', return_value=('0.6.11', 'commit', 'tree')) as identity, \
                 patch.object(main.syslog, 'syslog') as audit:
             uid.return_value = 1
             with self.assertRaisesRegex(ValueError, 'invalid_action'):
@@ -232,7 +242,7 @@ class PackageLifecycle(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'busy'):
                 main.main(command)
             running.return_value.returncode = 1
-            for stale in ('0.6.6', '0.6.7', '0.6.8', '0.6.9'):
+            for stale in ('0.6.6', '0.6.7', '0.6.8', '0.6.9', '0.6.10'):
                 with self.subTest(stale=stale), self.assertRaisesRegex(ValueError, 'package_changed'):
                     main.main([command[0], stale, command[2]])
             pkg.side_effect = subprocess.CalledProcessError(1, 'pkg')

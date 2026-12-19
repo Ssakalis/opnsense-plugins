@@ -11,6 +11,7 @@ import time
 import clientchecks
 from clientgate import ClientGate
 import health
+import notifications
 import ownership
 from guardops import GuardChange
 import profiles
@@ -2176,6 +2177,9 @@ class Engine:
                     'quantum_required')
         if action == 'guard':
             return self.set_guard(args)
+        if action == 'activate' and self.row['draft']['notify_channels'] and not (
+                self.row['active'] or {}).get('notify_channels'):
+            notifications.before_reenable(self)
         if action == 'activate' and not pending:
             change = profiles.settings_change(self.row)
             if change:
@@ -2210,12 +2214,14 @@ class Engine:
             self.revoke_protection()
             for key in ('success', 'records', 'history'):
                 self.state[key] = []
+            notifications.prepare_clear(self)
             self.persist()
             self.live = {'watchdog': self.live.get('watchdog', {})}
             self.runtime()
             return {}
         if action == 'remove':
             require(not self.row['active'] and not self.state.get('managed'), 'release_first')
+            notifications.prepare_remove(self)
             with self.store.lock('config', wait=True):
                 self.native('remove', id=self.key, rev=self.row['rev'])
             for volatile in (False, True):

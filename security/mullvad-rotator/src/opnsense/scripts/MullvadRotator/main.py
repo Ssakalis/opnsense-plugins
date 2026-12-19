@@ -664,6 +664,10 @@ class Service:
             if notifications.due(eng, zone):
                 notifications.dispatch(eng, 'summary', zone=zone)
             return {}
+        if action == 'recover' and not eng.guard_pending() and not self.store.path(eng.journal, False).exists():
+            # The console already closed the transaction under this lock.
+            # An empty worker has no new health evidence to dispatch.
+            return {}
         failure = ''
         settings = action == 'activate' and not eng.state.get('quantum_pending') and profiles.settings_change(eng.row)
         try:
@@ -789,6 +793,35 @@ class Service:
             eng.recover(console=True)
             notifications.reconcile(eng)
 
+    def finish_removed_notices(self):
+        # A failed list operation never authorizes deletion. Scan only
+        # explicit removal receipts, including after removing the last row.
+        for path in self.store.durable.glob('remove-notices-*.json'):
+            key = path.stem.removeprefix('remove-notices-')
+            if not UUID.fullmatch(key):
+                continue
+            try:
+                with self.store.lock(key):
+                    if key not in self.rows():
+                        notifications.finish_removed(self.store, key)
+                    else:
+                        # The serialized removal never committed or the model
+                        # was restored. It cannot authorize a future cleanup.
+                        self.store.write(path.stem, None)
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                if str(exc) != 'busy':
+                    notify(key, 'notification_failed')
+
+    def locked_row(self, row):
+        # A concurrent activation may have replaced the scheduler snapshot
+        # before this lock was acquired. Recheck both opt-out and rebuilding.
+        try:
+            if notifications.has_notices(self.store, row['id']):
+                return self.row(row['id'])
+        except (OSError, subprocess.SubprocessError):
+            raise ValueError('invalid_model') from None
+        return row
+
     def tick(self, boot=False):
         with self.store.lock('scheduler'):
             for path in self.store.run.glob('job-*.json'):
@@ -810,6 +843,7 @@ class Service:
                     if type(created) is not int or self.now() - created > 3600:
                         path.unlink(missing_ok=True)
             rows = self.rows()
+            self.finish_removed_notices()
             calendar = self.store.read('calendar')
             if calendar.keys() - rows.keys():
                 self.store.write('calendar', {k: v for k, v in calendar.items() if k in rows})
@@ -818,9 +852,10 @@ class Service:
             zone = self.native('inventory')['timezone']
             active, interrupted = [], []
             for row in rows.values():
-                args = pick(row, 'id rev')
                 try:
                     with self.store.lock(row['id']):
+                        row = self.locked_row(row)
+                        args = pick(row, 'id rev')
                         eng = self.engine(row)
                         notifications.reconcile(eng)
                         if eng.guard_pending():
@@ -906,6 +941,9 @@ class Service:
                 continue
             try:
                 with self.store.lock(row['id']):
+                    row = self.locked_row(row)
+                    if not row['active'] or row['paused']:
+                        continue
                     eng = self.engine(row)
                     notifications.reconcile(eng)
                 if (eng.guard_pending() or eng.state.get('critical') or eng.state.get('quantum_pending')

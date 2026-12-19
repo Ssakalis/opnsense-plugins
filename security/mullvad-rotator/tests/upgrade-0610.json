@@ -1,0 +1,163 @@
+{
+  "commit": "d1f4a558f04b28012a53b22a0825f54cf10e961e",
+  "guard": {
+    "bell": {
+      "event": "problem",
+      "message": "Attention required (guard_unconfirmed)",
+      "profile": "00000000",
+      "reason": "guard_unconfirmed",
+      "time": 1782583260
+    },
+    "id": "00000000-0000-4000-8000-000000000007",
+    "notified": {
+      "catalog": {
+        "day": "2026-06-27",
+        "reason": "catalog_network",
+        "time": 1782583230
+      },
+      "guard": {
+        "time": 1782583260,
+        "tx": "0000000000000000000000000000002b"
+      },
+      "last": {
+        "delivered": [
+          "native",
+          "ntfy"
+        ],
+        "event": "problem",
+        "failed": [],
+        "time": 1782583260
+      },
+      "problem": "tunnel_unresponsive",
+      "problem_at": 1782583200,
+      "since": 1782583200
+    },
+    "now": 1782583320,
+    "receipt": {
+      "digest": "5bfdf7a68e53ae04c5e01c71d43f0ae27c4994ab8e1c32e65956a35e96af5c1a",
+      "payload": {
+        "closed": 1782583320,
+        "id": "00000000-0000-4000-8000-000000000007",
+        "restore": "0000000000000000000000000000002b",
+        "time": 1782583260
+      }
+    }
+  },
+  "missing": {
+    "bell": {},
+    "id": "00000000-0000-4000-8000-000000000005",
+    "notified": {
+      "last": {
+        "delivered": [
+          "native",
+          "ntfy"
+        ],
+        "event": "problem",
+        "failed": [],
+        "time": 1782583200
+      },
+      "problem": "timeout",
+      "problem_at": 1782583200,
+      "since": 1782583200
+    },
+    "now": 1782583200,
+    "receipt": {}
+  },
+  "open": {
+    "bell": {
+      "event": "problem",
+      "message": "Attention required (timeout)",
+      "profile": "00000000",
+      "reason": "timeout",
+      "time": 1782583200
+    },
+    "id": "00000000-0000-4000-8000-000000000005",
+    "notified": {
+      "last": {
+        "delivered": [
+          "native",
+          "ntfy"
+        ],
+        "event": "problem",
+        "failed": [],
+        "time": 1782583200
+      },
+      "problem": "timeout",
+      "problem_at": 1782583200,
+      "since": 1782583200
+    },
+    "now": 1782583200,
+    "receipt": {}
+  },
+  "pending": {
+    "bell": {
+      "event": "problem",
+      "message": "Attention required (timeout)",
+      "profile": "00000000",
+      "reason": "timeout",
+      "time": 1782583200
+    },
+    "id": "00000000-0000-4000-8000-000000000005",
+    "notified": {
+      "last": {
+        "delivered": [
+          "ntfy"
+        ],
+        "event": "recovery",
+        "failed": [
+          "native"
+        ],
+        "time": 1782583260
+      },
+      "local_recovery": {
+        "announce": true,
+        "closed": 1782583260,
+        "id": "00000000-0000-4000-8000-000000000005",
+        "problem_at": 1782583200,
+        "reason": "timeout",
+        "since": 1782583200
+      }
+    },
+    "now": 1782583260,
+    "receipt": {}
+  },
+  "prior": {
+    "bell": {
+      "event": "problem",
+      "message": "Attention required (timeout)",
+      "profile": "00000000",
+      "reason": "timeout",
+      "time": 1782583200
+    },
+    "id": "00000000-0000-4000-8000-000000000006",
+    "notified": {
+      "last": {
+        "delivered": [
+          "ntfy"
+        ],
+        "event": "recovery",
+        "failed": [
+          "native"
+        ],
+        "time": 1782583320
+      },
+      "local_recovery": {
+        "announce": true,
+        "closed": 1782583320,
+        "id": "00000000-0000-4000-8000-000000000006",
+        "problem_at": 1782583260,
+        "reason": "exit_mismatch",
+        "since": 1782583200
+      },
+      "prior_warnings": [
+        {
+          "id": "00000000-0000-4000-8000-000000000006",
+          "reason": "timeout",
+          "time": 1782583200
+        }
+      ]
+    },
+    "now": 1782583320,
+    "receipt": {}
+  }
+}

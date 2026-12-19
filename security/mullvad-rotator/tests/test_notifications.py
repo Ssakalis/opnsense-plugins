@@ -25,6 +25,32 @@ DEST = dict(host='events.example.org', address='93.184.216.34', path='/message',
 ZONE = 'Europe/Berlin'
 
 
+def native_collector(case, eng):
+    if not (os.environ.get('OPNSENSE_CORE') and shutil.which('php')):
+        case.skipTest('requires core checkout and PHP')
+    source = Path(os.environ['OPNSENSE_CORE']) / 'src/opnsense/mvc/app/library/OPNsense/System'
+    work = tempfile.TemporaryDirectory()
+    case.addCleanup(work.cleanup)
+    target = Path(work.name) / 'System'
+    status = target / 'Status'
+    status.mkdir(parents=True)
+    for file in ('AbstractStatus.php', 'SystemStatusCode.php', 'SystemStatus.php'):
+        shutil.copyfile(source / file, target / file)
+    cls = ROOT / 'src/opnsense/mvc/app/library/OPNsense/System/Status/MullvadRotatorStatus.php'
+    (status / cls.name).write_text(cls.read_text().replace('/var/run/mullvadrotator', str(eng.store.run)))
+    script = r"""
+    require 'AbstractStatus.php';
+    require 'SystemStatusCode.php';
+    require 'SystemStatus.php';
+    require 'Status/MullvadRotatorStatus.php';
+    echo json_encode((new \OPNsense\System\SystemStatus())->collectStatus());
+    """
+    def collect():
+        result = subprocess.run(['php', '-r', script], capture_output=True, check=True, cwd=target)
+        return json.loads(result.stdout)
+    return collect
+
+
 class NotificationFlow(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
@@ -226,7 +252,15 @@ class NotificationFlow(unittest.TestCase):
                 for _ in range(3):
                     self.now += 60
                     n.reconcile(self.eng)
-                    expected = self.external.call_args.args[1] if reason == 'tunnel_unresponsive' else old
+                    expected = old
+                    if reason == 'tunnel_unresponsive':
+                        from guardops import checksum
+                        external = self.external.call_args.args[1]
+                        self.assertEqual(set(external), {'profile', 'message', 'time', 'event', 'reason'})
+                        lineage = store.read(n._key(self.eng))['lineage']
+                        self.assertRegex(lineage, r'^[0-9a-f]{32}$')
+                        stamp = checksum([self.eng.key, lineage, 1, 'exit_mismatch', status['time']])
+                        expected = dict(external, generation=1, stamp=stamp)
                     self.assertEqual(store.read(bell, True), expected)
                     self.assertEqual(n.status(self.eng), status)
                     self.assertEqual(self.external.call_count, 2)
@@ -535,27 +569,7 @@ class NotificationFlow(unittest.TestCase):
         self.assertFalse(lab.attempts)
 
     def native_collector(self):
-        if not (os.environ.get('OPNSENSE_CORE') and shutil.which('php')):
-            self.skipTest('requires core checkout and PHP')
-        source = Path(os.environ['OPNSENSE_CORE']) / 'src/opnsense/mvc/app/library/OPNsense/System'
-        target = self.path / 'System'
-        status = target / 'Status'
-        status.mkdir(parents=True)
-        for file in ('AbstractStatus.php', 'SystemStatusCode.php', 'SystemStatus.php'):
-            shutil.copyfile(source / file, target / file)
-        cls = ROOT / 'src/opnsense/mvc/app/library/OPNsense/System/Status/MullvadRotatorStatus.php'
-        (status / cls.name).write_text(cls.read_text().replace('/var/run/mullvadrotator', str(self.eng.store.run)))
-        script = r"""
-        require 'AbstractStatus.php';
-        require 'SystemStatusCode.php';
-        require 'SystemStatus.php';
-        require 'Status/MullvadRotatorStatus.php';
-        echo json_encode((new \OPNsense\System\SystemStatus())->collectStatus());
-        """
-        def collect():
-            result = subprocess.run(['php', '-r', script], capture_output=True, check=True, cwd=target)
-            return json.loads(result.stdout)
-        return collect
+        return native_collector(self, self.eng)
 
     def test_native_bell_core_collection_acl_location_and_escaping(self):
         collect = self.native_collector()

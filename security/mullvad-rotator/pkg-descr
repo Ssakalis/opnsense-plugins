@@ -11,6 +11,11 @@ quantum resistance is off by default and intended for lab use only.
 Plugin Changelog
 ================
 
+0.6.11
+
+* Retry local alert cleanup after opt-out and repeated storage failures.
+* Preserve open watchdog warnings across recovery jobs.
+
 0.6.10
 
 * Retry local watchdog alert cleanup after recovery without resending externally.

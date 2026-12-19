@@ -413,3 +413,42 @@ Für klassischen Betrieb und PQ jeweils vor und nach Buchung des Ersatzversuchs 
 2. Für den gewählten Client beide Richtungen prüfen. Den allgemeinen WAN-Schutz und die zusätzliche temporäre Sperre getrennt belegen. IPv4, IPv6, DNS, beide Uplinks und vorhandene Sonderpfade wie VTI und `enc0` einbeziehen. Kontrollclient, zweiter WireGuard-Tunnel und Management müssen durchgehend unverändert bleiben.
 3. Nur mit aktueller Bestätigung und belegtem Ziel fortfahren. Für PQ die tatsächlich wiederhergestellte gültige Sitzung mit Hop-, Exit- und MTU-Nachweisen erfassen. Erst nach vollständigem Nachweis die Isolation lösen.
 4. Bei unerwartetem Verkehr, fehlendem Nachweis, fremdem Besitzer, Änderung einer Kontrollverbindung oder doppelter Buchung sofort abbrechen. Isolation aufrechterhalten und nur einen nachweislich konsistenten Stand wiederherstellen. Keine Journal-, Ergebnis- oder Sperrdateien löschen. Offene P1-Fälle, fehlende Upgrades, reale PF-Prüfung oder PQ-Wiederherstellung schließen eine Stable-Empfehlung aus.
+
+## Abnahme 0.6.10
+
+Historischer Nachtrag zur Paketmatrix. Für 0.6.10 waren 14 Upgradepfade vorgesehen, jeweils von 0.6.3 bis 0.6.9 mit dem Plugin allein und mit dem passenden PQ-Helfer. Dazu kamen zwei getrennte Herkunftskontrollen bei gleicher Version. Die zwölf Pfade für 0.6.9 bleiben unverändert. Aus diesen Plänen lässt sich keine erfolgreiche Installation auf einer Appliance ableiten.
+
+## Abnahme 0.6.11
+
+**Appliance-Prüfung offen.** Ausschließlich ein ausdrücklich freigegebenes, isoliertes OPNsense-Labor verwenden. Vor jedem Versuch die unabhängige Konsole, das verschlüsselte Backup und die Rückkehr zum unveränderten Snapshot prüfen. Ohne Freigabe bleiben die Versuche offen.
+
+### 16 Upgradepfade auf 0.6.11
+
+Jede Nummer bezeichnet einen eigenen Lauf. Beim Paar müssen Plugin und PQ-Helfer vor und nach dem Upgrade jeweils aus derselben Ausgabe stammen. Die Variante ohne Helfer muss ohne Helfer bleiben.
+
+| Ausgangsversion | Nur Plugin | Plugin mit PQ-Helfer |
+| --- | ---: | ---: |
+| 0.6.3 | 1 | 2 |
+| 0.6.4 | 3 | 4 |
+| 0.6.5 | 5 | 6 |
+| 0.6.6 | 7 | 8 |
+| 0.6.7 | 9 | 10 |
+| 0.6.8 | 11 | 12 |
+| 0.6.9 | 13 | 14 |
+| 0.6.10 | 15 | 16 |
+
+1. **Solver.** Mit `PKG_TEST_BINARY` und `distribution/tests/test_distribution.py` synthetische Pakete in getrennten Datenbanken prüfen. Bei `pkg upgrade -n -U` nur die vorgesehenen Aktualisierungen erwarten. Versionen und Herkunft in der Datenbank bleiben unverändert.
+2. **Zwei zusätzliche Herkunftskontrollen.** Bei gleicher Version 0.6.11 mit abweichendem Commit und Tree jeweils Plugin und Paar prüfen. Der Solver darf das Paket als aktuell melden. Die Identitätsprüfung muss die abweichenden Archive zurückweisen.
+3. **FreeBSD.** In einem isolierten Gast mit `ci/companion-freebsd.py` die Registrierung und Dateien des Paketpaars in einem separaten Dateisystem prüfen. `pkg add -I` lässt die OPNsense-Hooks aus.
+4. **OPNsense.** Für jede Nummer einen frischen Klon vorbereiten. Automation pausieren und offene Aktionen vor dem regulären Upgrade abschließen. Quelle, Prüfsummen, ABI, Version, Commit und Tree vor und nach dem Wechsel dokumentieren. Die [echten Installationsschritte](Build.md#exercise-the-lifecycle-in-an-isolated-vm), Registrierung, configd und Starthook prüfen. Nach jedem von zwei Starts aktive Profile und Entwürfe, Zeitplan, Peer, MTU, Sperren, Clientbefunde und Schutzregeln mit dem Ausgangszustand vergleichen. Den Kontrolltunnel und die unabhängige Verwaltung durchgehend beobachten. Beim Paar die Paketprüfung und die echte PQ-Sitzung belegen. Bei unklarer Isolation oder unerwartetem Verkehr sofort abbrechen und die betroffenen Clients unabhängig isolieren.
+
+### Anzeige und Nebenwirkungen
+
+Zusätzliche Störungen ausschließlich in getrennten Testkopien simulieren. Für jeden Fall einen Kontrolllauf ohne Fehler vorsehen. Nach Rückkehr des Speichers die PHP-Anzeige beim ersten erfolgreichen Abgleich und nach drei weiteren Ticks prüfen. Nur simulierte Empfänger verwenden. Weder der externe Versand noch abgeschlossene Tunnel- oder Filteraktionen dürfen sich beim lokalen Abgleich wiederholen.
+
+- Nach Abwahl oder erfolgreicher Profilaktion müssen erledigte Profil- und Katalogmeldungen unabhängig verschwinden. Neue und fremde Warnungen bleiben erhalten.
+- Bei offenem Wiederherstellungsjournal oder Schutzvorgang die vorrangige Warnung prüfen. Nach Abschluss muss ein weiterhin offener Watchdog-Vorfall mit ursprünglicher Zeit wieder erscheinen.
+- Die Folge `timeout → exit_mismatch → wan_down → slow → healthy` in Minutenschritten mit fehlenden Schreibbestätigungen prüfen. Mit Entwarnung `NOTICE`, 240 Sekunden Dauer und fünf simulierte externe Aufrufe erwarten. Ohne Entwarnung `OK` und vier Aufrufe erwarten.
+- Mit Daten aus 0.6.10 die Zuordnung vor und nach dem zweiten Abgleich vergleichen. Verwaiste Meldungen ohne eindeutigen Beleg erhalten.
+
+**English.** Run each numbered upgrade on a fresh, authorized lab clone. Odd numbers use the plugin alone and even numbers include its matching PQ helper. Log real hooks and two boots per upgrade. Record the 16 synthetic solver plans, two additional same-version provenance checks and the separate FreeBSD installation without hooks independently.

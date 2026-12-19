@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.11 · local alerts after storage failures
+
+- Retry local cleanup after opting out or completing a profile action. Handle profile and catalogue alerts independently.
+- Preserve open watchdog warnings across recovery jobs and retire resolved alerts without repeating completed tunnel actions.
+- Retain the identity and original timing of an incident through repeated changes of cause and failed writes. Local retries do not trigger another external delivery.
+
 ## 0.6.10 · watchdog recovery in the OPNsense status bell
 
 - Retry a failed local update or removal after the watchdog confirms recovery. Preserve newer warnings and avoid repeating external notifications.

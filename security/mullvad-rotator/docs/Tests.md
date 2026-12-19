@@ -1,5 +1,29 @@
 # Testbericht für Mullvad Rotator
 
+## 0.6.11 · Statusglocke nach Speicherfehlern
+
+Auf dem unveränderten Stand 0.6.10 (`d1f4a55`) bestanden auf CE 26.7.11 und stable/26.7 jeweils 114 von 125 externen Fällen. Die elf neuen Fehler traten nur in den Läufen mit simulierten Speicherfehlern auf. Die Tests verwenden temporäre Daten, simulierte Empfänger und den PHP-Statusanbieter des Plugins.
+
+| Gruppe je Core | 0.6.10 gemessen | 0.6.11 gemessen |
+| --- | ---: | ---: |
+| Bisherige Tests einschließlich N1–N6 | 99/99 | 99/99 |
+| Entwarnung nach Timeout | 4/4 | 4/4 |
+| Abwahl lokaler Meldungen | 4/8 | 8/8 |
+| Profilaktionen | 3/6 | 6/6 |
+| Wechsel zum Wiederherstellungsjournal | 2/4 | 4/4 |
+| Wiederholter Ursachenwechsel | 2/4 | 4/4 |
+| Gesamt | 114/125 | 125/125 |
+
+Mit 0.6.11 bestanden alle elf zuvor fehlgeschlagenen Fälle sowie alle elf zugehörigen Kontrollen auf beiden Cores. Im isolierten Solver bestätigte `pkg` alle 16 Upgradepläne und die zwei zusätzlichen Fälle mit gleicher Versionsnummer.
+
+Die [Abnahme für 0.6.11](Lab.md#abnahme-0611) umfasst 16 Upgradepfade von 0.6.3 bis 0.6.10. Die zwei Herkunftskontrollen bei gleicher Version zählen separat. Der Solver prüft synthetische Paketdaten. Die isolierte Installation auf FreeBSD ohne Hooks und die Aufrüstung einer OPNsense-Appliance mit Hooks und je zwei Starts benötigen eigene Nachweise. Die [Migration der Meldungen](Build.md#reproduce-the-0610-notification-fixture) lässt sich unabhängig davon mit Daten aus 0.6.10 prüfen.
+
+**English.** The 0.6.10 baseline passed 114 of 125 checks on each core. The 0.6.11 tests passed all 125 cases on each core. The 16 synthetic upgrade plans and two same-version provenance checks cover package selection. Appliance acceptance with real hooks and two boots per path remains open.
+
+## 0.6.10 · Historischer Nachtrag
+
+Nach bestätigter Erholung des Tunnels bestand 0.6.10 alle vier ursprünglichen Watchdog-Fälle, jeweils mit und ohne Entwarnung sowie mit und ohne einmaligen Schreibfehler. Für diesen Stand sah die [Paketprüfung](Lab.md#abnahme-0610) sieben Vorgänger von 0.6.3 bis 0.6.9 mit je zwei Paketvarianten vor. Das ergibt 14 Upgradepläne und zusätzlich zwei Herkunftskontrollen bei Versionsgleichheit. Die zwölf Pläne im folgenden Abschnitt gehören zu 0.6.9.
+
 ## 0.6.9 · Wiederanlauf und Teilaktualisierungen
 
 Die unabhängige Prüfung auf CE 26.7.11 und stable/26.7 ergab je Core 85/99 auf `2233710` und 99/99 auf dem Teststand. Die 75 älteren Regressionen bestanden in beiden Läufen. Alle neuen Fälle haben dauerhafte Gegenproben in der regulären Suite. Für die normale Testauswahl sind weder die externe Vergleichssuite noch historische Git-Objekte erforderlich.

@@ -23,6 +23,14 @@ Ab 0.6.6 kann eine fällige, wegen eines unbrauchbaren Katalogs ausgefallene Tag
 
 ## OPNsense-Statusglocke
 
+Ab 0.6.11 prüft der Dienst unter der Profilsperre auch dann auf ausstehende Bereinigungen, wenn das Profil pausiert, freigegeben oder die lokale Anzeige abgewählt ist. Er behandelt die Profilglocke und die Katalogglocke getrennt. Wer nur den lokalen Kanal abschaltet, behält die laufenden Vorfälle für die anderen Kanäle. Das Abschalten beweist keine Erholung. Eine während der Abwahl erfolgte externe Entwarnung wird beim Wiedereinschalten nicht nachträglich als lokaler Hinweis zugestellt.
+
+Beim Leeren des Verlaufs speichert der Dienst mit der Änderung, welche Dateien zu diesem Zeitpunkt vorhanden waren. Neu geschriebene Dateien bleiben erhalten. Nach dem Entfernen eines Profils prüft der Dienst einen ausstehenden Löschauftrag erneut gegen das aktuelle Modell. Ein gescheiterter Modellabruf belegt keine Entfernung.
+
+Eine laufende Störung behält ihre lokale Kennung auch bei vielen Ursachenwechseln und verlorenen Schreibbestätigungen. Beginnt vor der Bereinigung ein weiterer Vorfall, erhält er eine eigene Nummer und eine eigene Startzeit. Die Zuordnung wird nur lokal gespeichert. Während eines offenen Schutz- oder Wiederherstellungsvorgangs hat dessen Warnung Vorrang. Nach dem Abschluss kann die weiterhin offene Watchdog-Warnung mit ihrer ursprünglichen Zeit zurückkehren. Die lokale Bereinigung löst weder einen erneuten Versand noch eine Änderung am Tunnel oder an den Filterregeln aus.
+
+Bei vollständigem Speicherverlust können die Zuordnung und das Ergebnis eines bereits begonnenen Versands fehlen. Ohne nachvollziehbaren Abschluss bleibt eine verwaiste Warnung unter Umständen sichtbar. Dann den Profilzustand und die Speichermedien prüfen. Die [Abnahmeschritte](Lab.md#abnahme-0611) unterscheiden Modelltests und reale Upgrades.
+
 Ab 0.6.10 speichert der Dienst beim bestätigten Ende einer Störung die noch ausstehende Änderung der lokalen Glocke mit dem Abschluss in `notified-<Profil-UUID>.json`. Scheitert das Schreiben oder Löschen, gleicht der Dienst die Warnung beim nächsten Zeittakt erneut mit dem abgeschlossenen Vorfall ab. Bei aktivierter Entwarnung erscheint der ursprüngliche Erholungszeitpunkt. Bei abgewählter Entwarnung verschwindet die betroffene Warnung. Eine neuere Störung hat Vorrang.
 
 Der Abgleich versendet nichts extern und erhält das Ergebnis des ersten Zustellversuchs. Ist die flüchtige Glocke nach einem Neustart bereits verschwunden, entfällt die ausstehende Bereinigung. Meldungen über offene Probleme verfallen weiterhin nicht nach 24 Stunden. Für eine bereits vor dem Update verwaiste Warnung fehlt unter Umständen der Abschlussbeleg. In diesem Fall den tatsächlichen Profilzustand prüfen.
@@ -109,6 +117,10 @@ Die Ereignisse heißen `problem`, `recovery`, `rotation`, `summary` und `test`. 
 - `/conf/mullvadrotator/notified-<Profil-UUID>.json` enthält nur Zustandsmarker, Zeitgrenzen und den letzten Zustellbefund. Die Glocke nutzt `/var/run/mullvadrotator/bell-<Profil-UUID>.json` und für Katalogstörungen separat `bell-catalog-<Profil-UUID>.json`. Löschen des Verlaufs, Rückgabe und Entfernen des Profils löschen dessen Meldedaten. Beim Abschalten aller Kanäle werden diese ebenfalls nach Aktivierung entfernt. Die getrennten offenen Client-Befunde und Sicherheitsjournale bleiben davon unabhängig.
 
 ## English quick start
+
+From 0.6.11 the service retries local cleanup after an opt-out, history reset or profile removal. It checks the current model before completing a removal. Profile and catalogue alerts are independent. If external channels stay enabled, their open incidents and delivery results remain intact. Re-enabling the bell does not replay a recovery sent while the bell was disabled.
+
+The local incident identifier survives changes of cause and interrupted writes. A later incident has its own generation and start time. A protection or recovery warning takes priority until its transaction closes. An open watchdog warning can then return with its original timestamp. Local retries do not repeat tunnel or filter operations. Total storage loss may leave a warning without proof of closure or a delivery without a known result. Check the actual profile and storage in that case.
 
 From 0.6.10 a confirmed recovery records any pending local bell update with the incident closure. The next reconciliation retries a failed update or removal for that incident. It preserves newer warnings and the original delivery result without contacting external channels. If enabled, the recovery notice uses the original recovery time. If the volatile bell disappeared on reboot, only the pending cleanup record needs clearing. Open problems do not expire after 24 hours. An older stale warning may lack a matching closure record. Check the actual profile state in that case.
 
