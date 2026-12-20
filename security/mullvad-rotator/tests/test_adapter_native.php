@@ -280,6 +280,16 @@ check(!MullvadRotator\interfaces($scope, $live)[0]['skip_pf'], 'VTI with skip di
 check(!MullvadRotator\interfaces($scope, [])[0]['present'], 'unassigned device');
 $addresses = MullvadRotator\localAddresses($scope, $live, $before['servers']);
 check(!array_diff(['192.0.2.10', '192.0.2.1', '2001:db8:2::10', '10.64.1.2'], $addresses), 'local addresses');
+$vipAddresses = static fn(string $xml) => MullvadRotator\localAddresses(
+    simplexml_load_string("<opnsense><virtualip><vip/>{$xml}</virtualip></opnsense>"), [], []
+);
+check($vipAddresses('') === [], 'empty VIP list placeholder');
+check($vipAddresses('<vip><subnet>192.0.2.1</subnet></vip>') === ['192.0.2.1'], 'VIP beside placeholder');
+foreach (['<vip uuid="pending"/>', '<vip><mode>ipalias</mode></vip>', '<vip><subnet/></vip>',
+          '<vip>invalid</vip>', '<vip><subnet>192.0.2.10</subnet></vip>'] as $vip) {
+    $readVip = fn() => ['local_addresses' => $vipAddresses($vip)] + $gateRead();
+    denied(fn() => reloadGate($reload, $readVip, $gateBackend), 'gate_scope');
+}
 foreach (['skip_pf' => true, 'present' => false] as $field => $value) {
     $bad = $gateRead();
     $bad['interfaces'][2][$field] = $value;

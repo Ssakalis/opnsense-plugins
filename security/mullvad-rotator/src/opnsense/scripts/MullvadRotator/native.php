@@ -224,7 +224,8 @@ function localAddresses(\SimpleXMLElement $root, array $live, array $servers): a
             $addresses[] = (string)$ip;
         }
     }
-    foreach ($root->xpath('virtualip/vip') as $vip) {
+    // An empty VIP list can contain <vip/>. Keep incomplete entries so the guard fails closed.
+    foreach ($root->xpath('virtualip/vip[@* or node()]') as $vip) {
         $addresses[] = (string)$vip->subnet;
     }
     foreach ($servers as $server) {
