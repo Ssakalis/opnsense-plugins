@@ -108,7 +108,10 @@ function profiles(array $req): array
             ];
         }
         if (!$write) {
-            return ['ok' => true, 'profiles' => array_values($rows)];
+            return [
+                'ok' => true, 'profiles' => array_values($rows),
+                'timezone' => (string)$config->object()->system->timezone ?: 'UTC'
+            ];
         }
         $id = $req['id'];
         if (

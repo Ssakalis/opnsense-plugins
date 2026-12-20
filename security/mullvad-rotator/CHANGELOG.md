@@ -5,6 +5,8 @@
 - Treat the same ISO weekdays in any order as one weekly schedule. Saving settings or activating a draft with the same peer preserves an open rotation, a skipped slot and the retry limit for that date.
 - Validate weekday values before comparing them. Keep the original day order in stored profiles.
 - Ignore an empty `<vip/>` placeholder when checking local firewall addresses. Incomplete VIP entries and addresses that overlap a protected client still block the operation.
+- Read the system time zone with the profile list. An idle scheduler tick no longer collects the full network inventory. Checks under the profile lock and before changes remain in place.
+- Recognize empty `acme-client/*` filter and translation anchors after checking the parent and wildcard rulesets on every audit. An unreadable or populated anchor still blocks verification.
 
 ## 0.6.16 · first activation and watchdog timing
 

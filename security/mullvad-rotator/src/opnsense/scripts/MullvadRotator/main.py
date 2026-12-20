@@ -331,7 +331,7 @@ class Service:
             marker['error'] = 'catalog_retry_invalid'
             marker['backoff'] = backoff
         if (marker.get('status') == 'failed' or backoff > now) and (zone or not reconcile):
-            zone = zone or self.native('inventory')['timezone']
+            zone = zone or self.native('list')['timezone']
             today = health.day(now, zone)
             if marker.get('status') == 'failed' and health.day(marker['finished'], zone) == today:
                 count = sum(health.day(t, zone) == today for t in marker.get('failures', []))
@@ -714,7 +714,7 @@ class Service:
             require(not self.store.path(eng.journal, False).exists(), 'recovery_required')
             if action == 'notifytest':
                 return notifications.dispatch(eng, 'notify_test')
-            zone = self.native('inventory')['timezone']
+            zone = self.native('list')['timezone']
             if action == 'catalog_warning':
                 now = self.now()
                 if (eng.row['paused'] or not eng.row['active'] or eng.state.get('critical')
@@ -977,7 +977,6 @@ class Service:
                 self.store.write('calendar', {k: v for k, v in calendar.items() if k in rows})
             if not rows:
                 return
-            zone = self.native('inventory')['timezone']
             active, interrupted = [], []
             for row in rows.values():
                 try:
@@ -1045,7 +1044,7 @@ class Service:
                 except (OSError, ValueError) as exc:
                     schedule_error(args['id'], exc)
             if active:
-                self.dispatch(active, zone, calendar)
+                self.dispatch(active, rows.timezone, calendar)
 
     def usable_catalog(self, now):
         try:
@@ -1060,7 +1059,8 @@ class Service:
         # still allow its warning. In the other direction require a recorded
         # warning result so two unrecordable notices cannot start each other.
         digest = completed == 'watchdog' or (completed == 'catalog_warning' and bool(result))
-        zone = self.native('inventory')['timezone']
+        rows = self.rows()
+        zone = rows.timezone
         try:
             marker = self.refresh_state(zone)
         except (OSError, ValueError):
@@ -1078,7 +1078,6 @@ class Service:
                 ready = marker, False
         else:
             return
-        rows = self.rows()
         for row in rows.values():
             if (key and row['id'] != key) or not row['active'] or row['paused']:
                 continue

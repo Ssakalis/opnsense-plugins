@@ -111,9 +111,17 @@ def draft(data, rows):
     return dict(id=key, rev=rev, paused=old.get('paused', True), draft=p, active=old.get('active')), errors
 
 
+class ProfileRows(dict):
+    """Profiles keyed by UUID and the timezone from the same config snapshot."""
+    def __init__(self, timezone):
+        super().__init__()
+        self.timezone = timezone
+
+
 def get_rows(native):
-    rows = {}
-    for row in native('list')['profiles']:
+    snapshot = native('list')
+    rows = ProfileRows(snapshot['timezone'])
+    for row in snapshot['profiles']:
         key = identifier(row['id'])
         require(REV.fullmatch(row['rev']) and type(row['paused']) is bool, 'invalid_model')
         for p in (row['draft'], row['active']):

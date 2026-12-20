@@ -9,7 +9,7 @@ import os
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 from urllib.error import HTTPError
 import uuid
 from zoneinfo import ZoneInfo
@@ -80,6 +80,41 @@ class Schedule(unittest.TestCase):
 
     def status(self):
         return self.service.index()['profiles'][0]['state']
+
+    def test_idle_tick_without_profile_records_reads_one_list(self):
+        self.lab.now = epoch('2026-07-07T01:00')
+        self.lab.rows[self.f.key]['active'].update(at='09:00', refresh_at='04:00', watchdog=False)
+        for volatile in (False, True):
+            self.f.store.write(self.f.key, None, volatile)
+        with patch.object(self.service, 'native', wraps=self.lab.native) as native:
+            self.service.tick()
+            native.assert_called_once_with('list')
+        self.assertFalse(self.f.jobs)
+
+    def test_idle_tick_reads_only_profiles_and_rechecks_local_time_next_tick(self):
+        self.lab.now = epoch('2026-07-07T05:00')  # 03:00 UTC
+        self.lab.rows[self.f.key]['active'].update(at='09:00', refresh_at='04:00', watchdog=False)
+        self.lab.timezone = 'UTC'
+        with patch.object(self.service, 'native', wraps=self.lab.native) as native:
+            self.service.tick()
+            # Existing profile state requires the second read under the profile lock.
+            self.assertEqual(native.call_args_list, [call('list'), call('list')])
+            self.assertFalse(self.f.jobs)
+            native.reset_mock()
+            self.lab.timezone = TZ
+            self.service.tick()
+            self.assertEqual(native.call_args_list, [call('list'), call('list')])
+            self.assertEqual(len(self.jobs('refresh')), 1)
+
+    def test_refresh_worker_rechecks_schedule_from_fresh_profile_lists(self):
+        self.lab.now = epoch('2026-07-07T05:00')
+        self.lab.rows[self.f.key]['active'].update(at='04:00', refresh_at='04:00', watchdog=False)
+        self.service.tick()
+        self.lab.timezone = 'UTC'
+        with patch.object(self.service, 'native', wraps=self.lab.native) as native:
+            self.worker('refresh')
+            self.assertEqual(native.call_args_list, [call('list'), call('list')])
+        self.assertFalse(self.jobs('scheduled'))
 
     def test_outage_and_both_job_orders_allow_one_switch(self):
         self.service.tick()

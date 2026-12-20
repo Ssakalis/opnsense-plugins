@@ -68,6 +68,7 @@ class Lab:
         self.preimage = None
         self.fingerprint = 'lab'
         self.routed = True
+        self.timezone = 'Europe/Berlin'
 
     def audit(self, p, inv):
         return dict(fingerprint=self.fingerprint, probe_safe=True, errors=False, counters={},
@@ -84,7 +85,7 @@ class Lab:
 
     def native(self, op, **args):
         if op == 'list':
-            return dict(profiles=copy.deepcopy(list(self.rows.values())))
+            return dict(profiles=copy.deepcopy(list(self.rows.values())), timezone=self.timezone)
         if op in ('put', 'remove'):
             key = args['id']
             if args['rev'] != self.rows.get(key, {}).get('rev', ''):
@@ -98,7 +99,7 @@ class Lab:
                 raise Crash()
             return {}
         if op in ('inventory', 'check'):
-            inv = dict(revision=self.rev, issues=self.issues, timezone='Europe/Berlin',
+            inv = dict(revision=self.rev, issues=self.issues, timezone=self.timezone,
                         servers=[], gateways=[], aliases=[], interfaces=[],
                         clients=[dict(self.values, uuid=PEER, psk='NEVER', privkey='NEVER')])
             if 'prior' in args and self.preimage:

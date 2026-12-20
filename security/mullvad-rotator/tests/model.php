@@ -34,7 +34,11 @@ file_put_contents($dir . '/config.xml', '<opnsense><OPNsense/></opnsense>');
 $model = new \OPNsense\MullvadRotator\Rotator();
 expect($model->runMigrations());
 expect(!$model->runMigrations());
-\OPNsense\Core\Config::getInstance()->save();
+$config = \OPNsense\Core\Config::getInstance();
+$config->save();
+expect(profiles(['op' => 'list'])['timezone'] === 'UTC');
+$config->object()->system->timezone = 'Europe/Berlin';
+$config->save();
 $profile = [
     'id' => '10101010-0000-4000-8000-000000000001',
     'name' => 'Mullvad Büro',
@@ -73,7 +77,9 @@ foreach (['alias6' => 'CLIENTS6', 'gateway6' => $profile['id'], 'ipv6' => 'off']
 expect(profiles($req)['ok']);
 expect(guardRevision('a', 'b', 'c') === substr(hash('sha256', 'a:b:c'), 0, 32));
 expect(profiles($req)['error'] === 'revision_changed');
-$rows = profiles(['op' => 'list'])['profiles'];
+$snapshot = profiles(['op' => 'list']);
+expect($snapshot['timezone'] === 'Europe/Berlin');
+$rows = $snapshot['profiles'];
 expect(count($rows) === 1 && $rows[0]['draft'] === $profile && $rows[0]['paused']);
 expect(array_key_exists('guard', $rows[0]) && $rows[0]['guard'] === null);
 $guard = ['lan' => 'lan', 'uplinks' => ['wan'], 'sources' => ['192.0.2.10']];

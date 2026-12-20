@@ -1,6 +1,7 @@
 """Verify the managed guard against PF output independently of the hook renderer."""
 import hashlib
 import unittest
+from unittest.mock import patch
 
 import test_routing as fixture
 import routing
@@ -152,6 +153,50 @@ class ManagedGuard(unittest.TestCase):
         self.filter_anchor = ''
         self.anchor = 'rdr on igb1 inet all -> 192.0.2.1'
         self.assertFalse(self.loaded())
+
+    def test_empty_acme_anchors_preserve_rules_and_are_rechecked(self):
+        self.f.lines += ['anchor "acme-client/*" all', 'anchor "miniupnpd" all']
+        self.f.nat += ['nat-anchor "acme-client/*" all', 'rdr-anchor "acme-client/*" all',
+                       'rdr-anchor "miniupnpd" all']
+        replies = {('-a', name, flag): '' for name in ('acme-client', 'acme-client/*')
+                   for flag in ('-sr', '-sn', '-sA')}
+
+        def pf(*args):
+            return replies[args] if args in replies else self.pf(*args)
+
+        def loaded():
+            return routing.guard_loaded(fixture.LABEL, self.plan, self.f.inv, pf)
+
+        replies['-a', 'acme-client', '-sA'] = 'challenge\n'
+        before = routing.audit(self.f.p, self.f.inv, pf)
+        self.assertFalse(loaded())
+        replies['-a', 'acme-client', '-sA'] = ''
+        self.assertTrue(loaded())
+        after = routing.audit(self.f.p, self.f.inv, pf)
+        self.assertEqual(before['fingerprint'], after['fingerprint'])
+        self.assertFalse(any(f['code'] == 'anchor' for f in after['findings']))
+        for key in replies:
+            for value in (None, ' ', 'challenge\n'):
+                with self.subTest(key=key, value=value):
+                    replies[key] = value
+                    self.assertFalse(loaded())
+            replies[key] = ''
+        nat_anchor = 'nat-anchor "acme-client/*" all'
+        self.f.nat.remove(nat_anchor)
+        self.f.nat.insert(0, nat_anchor)
+        self.assertTrue(loaded())
+        replies['-a', 'acme-client', '-sA'] = 'challenge\n'
+        self.assertFalse(routing.audit(self.f.p, self.f.inv, pf)['probe_safe'])
+        replies['-a', 'acme-client', '-sA'] = ''
+        for name in ('acme-client', 'acme-client/other', 'other/*'):
+            self.f.lines[-2] = f'anchor "{name}" all'
+            self.assertFalse(loaded())
+
+    def test_anchor_read_warning_is_not_proof_of_emptiness(self):
+        with patch('routing.subprocess.run') as run:
+            run.return_value.stdout = b''
+            run.return_value.stderr = b'cannot read ruleset\n'
+            self.assertIsNone(routing._pf('-a', 'acme-client', '-sA'))
 
     def test_no_nat_priority_and_anchor_verification(self):
         for value in [None, 'nat on igb0 inet all -> (igb0:0)']:

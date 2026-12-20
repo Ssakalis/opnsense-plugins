@@ -158,6 +158,8 @@ In **Routing und Kill Switch → A** die Prüfung starten. Sie liest das native 
 - **Nicht prüfbar** erfordert eigene Prüfung. Alias- und PF-Grenzen, DNS, IPv6-Privacy, Routing und bestehende States manuell prüfen. Bei unklarem Probenpfad bleibt die Automatik gesperrt.
 - **Plausibel** bezieht sich ausschließlich auf das jeweilige statische Merkmal.
 
+Ab 0.6.17 prüft der Rotator bei Verweisen auf `acme-client/*` die Filterregeln, Übersetzungen und Unteranker im übergeordneten Anker und unter dem Platzhalter erneut. Nur wenn alle Abfragen einen leeren Bestand bestätigen, gelten diese Verweise als unbedenklich. Während einer ACME-Challenge können aktive Regeln die Prüfung blockieren. In diesem Fall nach der Challenge erneut prüfen. Auch Lesefehler blockieren die Freigabe.
+
 ### Einzelbefunde bei Gateway-Ausfall
 
 Ab 0.6.5 zeigt der Assistent die ausgehende WAN-Regel je direktem Uplink und betroffener IP-Familie mit PF-ID. „Geladen“ bezieht sich auf die passende Blockregel. Quelle, Markierung, konkurrierende Tags, NAT und vorherige Freigaben separat anhand der Befunde in A prüfen. Bei **Nur IPv4** ergibt sich daraus keine Aussage für IPv6.

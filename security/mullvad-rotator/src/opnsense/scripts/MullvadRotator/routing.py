@@ -18,6 +18,9 @@ def _pf(*args):
             ["/sbin/pfctl", *args], stdin=subprocess.DEVNULL, capture_output=True,
             env={"LC_ALL": "C", "PATH": "/bin:/sbin:/usr/bin:/usr/sbin"}, timeout=3, check=True,
         )
+        # A failed anchor lookup can warn on stderr with empty stdout and exit 0.
+        if '-a' in args and completed.stderr:
+            return None
         if len(completed.stdout) <= 8 * 1024 * 1024:
             return completed.stdout.decode()
     except (OSError, UnicodeError, subprocess.SubprocessError):
@@ -177,6 +180,15 @@ def _snapshot(pf):
         if anchors and empty_nat and pf('-a', 'miniupnpd', '-sr') == '':
             for r in anchors:
                 r.empty_anchor = True
+    # ACME installs wildcard references even between challenges. Check the
+    # parent and children afresh. Keep all references in the review fingerprint.
+    acme = [r for r in rules if r.text == 'anchor "acme-client/*" all']
+    acme.extend(r for r in translations if r.text in (
+        'nat-anchor "acme-client/*" all', 'rdr-anchor "acme-client/*" all'))
+    if acme and all(pf('-a', name, flag) == '' for name in ('acme-client/*', 'acme-client')
+                    for flag in ('-sr', '-sn', '-sA')):
+        for r in acme:
+            r.empty_anchor = True
     return enabled and parsed(raw), rules, translations, parsed(nat)
 
 
@@ -496,7 +508,7 @@ def _probe_path(p, inv, source, snapshot, managed=None):
         # Outbound filter sees translated addresses. Require no translation for the
         # bound source, including for fallback if the gateway pass disappears.
         for rule in nat:
-            if rule.text == 'no nat proto carp all':
+            if rule.empty_anchor or rule.text == 'no nat proto carp all':
                 continue
             if rule.family not in (0, family) or (rule.device in known_devices and rule.device != dev):
                 continue
