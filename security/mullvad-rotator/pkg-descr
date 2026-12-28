@@ -11,6 +11,11 @@ quantum resistance is off by default and intended for lab use only.
 Plugin Changelog
 ================
 
+0.6.18
+
+* Restore the last confirmed PQ tunnel after an early firewall load.
+* Verify the saved policy and active kill switch before reloading the filter.
+
 0.6.17
 
 * Keep due and skipped rotations when an API client reorders weekdays.

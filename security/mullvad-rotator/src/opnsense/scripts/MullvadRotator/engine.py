@@ -110,6 +110,7 @@ class Engine:
         # A removed binding revokes every approval. A failed check revokes
         # approval of that family and also invalidates the combined proof.
         self.state['protection'] = ''
+        self.state.pop('boot_policy', None)
         if family is None:
             clientchecks.revoke(self.state, self.key)
         for row in self.state['records']:
@@ -503,11 +504,13 @@ class Engine:
             # Never persist an authorization from a GET, a draft, a mismatched
             # peer or a transaction in progress. Activation commits its own key.
             key = result.get('protection_id')
-            if (migrate and active and result['verified'] and key and key != self.state.get('protection')
+            if (migrate and active and result['verified'] and key
+                    and (key != saved or not self.state.get('boot_policy') and report.get('boot_policy'))
                     and not inv.get('issues') and not self.state.get('critical')
                     and not self.store.path(self.journal, False).exists()
                     and fields(inv, profile) == self.state['managed']):
                 self.state['protection'] = key
+                self.state['boot_policy'] = report.get('boot_policy')
                 changed = True
         if changed:
             self.persist()
@@ -516,7 +519,7 @@ class Engine:
     @staticmethod
     def public_audit(report):
         return {k: v for k, v in report.items()
-                if k not in ('review_parts', 'legacy_fingerprint', 'legacy_policy_id', 'protection_id',
+                if k not in ('review_parts', 'legacy_fingerprint', 'legacy_policy_id', 'protection_id', 'boot_policy',
                              'client_path', 'migration_safe', 'standard_nat')}
 
     def audit_now(self, inv):
@@ -953,6 +956,7 @@ class Engine:
                     self.state.pop('mtu', None)
             if trigger == 'activate':
                 self.state['protection'] = job.get('protection') or ''
+                self.state['boot_policy'] = job.get('boot_policy')
             if trigger in ('baseline', 'release'):
                 self.revoke_protection()
                 self.state['released'] = True
@@ -1389,6 +1393,7 @@ class Engine:
             report['fingerprint'], report.get('legacy_fingerprint')), 'routing_changed')
         if job['trigger'] == 'activate' and self.row.get('guard') and report.get('protection_id'):
             job['protection'] = report['protection_id']
+            job['boot_policy'] = report.get('boot_policy')
         if running != actual or (self.p['quantum'] and not self.probes.snapshot(self.p, inv, actual).get('quantum')):
             # The verified journal survives a reboot, session keys do not.
             self.guard(inv, job['fingerprint'], expected=actual, recovering=True)
@@ -1733,6 +1738,7 @@ class Engine:
             require(audit['fingerprint'] == fingerprint, 'routing_changed')
             if trigger == 'activate' and self.row.get('guard') and audit.get('protection_id'):
                 job['protection'] = audit['protection_id']
+                job['boot_policy'] = audit.get('boot_policy')
             self.recheck_guard(job, target, latest['revision'])
             require(cat['version'] == self.catalog.load(self.now())['version'], 'catalog_changed')
             job['metrics'] = {k: check.get(k) for k in ('ms', 'loss', 'jitter', 'sent', 'received')}
@@ -1986,6 +1992,22 @@ class Engine:
         current = self.state['relay_binding']['names']
         return self.transact('reassign', inv, cat, current, pair, target, fingerprint)
 
+    def boot_filter(self, inv, old):
+        # CE can build PF before WireGuard has its addresses and skip the VPN's boot reload.
+        policy = self.state.get('boot_policy')
+        if (not policy or not self.state.get('protection') or self.state.get('good') != old
+                or not self.inert_marker(inv, old)):
+            return inv
+        report = self.review(self.audit(self.p, inv), inv)
+        if (report.get('boot_policy') != policy or not report.get('guard_loaded')
+                or self.review_issue(report) != 'manual_review_required'):
+            return inv
+        with self.store.lock('config', wait=True):
+            GuardChange(self).apply(inv, self.row['guard'])
+        fresh = self.inspect()
+        require(fresh['revision'] == inv['revision'] and fields(fresh, self.p) == old, 'revision_conflict')
+        return fresh
+
     def rotate(self, trigger, args):
         inv = self.inspect()
         cat = self.catalog.load(self.now())
@@ -2011,6 +2033,9 @@ class Engine:
         if trigger in ('repair', 'replace'):
             require(args['catalog'] == cat['version'], 'catalog_changed')
             require(args['revision'] == inv['revision'], 'revision_conflict')
+        if (trigger == 'rekey' and args.get('boot') and not self.banned(current)
+                and selection.managed_allowed(relays, old, self.p)):
+            inv = self.boot_filter(inv, old)
         fingerprint = self.guard(inv, args.get('fingerprint') if trigger in ('repair', 'replace') else None)
         if trigger == 'manual':
             pair = manual_target(args, self.p)

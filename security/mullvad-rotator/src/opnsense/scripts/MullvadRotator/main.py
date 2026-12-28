@@ -995,8 +995,11 @@ class Service:
                         # before normal history retention discards that evidence.
                         records = eng.state['records']
                         upgrade = not eng.state.get('review_v2') and any('review_parts' not in r for r in records)
-                        migrate = (row['active'] and row.get('guard') and 'protection' not in eng.state
-                                   and records and (boot or not 0 < eng.live.get('review_after', 0) - self.now() <= 300))
+                        missing = ('protection' not in eng.state and records or
+                                   row['active'] and row['active']['quantum'] and eng.state.get('protection')
+                                   and not eng.state.get('boot_policy'))
+                        migrate = (row['active'] and row.get('guard') and missing
+                                   and (boot or not 0 < eng.live.get('review_after', 0) - self.now() <= 300))
                         if (upgrade or migrate) and not self.store.path(eng.journal, False).exists():
                             inv = eng.native('check', profile=eng.p)
                             report = eng.audit(eng.p, inv)
@@ -1030,7 +1033,7 @@ class Service:
                             and not 0 < eng.live.get('rekey_after', 0) - self.now() <= 300):
                         inv = eng.inspect()
                         if not self.probes.snapshot(p, inv, fields(inv, p)).get('quantum'):
-                            self.enqueue('rekey', args)
+                            self.enqueue('rekey', dict(args, boot=boot))
                             continue
                     if boot:
                         continue

@@ -83,7 +83,11 @@ Für manuelle Wechsel und den Watchdog prüft der Dienst direkt vor einer Änder
 
 Der gespeicherte Kill Switch muss geladen bleiben. Watchdog und manuelle Reparatur teilen sich Abkühlzeit und Stundenlimit. Bei manueller Reparatur wird ein Ersatzziel versucht. Der unabhängig aktivierbare Watchdog versucht nach Erreichen der Fehlerschwelle und der erneuten Bestätigung zunächst, die bisherige Verbindung wiederherzustellen. Bei fortbestehender Störung kann er ein zulässiges Ersatzziel wählen. Die geplante Rotation setzt weiterhin einen funktionierenden Tunnel voraus. Bei aktivierter Quantenresistenz handelt der Helfer die neue Sitzung für jeden beteiligten Hop aus. Der Ersatz muss im aktiven Modus zulässig sein. Erst ein bestätigter Datenweg zum erwarteten Ausgang gilt als Erfolg. Bei fehlender Bestätigung Job, Rücknahme und Regeln prüfen. Bei kritischem Status die [manuelle Klärung](Operations.md#diagnose-und-manuelle-klärung) durchführen.
 
-Nach einem Neustart kann der Startdienst die flüchtige Schlüsselsitzung einmal neu aufbauen. Bei eingeschaltetem Watchdog gelten danach auch für den inaktiven Platzhalter dessen Prüfintervall, Fehlerschwelle und Reparaturlimit. Ein eigener periodischer Schlüsselwechsel kommt ihm dabei nicht zuvor.
+Nach einem Neustart versucht der Startdienst bei laufenden PQ-Profilen, die Sitzung mit dem letzten bestätigten Serverpaar neu aufzubauen. OPNsense kann die Filterregeln laden, bevor WireGuard seine Adressen hat. Weichen nur die geladenen Regeln von der Freigabe ab, kann der Startdienst bei erkanntem Platzhalter, unveränderter geprüfter Richtlinie und aktivem Kill Switch den Systemfilter einmal neu laden. Danach müssen die Schutzprüfungen erneut bestehen. Eine fehlende Freigabe oder ein offener Clientfehler blockiert den Wiederaufbau weiterhin.
+
+Nach einem Update speichert der Minutendienst bei der ersten erfolgreichen Schutzprüfung des aktiven Profils den Stand der Firewall- und Routingkonfiguration. Vor einem Neustart die Prüfung abwarten. Fehlt dieser Nachweis oder hat sich die Konfiguration geändert, lädt der Rotator den Filter nicht automatisch neu. Der normale Minutentakt löst diesen Filterreload ebenfalls nicht aus.
+
+Bei eingeschaltetem Watchdog gelten nach dem Startversuch auch für den inaktiven Platzhalter dessen Prüfintervall, Fehlerschwelle und Reparaturlimit.
 
 Ab 0.6.5 prüft der Watchdog vor dem Wiederaufbau die Sperrzeit des bisherigen Zieles. Ist es gesperrt, wählt er nach zwei übereinstimmenden Ausfallbefunden direkt einen zulässigen Ersatz. Die alte Sperre bleibt bestehen. Scheitert der Ersatz eines gesperrten PQ-Zieles, wird höchstens dessen inaktiver Platzhalter wieder geladen. Die Kill-Switch-Regeln bleiben bestehen. Ohne zulässiges Ziel laufen die Proben weiter, die nächste automatische Auswahl wartet mindestens fünf Minuten. Bei Fehlern am Helfer, unklarem WAN oder ausgefallenem Exit-Prüfdienst erfolgt kein automatischer Wechsel auf Verdacht.
 
@@ -146,6 +150,10 @@ MULLVAD_ONLINE=1 python3 -m unittest discover -s tests -p test_probes_live.py -v
 Nur der letzte Befehl erzeugt genau eine öffentliche HTTPS-Anfrage aus dem Testsystem. Er verwendet dessen normale HTTPS-Umgebung, ohne einen Tunnel anzunehmen. Er meldet nur Status und Feldverfügbarkeit. Er ist keine Abnahme des produktiven, an eine Tunnelquelle gebundenen Clients.
 
 ## English operator summary
+
+On reboot, active, unpaused PQ profiles try to reconnect to the last confirmed relays. OPNsense can load the filter before WireGuard has its addresses. If only the live rules differ, startup recovery can reload the system filter once for a known placeholder with the same approved policy and a working kill switch. The worker checks protection again before reconnecting. A missing approval or an unresolved client failure still blocks the operation. Regular scheduler ticks do not trigger this reload.
+
+After an upgrade, allow the scheduler to verify the active profile before rebooting. It saves a fingerprint of the firewall and routing configuration on the first successful check. If this fingerprint is missing or the configuration has changed, startup recovery skips the filter reload.
 
 Weekday order has no effect on a rotation slot. Reordering the same ISO weekdays preserves a pending rotation, a skipped slot and any retry deadline or stop for that date.
 

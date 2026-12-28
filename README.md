@@ -8,13 +8,17 @@ Diese Sammlung enthält unabhängige Plugins für OPNsense. Jedes Plugin hat ein
 
 | Plugin | Funktion | Ziel und Quellstand |
 | --- | --- | --- |
-| [os-mullvad-rotator](security/mullvad-rotator/README.md) | Serverwechsel für bestehende Mullvad-WireGuard-Tunnel, Zeitplan, Watchdog und ein Assistent für selektives Routing | OPNsense CE 26.7 amd64 · [0.6.17](security/mullvad-rotator/CHANGELOG.md) |
+| [os-mullvad-rotator](security/mullvad-rotator/README.md) | Serverwechsel für bestehende Mullvad-WireGuard-Tunnel, Zeitplan, Watchdog und ein Assistent für selektives Routing | OPNsense CE 26.7 amd64 · [0.6.18](security/mullvad-rotator/CHANGELOG.md) |
 
 [Über den signierten Stable-Kanal installieren](security/mullvad-rotator/README.md#installation-aus-dem-stable-kanal) · [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releases) · [Schnellstart für ein Gerät](security/mullvad-rotator/docs/Schnellstart.md)
 
 Vor der ersten Installation den Fingerabdruck des öffentlichen Schlüssels über einen unabhängigen, vertrauenswürdigen Kontakt bestätigen. Der [Live-Test mit 0.6.0](security/mullvad-rotator/docs/Tests.md) dokumentiert Single-Hop und Multihop mit ML-KEM-1024 und HQC-256 und den IPv4-Ausfalltest für einen Client.
 
-### Teststand 0.6.17
+### Version 0.6.18
+
+Lädt OPNsense beim Start die Firewallregeln zu früh, kann der Rotator den letzten bestätigten PQ-Tunnel nach erneuter Schutzprüfung wiederherstellen. Nach dem Update von Plugin und PQ-Helfer das Profil fortsetzen und vor dem Neustart die erste erfolgreiche [Schutzprüfung](security/mullvad-rotator/docs/Health.md) abwarten.
+
+### Seit 0.6.17
 
 Übermittelt ein API-Client dieselben ISO-Wochentage in anderer Reihenfolge, bleibt der Wochenplan erhalten. Ein noch offener Serverwechsel kann am selben Tag stattfinden. Auch die Wartezeit bis zum nächsten Versuch bleibt bestehen. Die [Laborabnahme](security/mullvad-rotator/docs/Lab.md#abnahme-0617) beginnt mit einer Neuinstallation.
 
@@ -113,7 +117,7 @@ This collection hosts independent community plugins for OPNsense. Each category 
 
 | Plugin | Purpose | Target and source version |
 | --- | --- | --- |
-| [os-mullvad-rotator](security/mullvad-rotator/README.en.md) | Rotate an existing Mullvad WireGuard peer, schedule checks and review selective routing | OPNsense CE 26.7 amd64 · [0.6.17](security/mullvad-rotator/CHANGELOG.md) |
+| [os-mullvad-rotator](security/mullvad-rotator/README.en.md) | Rotate an existing Mullvad WireGuard peer, schedule checks and review selective routing | OPNsense CE 26.7 amd64 · [0.6.18](security/mullvad-rotator/CHANGELOG.md) |
 
 [Install from the signed stable channel](distribution/README.md#stable-channel-installation) · [GitHub Releases](https://github.com/Ssakalis/opnsense-plugins/releases)
 
@@ -129,7 +133,9 @@ The optional [kill switch](security/mullvad-rotator/docs/Routing.md) blocks dire
 
 The experimental [Quantum resistance](security/mullvad-rotator/README.en.md#experimental-quantum-resistance) switch enables ML-KEM-1024 and HQC-256 together on each hop. It defaults to off and requires a matching FreeBSD helper and full IPv4 kill switch protection. Use a dedicated test tunnel. If you used this feature in 0.5.x, upgrade both packages together and negotiate a new session.
 
-**Test version 0.6.17.** An API client can send the same ISO weekdays in any order. A rotation due today stays due and a pending retry keeps its deadline. The [lab procedure](security/mullvad-rotator/docs/Lab.md#abnahme-0617) starts with a clean installation.
+**Version 0.6.18.** If OPNsense loads the firewall rules too early at boot, the Rotator can restore the last confirmed PQ tunnel after checking protection again. Upgrade both packages, resume the profile and wait for the first successful [protection check](security/mullvad-rotator/docs/Health.md) before rebooting.
+
+**Since 0.6.17.** An API client can send the same ISO weekdays in any order. A rotation due today stays due and a pending retry keeps its deadline. The [lab procedure](security/mullvad-rotator/docs/Lab.md#abnahme-0617) starts with a clean installation.
 
 **Since 0.6.16.** When you first adopt an unchanged tunnel, rotation starts at the next future slot. A confirmed relay replacement clears its warning even if the service detected the problem while applying a draft. Saving a new watchdog interval immediately updates the next check in the overview. The [lab procedure](security/mullvad-rotator/docs/Lab.md#abnahme-0616) starts with a clean installation.
 

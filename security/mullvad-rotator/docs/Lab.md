@@ -620,3 +620,13 @@ Für beide Cores mit temporären Daten, Modellzeit und simulierten Empfängern a
 3. In einem separaten Lauf die erste Vorprüfung um 21 Uhr und die folgenden Versuche um 21:05 und 21:20 Uhr jeweils mit `entry_route` scheitern lassen. Während der Wartezeiten die Tage umsortieren. Fristen, Fehlergrund, Zähler und Stopp nach dem dritten Fehlschlag kontrollieren. Für einen bereits übersprungenen Termin darf nach Neustart kein zusätzlicher Auftrag entstehen.
 
 **English.** Test a clean installation with active hooks and a reboot. Compare the dashboard, API and actual rotations after a client reorders the same ISO weekdays. Check that retries keep their deadlines and stop after the third failed attempt.
+
+## Abnahme 0.6.18
+
+Auf OPNsense CE 26.7 amd64 in einem isolierten Labor mit unabhängiger Konsole und geprüftem Snapshot testen.
+
+1. Das signierte Paketpaar frisch installieren. In einem zweiten Lauf von 0.6.17 aktualisieren. Version, Commit, Quellbaum und Prüfsummen beider Pakete vergleichen. Den Helfer prüfen, das PQ-Profil fortsetzen und die erste erfolgreiche Schutzprüfung abwarten.
+2. Letztes bestätigtes Ziel, Kill Switch und Kontrolltunnel prüfen. Nach einem Neustart mit früh geladenen Filterregeln den einmaligen Filterreload, die erneute Schutzprüfung und die Sitzung mit demselben Ziel kontrollieren. Handshake, Datenfluss und Ausgang prüfen. IPv4, IPv6 und DNS am Client und auf den Uplinks unabhängig beobachten.
+3. Mit pausiertem Profil, geänderter Richtlinie und fehlender Freigabe jeweils getrennt testen. In diesen Fällen darf der Startdienst weder den Filter neu laden noch die Sitzung erneuern.
+
+**English.** Test a clean install and a paired upgrade from 0.6.17. Wait for a successful protection check before rebooting. Verify recovery to the same relays, independent client traffic and a control tunnel. Check that pause, a changed policy or missing approval prevents automatic recovery.

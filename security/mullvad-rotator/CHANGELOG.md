@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.18 · tunnel recovery after reboot
+
+- Restore the last confirmed PQ relay or relay pair when OPNsense loaded the firewall rules before WireGuard acquired its addresses. Startup recovery can reload the filter once if the approved policy is unchanged and the kill switch is active. It verifies protection again before reconnecting.
+- After upgrading both packages, resume the profile and let the scheduler complete a successful protection check before rebooting. This saves the policy fingerprint required for the reload.
+
 ## 0.6.17 · weekly rotation schedules
 
 - Treat the same ISO weekdays in any order as one weekly schedule. Saving settings or activating a draft with the same peer preserves an open rotation, a skipped slot and the retry limit for that date.

@@ -133,7 +133,7 @@ class ProtectedOperations(unittest.TestCase):
         else:
             self.assertTrue(card['can_rotate'], card)
         self.assertEqual(audit['review'], {'4': ['protected']})
-        self.assertFalse({'protection_id', 'review_parts', 'migration_safe', 'standard_nat'} & audit.keys())
+        self.assertFalse({'protection_id', 'boot_policy', 'review_parts', 'migration_safe', 'standard_nat'} & audit.keys())
 
     def rejected(self):
         status = self.status()
@@ -354,6 +354,89 @@ class ProtectedOperations(unittest.TestCase):
     def test_changed_live_nat_cannot_reuse_config_hash(self):
         self.packet_filter.nat[-1] = pf.NAT.replace('1024:65535', '49152:65535')
         self.check_live_change()
+
+    def rekey_with_stale_filter(self, *, restore=True, boot=True):
+        self.lab.running = False
+        self.store.write(self.key, None, True)
+        self.packet_filter.lines.append('block out quick on wg7 inet from any to any')
+        self.packet_filter.nat[-1] = pf.NAT.replace('1024:65535', '49152:65535')
+
+        def native(op, **args):
+            if op != 'reload_guard':
+                return self.native(op, **args)
+            self.assertEqual(args['guard'], self.shield.plan)
+            self.assertEqual(args['routing_hash'], self.packet_filter.inv['routing_hash'])
+            self.lab.actions.append(op)
+            if restore:
+                self.packet_filter.lines.pop()
+                self.packet_filter.nat[-1] = pf.NAT
+            return {}
+
+        self.service.native = native
+        jobs = []
+        self.service.spawn = jobs.append
+        self.service.tick(boot=boot)
+        job, = jobs
+        self.assertEqual(self.service.job(job)['action'], 'rekey')
+        self.service.worker(job)
+        return self.service.job(job)
+
+    def test_boot_reloads_stale_filter_before_rekeying_same_pair(self):
+        self.lab.now += self.service.row(self.key)['active']['retention'] * 86400
+        self.packet_filter.inv['interfaces'][0]['addresses'] = ['198.51.100.88/24']
+        result = self.rekey_with_stale_filter()
+        self.assertEqual(result['status'], 'done', result)
+        self.assertEqual(self.lab.actions, ['reload_guard', 'apply'])
+        self.assertEqual(self.lab.exchanges, [selection.identify(base.ALL, self.before)])
+        self.assertEqual(self.lab.values, self.before)
+        self.assertFalse(self.store.read(self.key)['records'])
+
+    def test_boot_requires_fresh_proof_after_reload(self):
+        self.assertEqual(self.rekey_with_stale_filter(restore=False)['error'], 'manual_review_required')
+        self.assertEqual(self.lab.actions, ['reload_guard'])
+        self.assertFalse(self.lab.exchanges)
+        self.assertEqual(self.store.read(self.key)['protection'], self.original['protection_id'])
+
+    def test_boot_does_not_reload_changed_configuration(self):
+        # A foreign rule may leave this profile's policy unchanged. Reload applies it globally.
+        self.packet_filter.inv['review_config'] = dict(common=self.packet_filter.inv['routing_hash'])
+        self.packet_filter.inv['routing_hash'] = 'c' * 64
+        self.assertEqual(self.rekey_with_stale_filter()['error'], 'manual_review_required')
+        self.assertFalse(self.lab.actions)
+        self.assertFalse(self.lab.exchanges)
+
+    def test_upgrade_captures_boot_policy_from_verified_guard_without_history(self):
+        state = self.store.read(self.key)
+        state.pop('boot_policy')
+        state['records'] = []
+        self.store.write(self.key, state)
+        jobs = []
+        self.service.spawn = jobs.append
+        self.service.tick()
+        for job in jobs:
+            self.service.worker(job)
+        self.assertEqual(self.rekey_with_stale_filter()['status'], 'done')
+        self.assertEqual(self.lab.actions, ['reload_guard', 'apply'])
+
+    def test_upgrade_does_not_learn_boot_policy_from_stale_rules(self):
+        state = self.store.read(self.key)
+        state.pop('boot_policy')
+        self.store.write(self.key, state)
+        self.assertEqual(self.rekey_with_stale_filter()['error'], 'manual_review_required')
+        self.assertFalse(self.lab.actions)
+        self.assertFalse(self.lab.exchanges)
+
+    def test_boot_respects_revoked_protection(self):
+        self.record('normal', 'A', 'leak')
+        self.assertEqual(self.rekey_with_stale_filter()['error'], 'routing_conflict')
+        self.assertFalse(self.lab.actions)
+        self.assertFalse(self.lab.exchanges)
+
+    def test_periodic_rekey_does_not_reload_stale_filter(self):
+        self.lab.rows[self.key]['active']['watchdog'] = False
+        self.assertEqual(self.rekey_with_stale_filter(boot=False)['error'], 'manual_review_required')
+        self.assertFalse(self.lab.actions)
+        self.assertFalse(self.lab.exchanges)
 
     def reject_modified_upgrade(self):
         current = self.audit(self.service.row(self.key)['active'], self.native('inventory'))

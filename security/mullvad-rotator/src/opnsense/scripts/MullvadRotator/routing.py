@@ -696,11 +696,11 @@ def _review_parts(relevant, inv, server, tables, rules, nat):
         'review_config': configuration(),
     }
     policy_id = _digest(parts)
+    scope = dict(parts)
     parts['review_rules'], packet_rules = active(rules)
     parts['review_nat'], translations = active(nat)
     pinned = inv.get('guards', {}).get(relevant['id'])
-    protection_id = None
-    scope = dict(parts, review_rules=packet_rules, review_nat=translations)
+    boot_policy = None
     if pinned:
         # A DHCP lease on an Internet uplink is not the binding. Keep its
         # configured interface, device, enabled flag and any collisions. All
@@ -711,7 +711,7 @@ def _review_parts(relevant, inv, server, tables, rules, nat):
             paths += [ipaddress.ip_network(row['gateway']) for key, row in gateways.items()
                       if key in selected_gw and row.get('gateway')]
         except ValueError:
-            return parts, policy_id, None, None
+            return parts, policy_id, None, None, None
 
         def collides(value):
             if overlaps(value):
@@ -724,14 +724,18 @@ def _review_parts(relevant, inv, server, tables, rules, nat):
                 dev, enabled, addresses, definition = bindings[key]
                 bindings[key] = (dev, enabled, [a for a in addresses if collides(a)], definition)
         scope['review_interfaces'] = _digest([bindings, sorted(server.get('tunneladdress', []))])
-        protection_id = _digest(['protection-v1', pinned, scope])
+        # A reload affects the whole firewall. Bind its full configuration before adding live PF.
+        if inv.get('routing_hash'):
+            boot_policy = _digest([inv['routing_hash'], pinned, scope])
+    scope.update(review_rules=packet_rules, review_nat=translations)
+    protection_id = _digest(['protection-v1', pinned, scope]) if pinned else None
     # Keep the existing review and revision identities byte-compatible.
     # A retest is specific to the actual path, even without a pinned guard.
     client_path = None
     if 'client_rules' in config and 'client_nat' in config:
         scope['review_config'] = configuration('client_')
         client_path = _digest(['client-v1', pinned, scope])
-    return parts, policy_id, protection_id, client_path
+    return parts, policy_id, protection_id, client_path, boot_policy
 
 
 def _migration_path(rules, boundary, dev, family, nets, local, wg, gateway):
@@ -992,10 +996,11 @@ def audit(profile, inventory, pf=_pf):
     signature.append([(r.id, r.text) for r in rules + nat])
     own = gate_rules(p['id'], inv, rules)
     reviewed_rules = [r for r in rules if r not in own] if own else rules
-    parts, policy_id, protection_id, client_path = _review_parts(relevant, inv, server, tables, reviewed_rules, nat)
+    parts, policy_id, protection_id, client_path, boot_policy = _review_parts(
+        relevant, inv, server, tables, reviewed_rules, nat)
     plan = None if mixed_scope or not paths_ok else _guard_plan(p, inv, tables, snapshot, tag, report)
     return dict(fingerprint=_digest(parts), policy_id=policy_id, review_parts=parts, protection_id=protection_id,
-                client_path=client_path, migration_safe=migration_safe, standard_nat=standard_nat,
+                client_path=client_path, boot_policy=boot_policy, migration_safe=migration_safe, standard_nat=standard_nat,
                 legacy_fingerprint=_digest(signature), legacy_policy_id=legacy_policy_id,
                 errors=any(f['status'] == 'error' for f in findings),
                 ipv4_only=ipv4_only, guard_plan=plan, wan_guards=wan_guards, probe_paths=probe_paths,

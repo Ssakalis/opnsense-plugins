@@ -1,5 +1,13 @@
 # Testbericht für Mullvad Rotator
 
+## 0.6.18 · Letzter Tunnel nach dem Neustart
+
+Sieben neue Fälle in `test_protected_operations.py` prüfen den Wiederaufbau mit demselben Serverpaar, die Schutzprüfung nach dem Neuladen und den Abbruch bei geänderter Konfiguration oder widerrufener Freigabe. Zwei Fälle prüfen, wann der Minutendienst nach einem Update den geprüften Stand speichern darf. Ein weiterer Fall schließt den automatischen Filterreload beim regulären Schlüsselwechsel aus.
+
+Bei einem Neustart mit dem korrigierten Quellcode auf OPNsense CE 26.7 stellte der Startdienst die PQ-Sitzung mit demselben Multihop-Paar wieder her. Alle sechs Proben gelangen. Ein zweiter WireGuard-Tunnel übertrug weiterhin Daten. Die [Abnahme der Pakete im Labor](Lab.md#abnahme-0618) umfasst zusätzlich die Neuinstallation und unabhängige Clienttests.
+
+**English.** Seven regression tests cover recovery and its safeguards. With the source fix installed, a reboot restored the same PQ relay pair. All six probes passed and a separate WireGuard tunnel carried traffic. Fresh package installation and independent client checks remain separate lab tasks.
+
 ## 0.6.17 · Reihenfolge der ISO-Wochentage
 
 Auf CE 26.7.11 und stable/26.7 bestanden je Core die 53 bisherigen externen Fälle. Auf dem Ausgangsstand `7e6bb5d` schlugen vier der 20 Zusatzfälle fehl.
